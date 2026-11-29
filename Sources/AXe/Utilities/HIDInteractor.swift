@@ -95,12 +95,27 @@ struct HIDInteractor {
         return Session(simulatorUDID: simulatorUDID, simulator: simulator, hid: hid, inputLease: inputLease)
     }
 
-    static func performHIDEvent(_ event: FBSimulatorHIDEvent, in session: Session, logger: AxeLogger) async throws {
+    /// `keepingConnection` is for a caller that sends several events over this session, such as a
+    /// batch. The wait that follows a send on a DTUHID connection (380 ms) keeps the connection open
+    /// so the simulator can take the input before AXe disconnects. Such a caller stays connected, so
+    /// it calls `waitBeforeDisconnect(in:)` once after its last event instead.
+    static func performHIDEvent(_ event: FBSimulatorHIDEvent, in session: Session, logger: AxeLogger,
+                                keepingConnection: Bool = false) async throws {
         defer { withExtendedLifetime(session.inputLease) {} }
         logger.info().log("Performing HID event...")
-        try await session.hid.send(event: event, logger: logger)
+        if keepingConnection {
+            try await session.hid.sendKeepingConnection(event: event, logger: logger)
+        } else {
+            try await session.hid.send(event: event, logger: logger)
+        }
         logger.info().log("HID event performed successfully.")
         try await waitForStabilization(logger: logger)
+    }
+
+    /// Waits out what is left of the connection wait since the last input; nothing when none was sent.
+    static func waitBeforeDisconnect(in session: Session) async throws {
+        defer { withExtendedLifetime(session.inputLease) {} }
+        try await session.hid.waitBeforeDisconnect()
     }
 
     static func waitForStabilization(logger: AxeLogger) async throws {
@@ -180,14 +195,24 @@ struct HIDInteractor {
         in session: Session,
         logger: AxeLogger
     ) async throws {
+        try await performPhysicalTap(at: point, preDelay: preDelay, postDelay: postDelay, logger: logger) { event in
+            try await performHIDEvent(event, in: session, logger: logger)
+        }
+    }
+
+    static func performPhysicalTap(
+        at point: (x: Double, y: Double),
+        preDelay: Double?,
+        postDelay: Double?,
+        logger: AxeLogger,
+        send: (FBSimulatorHIDEvent) async throws -> Void
+    ) async throws {
         if let preDelay, preDelay > 0 {
             logger.info().log("Pre-delay: \(preDelay)s")
             try await Task.sleep(for: .seconds(preDelay))
         }
 
-        try await sendPhysicalTap(at: point) { event in
-            try await performHIDEvent(event, in: session, logger: logger)
-        }
+        try await sendPhysicalTap(at: point, perform: send)
 
         if let postDelay, postDelay > 0 {
             logger.info().log("Post-delay: \(postDelay)s")

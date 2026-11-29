@@ -279,6 +279,15 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
     try? await Task.sleep(nanoseconds: Self.drainNanos)
   }
 
+  /// Waits out what is left of `drainNanos` since the last dispatch, and nothing when no input
+  /// was sent. A caller that keeps one connection for several events needs the keepalive only
+  /// before the connection goes away, not after each event.
+  func waitBeforeDisconnect() async throws {
+    let remaining = enqueueGate.remainingDisconnectDrain
+    guard remaining > 0 else { return }
+    try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+  }
+
 }
 
 /// XPC permits send and cancellation from different threads. The handle never changes.
@@ -401,6 +410,15 @@ final class FBSimulatorDTUHIDEnqueueGate: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     return admission == .open
+  }
+
+  /// How long the connection still has to stay open for the last dispatched message; 0 when
+  /// nothing was dispatched.
+  var remainingDisconnectDrain: TimeInterval {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let lastDispatchUptime else { return 0 }
+    return max(0, lastDispatchUptime + disconnectDrainSeconds - ProcessInfo.processInfo.systemUptime)
   }
 
   private func remove(_ identifier: UUID) {

@@ -4,6 +4,18 @@ import Testing
 @testable import FBSimulatorControl
 
 struct FBSimulatorDTUHIDOwnedReleaseTests {
+  @Test func disconnectDrainCountsFromTheLastDispatchOnly() async throws {
+    let gate = FBSimulatorDTUHIDEnqueueGate(disconnectDrainSeconds: 0.38) {}
+    #expect(gate.remainingDisconnectDrain == 0)
+    try await gate.perform { finish in finish() }
+    let afterDispatch = gate.remainingDisconnectDrain
+    #expect(afterDispatch > 0.3 && afterDispatch <= 0.38)
+    try await Task.sleep(nanoseconds: 100_000_000)
+    #expect(gate.remainingDisconnectDrain < afterDispatch - 0.09)
+    try await gate.perform { finish in finish() }
+    #expect(gate.remainingDisconnectDrain > 0.3)
+  }
+
   @Test func timeoutStopsInputButAllowsOnlyOwnedRelease() async throws {
     let witness = GateWitness()
     let gate = FBSimulatorDTUHIDEnqueueGate(retainForOwnedCleanup: true) { witness.disconnect() }

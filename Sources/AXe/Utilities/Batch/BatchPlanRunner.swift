@@ -3,15 +3,29 @@ import FBSimulatorControl
 
 @MainActor
 struct BatchPlanRunner {
+    /// One connection for the whole batch. `send` does not wait for the connection after an event;
+    /// `waitBeforeDisconnect` does that once, after the last step.
+    struct LegacyInput {
+        let send: @MainActor (FBSimulatorHIDEvent) async throws -> Void
+        let waitBeforeDisconnect: @MainActor () async throws -> Void
+    }
+
     private enum Executor {
-        case legacy(HIDInteractor.Session)
+        case legacy(LegacyInput)
         case duo(SelectedHIDOwner)
     }
     private let executor: Executor
     let logger: AxeLogger
 
     init(session: HIDInteractor.Session, logger: AxeLogger) {
-        executor = .legacy(session); self.logger = logger
+        self.init(legacyInput: LegacyInput(
+            send: { try await HIDInteractor.performHIDEvent($0, in: session, logger: logger, keepingConnection: true) },
+            waitBeforeDisconnect: { try await HIDInteractor.waitBeforeDisconnect(in: session) }
+        ), logger: logger)
+    }
+
+    init(legacyInput: LegacyInput, logger: AxeLogger) {
+        executor = .legacy(legacyInput); self.logger = logger
     }
 
     init(duoOwner: SelectedHIDOwner, logger: AxeLogger) {
@@ -45,9 +59,9 @@ struct BatchPlanRunner {
             case .physicalTap(let point, let preDelay, let postDelay):
                 try await flushPending()
                 switch executor {
-                case .legacy(let session):
+                case .legacy(let input):
                     try await HIDInteractor.performPhysicalTap(at: point, preDelay: preDelay,
-                        postDelay: postDelay, in: session, logger: logger)
+                        postDelay: postDelay, logger: logger, send: input.send)
                 case .duo:
                     if let preDelay, preDelay > 0 { try await wait(preDelay) }
                     try await submit(.touch(direction: .down, x: point.x, y: point.y))
@@ -67,9 +81,26 @@ struct BatchPlanRunner {
         try await flushPending()
     }
 
+    /// Runs the batch's steps, then waits once for the connection. A failed step waits too: input
+    /// sent before the failure still has to reach the simulator before AXe disconnects.
+    func finishing(_ steps: () async throws -> Void) async throws {
+        do {
+            try await steps()
+        } catch {
+            try? await waitBeforeDisconnect()
+            throw error
+        }
+        try await waitBeforeDisconnect()
+    }
+
+    private func waitBeforeDisconnect() async throws {
+        guard case .legacy(let input) = executor else { return }
+        try await input.waitBeforeDisconnect()
+    }
+
     private func submit(_ event: FBSimulatorHIDEvent) async throws {
         switch executor {
-        case .legacy(let session): try await HIDInteractor.performHIDEvent(event, in: session, logger: logger)
+        case .legacy(let input): try await input.send(event)
         case .duo(let owner): try await owner.submitOrdinaryBatchPart(event)
         }
     }

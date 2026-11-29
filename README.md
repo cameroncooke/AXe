@@ -141,7 +141,7 @@ axe batch --udid "$UDID" --step "tap --id BackButton" --step "type 'hello'"
 axe batch --udid "$UDID" --file steps.txt         # one step per line
 ```
 
-Steps are `tap`, `swipe`, `gesture`, `draw`, `touch`, `type`, `button`, `key`, `key-sequence` and `key-combo`, plus `sleep <seconds>`. They run in order in one input session; a failure stops later steps, and earlier steps are not undone. On a simulator, `--continue-on-error` runs the remaining steps after a failed one; on the iPhone Duo it still stops after a context change or input failure. Success prints `✓ Batch completed successfully (N steps)`. Agent batches (`batch --agent`) take JSON instead; see the [batch reference](agent-plugin/skills/axe/references/batch-reference.md).
+Steps are `tap`, `swipe`, `gesture`, `draw`, `touch`, `type`, `button`, `key`, `key-sequence` and `key-combo`, plus `sleep <seconds>`. They run in order, back to back, in one input session: add a `sleep` step where the app needs time to catch up. A failure stops later steps, and earlier steps are not undone. On a simulator, `--continue-on-error` runs the remaining steps after a failed one; on the iPhone Duo it still stops after a context change or input failure. Success prints `✓ Batch completed successfully (N steps)`. Agent batches (`batch --agent`) take JSON instead; see the [batch reference](agent-plugin/skills/axe/references/batch-reference.md).
 
 ## Serve: one process for many commands
 

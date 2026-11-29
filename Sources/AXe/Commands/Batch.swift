@@ -199,7 +199,9 @@ struct Batch: AsyncParsableCommand {
         }
         let session = try await HIDInteractor.makeSession(for: simulatorUDID, logger: logger)
         let runner = BatchPlanRunner(session: session, logger: logger)
-        try await runSteps(lines, context: context, runner: runner, logger: logger)
+        try await runner.finishing {
+            try await runSteps(lines, context: context, runner: runner, logger: logger)
+        }
     }
 
     @MainActor

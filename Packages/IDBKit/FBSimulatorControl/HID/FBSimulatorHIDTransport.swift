@@ -38,6 +38,13 @@ protocol FBSimulatorHIDTransport: Sendable {
   /// before the connection is torn down. Called once per dispatched `FBSimulatorHIDEvent` (i.e. once
   /// per gesture), not once per primitive.
   func flush() async throws
+  /// Waits before a disconnect, for a caller that sent several events without `flush()` between
+  /// them. Defaults to one `flush()`.
+  func waitBeforeDisconnect() async throws
+}
+
+extension FBSimulatorHIDTransport {
+  func waitBeforeDisconnect() async throws { try await flush() }
 }
 
 /// Only the session's owned state can construct these release requests. No DOWN is representable.

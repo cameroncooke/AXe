@@ -165,6 +165,12 @@ public final class FBSimulatorHID: CustomStringConvertible, @unchecked Sendable 
     try await transport.flush()
   }
 
+  /// Keeps the connection open for what is left of the transport's drain since the last input.
+  /// Call it once after the last `sendKeepingConnection`, before disconnecting or exiting.
+  public func waitBeforeDisconnect() async throws {
+    try await transport.waitBeforeDisconnect()
+  }
+
   // MARK: Purple / GSEvents
 
   /**

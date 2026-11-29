@@ -84,6 +84,15 @@ public extension FBSimulatorHID {
   /// gesture intact before the connection is torn down while avoiding a per-primitive stall (e.g.
   /// slow typing on the DTUHID transport).
   func send(event: FBSimulatorHIDEvent, logger: FBControlCoreLogger) async throws {
+    try await sendKeepingConnection(event: event, logger: logger)
+    try await flush()
+  }
+
+  /// Sends an event as `send(event:logger:)` does, without the drain after it. For a caller that
+  /// sends several events over one connection, such as a batch: the drain keeps the connection
+  /// open so the guest can take the last input before a disconnect, so one
+  /// `waitBeforeDisconnect()` after the last event replaces a drain after each.
+  func sendKeepingConnection(event: FBSimulatorHIDEvent, logger: FBControlCoreLogger) async throws {
     let transportEvent = event.event(for: transportType)
     for subEvent in transportEvent.subEvents ?? [transportEvent] {
       switch subEvent {
@@ -95,7 +104,6 @@ public extension FBSimulatorHID {
         try await subEvent.sendAsync(on: self)
       }
     }
-    try await flush()
   }
 }
 
