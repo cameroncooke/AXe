@@ -204,12 +204,8 @@ extension Touch: BatchConvertible {
         let touchUpEvent = FBSimulatorHIDEvent.touch(direction: .up, x: physicalPoint.x, y: physicalPoint.y)
 
         if touchDown && touchUp {
-            let holdDelay = delay ?? TapTiming.defaultHoldDuration
-            return [
-                .hidBarrier(touchDownEvent),
-                .hostSleep(holdDelay),
-                .hidBarrier(touchUpEvent)
-            ]
+            return Self.pressPrimitives(down: touchDownEvent, up: touchUpEvent,
+                hold: delay ?? TapTiming.defaultHoldDuration, duo: context.duoOwner != nil)
         }
 
         if touchDown {
@@ -218,6 +214,16 @@ extension Touch: BatchConvertible {
 
         if context.duoOwner != nil { return [.duoTouchUp(point: physicalPoint)] }
         return [.hidMergeable(touchUpEvent)]
+    }
+
+    /// A complete press. The Duo owner keeps its connection across the parts and times the hold
+    /// itself. The legacy session waits after every event it sends, 380 ms on DTUHID, so its press
+    /// is one event and that wait follows the UP: with the DOWN sent on its own it sat inside the
+    /// hold, and a 0.1 s press lasted about 0.53 s (#108).
+    static func pressPrimitives(down: FBSimulatorHIDEvent, up: FBSimulatorHIDEvent, hold: Double,
+                                duo: Bool) -> [BatchPrimitive] {
+        guard !duo else { return [.hidBarrier(down), .hostSleep(hold), .hidBarrier(up)] }
+        return [.hidBarrier(.composite([down] + (hold > 0 ? [.delay(hold)] : []) + [up]))]
     }
 }
 

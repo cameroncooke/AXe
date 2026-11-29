@@ -299,23 +299,51 @@ enum HIDBroker {
     }
 
     /// Sends validated primitives in order and records the DOWN point while a contact is held.
+    /// A press that the same request lifts goes as one event. The transport keeps its connection
+    /// open after every event it sends, 380 ms on DTUHID, and that wait has to follow the UP: after
+    /// a DOWN sent on its own it sat inside the hold, so a 0.1 s press lasted about 0.53 s (#108).
     static func send(
         _ primitives: [HIDBrokerPrimitive],
         retainedContact: inout HIDBrokerRetainedContact?,
         event send: (FBSimulatorHIDEvent) async throws -> Void
     ) async throws {
-        for primitive in primitives {
+        var index = primitives.startIndex
+        while index < primitives.endIndex {
+            let primitive = primitives[index]
+            if primitive.kind == .down, let lift = primitives[index...].firstIndex(where: { $0.kind == .up }) {
+                let press = primitives[index...lift]
+                // Recorded before the send: a failure part-way can leave the DOWN delivered.
+                retainedContact = try press.last { $0.kind == .down }.map(contact(of:))
+                try await send(.composite(try press.map(event(for:))))
+                retainedContact = nil
+                index = lift + 1
+                continue
+            }
             switch primitive.kind {
             case .down, .up:
-                guard let x = primitive.x, let y = primitive.y else {
-                    throw CLIError(errorDescription: "Touch primitive is missing coordinates.", code: .invalidArguments)
-                }
-                let direction: FBSimulatorHIDDirection = primitive.kind == .down ? .down : .up
-                try await send(.touch(direction: direction, x: x, y: y))
-                retainedContact = primitive.kind == .down ? HIDBrokerRetainedContact(x: x, y: y) : nil
+                try await send(try event(for: primitive))
+                retainedContact = primitive.kind == .down ? try contact(of: primitive) : nil
             case .delay:
                 try await Task.sleep(for: .seconds(primitive.duration ?? 0))
             }
+            index += 1
+        }
+    }
+
+    private static func contact(of primitive: HIDBrokerPrimitive) throws -> HIDBrokerRetainedContact {
+        guard let x = primitive.x, let y = primitive.y else {
+            throw CLIError(errorDescription: "Touch primitive is missing coordinates.", code: .invalidArguments)
+        }
+        return HIDBrokerRetainedContact(x: x, y: y)
+    }
+
+    private static func event(for primitive: HIDBrokerPrimitive) throws -> FBSimulatorHIDEvent {
+        switch primitive.kind {
+        case .down, .up:
+            let point = try contact(of: primitive)
+            return .touch(direction: primitive.kind == .down ? .down : .up, x: point.x, y: point.y)
+        case .delay:
+            return .delay(primitive.duration ?? 0)
         }
     }
 

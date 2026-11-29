@@ -493,6 +493,78 @@ struct HIDBrokerContactLifetimeTests {
             retainedContact: &contact) { sent.append($0) }
         #expect(contact == nil)
         await HIDBroker.releaseRetainedContact(&contact, logger: AxeLogger()) { sent.append($0) }
-        #expect(sent.count == 2)
+        #expect(sent.count == 1)
+    }
+
+    /// The transport keeps its connection open after every event it sends, 380 ms on DTUHID. A DOWN
+    /// sent on its own put that wait inside the hold, so a 0.1 s press lasted about 0.53 s (#108).
+    @Test("A press lifted in the same request is one event, so the transport's wait follows its UP")
+    func completePressIsOneEvent() async throws {
+        var sent: [FBSimulatorHIDEvent] = []
+        var contact: HIDBrokerRetainedContact?
+        try await HIDBroker.send([.touch(.down, x: 1, y: 2), .delay(0.1), .touch(.up, x: 1, y: 2)],
+            retainedContact: &contact) { sent.append($0) }
+        #expect(sent == [.composite([.touch(direction: .down, x: 1, y: 2), .delay(0.1),
+                                     .touch(direction: .up, x: 1, y: 2)])])
+
+        sent = []
+        try await HIDBroker.send([.touch(.down, x: 1, y: 2), .touch(.up, x: 1, y: 2)],
+            retainedContact: &contact) { sent.append($0) }
+        #expect(sent == [.composite([.touch(direction: .down, x: 1, y: 2), .touch(direction: .up, x: 1, y: 2)])])
+        #expect(contact == nil)
+    }
+
+    @Test("A press whose send fails stays recorded, so the broker lifts it before it exits")
+    func failedPressStaysRetained() async throws {
+        struct SendFailure: Error {}
+        var contact: HIDBrokerRetainedContact?
+        await #expect(throws: SendFailure.self) {
+            try await HIDBroker.send([.touch(.down, x: 5, y: 6), .delay(0), .touch(.up, x: 5, y: 6)],
+                retainedContact: &contact) { _ in throw SendFailure() }
+        }
+        #expect(contact == HIDBrokerRetainedContact(x: 5, y: 6))
+    }
+
+    @Test("A DOWN or an UP on its own is still sent on its own")
+    func partialTouchIsSentAlone() async throws {
+        var sent: [FBSimulatorHIDEvent] = []
+        var contact: HIDBrokerRetainedContact?
+        try await HIDBroker.send([.touch(.down, x: 1, y: 2)], retainedContact: &contact) { sent.append($0) }
+        try await HIDBroker.send([.touch(.up, x: 1, y: 2)], retainedContact: &contact) { sent.append($0) }
+        #expect(sent == [.touch(direction: .down, x: 1, y: 2), .touch(direction: .up, x: 1, y: 2)])
+        #expect(contact == nil)
+    }
+}
+
+@Suite("Plain batch press")
+@MainActor
+struct PlainBatchPressTests {
+    private let down = FBSimulatorHIDEvent.touch(direction: .down, x: 1, y: 2)
+    private let up = FBSimulatorHIDEvent.touch(direction: .up, x: 1, y: 2)
+
+    /// The same wait as the raw broker's: a DOWN sent on its own held the press 380 ms longer (#108).
+    @Test("A complete press on the legacy session is one event with its hold inside")
+    func legacyPressIsOneEvent() {
+        let held = Touch.pressPrimitives(down: down, up: up, hold: 0.1, duo: false)
+        guard held.count == 1, case .hidBarrier(let event) = held[0] else {
+            Issue.record("A legacy press is not one barrier event"); return
+        }
+        #expect(event == .composite([down, .delay(0.1), up]))
+
+        let immediate = Touch.pressPrimitives(down: down, up: up, hold: 0, duo: false)
+        guard immediate.count == 1, case .hidBarrier(let tap) = immediate[0] else {
+            Issue.record("A legacy press without a hold is not one barrier event"); return
+        }
+        #expect(tap == .composite([down, up]))
+    }
+
+    @Test("The Duo owner still takes the press in parts and times the hold itself")
+    func duoPressKeepsItsParts() {
+        let parts = Touch.pressPrimitives(down: down, up: up, hold: 0.1, duo: true)
+        guard parts.count == 3, case .hidBarrier(let first) = parts[0], case .hostSleep(let hold) = parts[1],
+              case .hidBarrier(let last) = parts[2] else {
+            Issue.record("A Duo press is not DOWN, the hold, UP"); return
+        }
+        #expect(first == down && hold == 0.1 && last == up)
     }
 }

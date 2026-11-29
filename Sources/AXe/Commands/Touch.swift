@@ -212,8 +212,9 @@ struct Touch: PhysicalDeviceCommand {
 
         var primitives: [HIDBrokerPrimitive] = []
         if touchDown && touchUp {
-            // Send down and up as separate HID submissions so iOS recognizers
-            // observe a real hold duration for long-press gestures.
+            // Down, the hold and up are separate primitives, so iOS recognizers observe a real hold
+            // for long-press gestures. The broker sends them as one event, so nothing but the hold
+            // comes between the down and the up (#108).
             let touchDelay = delay ?? TapTiming.defaultHoldDuration
 
             logger.info().log("Touch down")
