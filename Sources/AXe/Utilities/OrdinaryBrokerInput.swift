@@ -133,6 +133,12 @@ enum OrdinaryBrokerInput {
         return try FBSimulatorNativeContextReader.capability(for: simulator).hinge == .unsupported
     }
 
+    /// Whether a stroke can carry an edge on this simulator: the iPhone Duo, or a verified DTUHID profile.
+    @MainActor
+    static func sendsEdgeStrokes(to simulator: FBSimulator) -> Bool {
+        (try? usesSharedKeyboardOwner(for: simulator)) == true
+    }
+
     /// Choose the Slider route before input. Older profiles keep their existing raw path.
     /// This discovery returns only a display pair; the broker performs full live admission.
     @MainActor

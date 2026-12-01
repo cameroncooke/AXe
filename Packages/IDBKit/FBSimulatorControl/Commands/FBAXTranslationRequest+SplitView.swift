@@ -41,9 +41,14 @@ extension FBAXTranslationRequest {
 
   /// The applications on screen in split view, the left one first, each with its frames moved to where
   /// its pane is. `main` unchanged with no split view.
-  func mergingSplitView(_ main: [[String: Any]], rootPID: pid_t, bounds: CGRect, keys: Set<FBAXKeys>,
+  func mergingSplitView(_ main: [[String: Any]], root: FBAXPlatformElement, bounds: CGRect, keys: Set<FBAXKeys>,
                         translator: AXPTranslator) throws -> [[String: Any]] {
-    guard let panes = try splitViewPanes(translator: translator, bounds: bounds) else { return main }
+    let rootPID = root.axTranslationPid
+    let panes = try splitViewPanes(translator: translator, bounds: bounds)
+    // Where an app's own frames may start on screen: a pane's corner, or the screen's with no split view.
+    let offsets = panes.map { [$0.leading.origin, $0.trailing.origin] } ?? [.zero]
+    let main = try droppingUnreachableWindows(main, application: root, offsets: offsets, translator: translator)
+    guard let panes else { return main }
     let applications = splitViewObjects(attribute: 63, parameter: FBAXSplitView.onScreenApplicationsAttribute,
                                         of: panes.springBoard, translator: translator)
       .filter { $0.isApplicationElement && $0.pid != panes.springBoard.pid }
@@ -52,7 +57,8 @@ extension FBAXTranslationRequest {
       hit: { try self.splitViewHit($0, translator: translator)?.pid },
       read: { pid in
         guard let object = applications.first(where: { $0.pid == pid }) else { return nil }
-        return try self.serializedApplication(object, keys: keys, translator: translator, panel: self.splitViewPanelRead())
+        return try self.serializedApplication(object, keys: keys, translator: translator, panel: self.splitViewPanelRead(),
+                                              offsets: offsets)
       })
   }
 
@@ -85,7 +91,8 @@ extension FBAXTranslationRequest {
     var cards = frontmostWindowCard(springBoard: springBoard, translator: translator)
     guard let springBoardElement = splitViewElement(springBoard, translator: translator) else { return main }
     let screen = springBoardElement.axFrame().size
-    var trees: [[[String: Any]]] = [main]
+    var trees: [[[String: Any]]] = [try droppingUnreachableWindows(main, application: root,
+      offsets: [.zero] + cards.map(\.frame.origin), translator: translator)]
     var home: [[String: Any]]?
     if !others.isEmpty {
       // The one card SpringBoard hands over is the frontmost app's; the rest are in its tree.
@@ -95,7 +102,8 @@ extension FBAXTranslationRequest {
       home = tree
       cards += FBAXSplitView.windowCards(in: tree)
       for object in others {
-        if let tree = try serializedApplication(object, keys: keys, translator: translator, panel: nil) { trees.append(tree) }
+        if let tree = try serializedApplication(object, keys: keys, translator: translator, panel: nil,
+                                                offsets: cards.map(\.frame.origin)) { trees.append(tree) }
       }
     }
     let placed = try FBAXSplitView.placingWindows(trees, cards: cards, screen: screen,
@@ -136,11 +144,70 @@ extension FBAXTranslationRequest {
   /// comes back with nothing in it until the simulator's accessibility has been prepared again; the
   /// caller sees the empty application and makes the prepared read.
   private func serializedApplication(_ object: AXPTranslationObject, keys: Set<FBAXKeys>, translator: AXPTranslator,
-                                     panel: FBAXPanelRead?) throws -> [[String: Any]]? {
+                                     panel: FBAXPanelRead?, offsets: [CGPoint] = []) throws -> [[String: Any]]? {
     guard let application = splitViewElement(object, translator: translator) else { return nil }
-    return try FBSimulatorAccessibilitySerializer.recursiveDescription(
+    let tree = try FBSimulatorAccessibilitySerializer.recursiveDescription(
       fromElement: application, token: token, nestedFormat: true, keys: keys, collector: collector,
       coverageGrid: nil, seenPids: nil, panel: panel)
+    return offsets.isEmpty ? tree
+      : try droppingUnreachableWindows(tree, application: application, offsets: offsets, translator: translator)
+  }
+
+  /// An application's tree without the windows that nothing on screen belongs to.
+  ///
+  /// Measured on the iPhone Duo simulator (iOS 27.3): when split view's halves are swapped, iOS makes a
+  /// new scene for an app that supports several windows as it moves to the right half, and the app goes
+  /// on listing the old scene's window. Reminders went from 142 elements to 218 to 294 over two swaps,
+  /// every control listed once for each window at the same place, so a lookup by identifier found
+  /// several. Only the live window answers a hit test, and the element that answers is the very
+  /// element in the tree, so a window is kept when a hit test at one of its first controls returns that
+  /// control itself. Nothing is asked unless the app has two or more windows of some size, and nothing
+  /// is left out unless at least one of them is found to be live. `offsets` are where the app's own
+  /// frames may start on screen.
+  private func droppingUnreachableWindows(_ tree: [[String: Any]], application: FBAXPlatformElement, offsets: [CGPoint],
+                                          translator: AXPTranslator) throws -> [[String: Any]] {
+    func size(_ element: [String: Any]) -> Int {
+      1 + (element["children"] as? [[String: Any]] ?? []).reduce(0) { $0 + size($1) }
+    }
+    guard var root = tree.first, tree.count == 1, let children = root["children"] as? [[String: Any]] else { return tree }
+    let sizeable = Set(children.indices.filter { size(children[$0]) >= 10 })
+    guard sizeable.count >= 2 else { return tree }
+    application.axSetBridgeDelegateToken(token)
+    let windows = application.axChildren()
+    guard windows.count == children.count else { return tree }
+    let transform = displayContext.flatMap(FBAXPanelFrameTransform.init(context:))
+    var live: Set<Int> = []
+    for index in sizeable.sorted() {
+      try Task.checkCancellation()
+      var controls: [FBAXPlatformElement] = []
+      var visited = 0
+      func visit(_ element: FBAXPlatformElement) {
+        guard controls.count < 3, visited < 80 else { return }
+        visited += 1
+        element.axSetBridgeDelegateToken(token)
+        let below = element.axChildren()
+        if below.isEmpty { controls.append(element) } else { below.forEach(visit) }
+      }
+      visit(windows[index])
+      search: for control in controls {
+        guard let identity = control.axNativeIdentity() else { continue }
+        let frame = control.axFrame()
+        guard frame.width > 0, frame.height > 0 else { continue }
+        // An app's frames are the interface's; where a process reports the panel's own, the turned frame is tried too.
+        let frames = [frame] + (transform.map { [$0.logicalFrame(frame)] } ?? [])
+        for frame in frames { for offset in offsets {
+          let point = CGPoint(x: frame.midX + offset.x, y: frame.midY + offset.y)
+          if let hit = try? splitViewHit(point, translator: translator),
+             splitViewElement(hit, translator: translator)?.axNativeIdentity() == identity {
+            live.insert(index)
+            break search
+          }
+        } }
+      }
+    }
+    guard !live.isEmpty, live.count < sizeable.count else { return tree }
+    root["children"] = children.indices.filter { !sizeable.contains($0) || live.contains($0) }.map { children[$0] }
+    return [root]
   }
 
   /// SpringBoard's application element, reached from the status bar, which is SpringBoard's. The clock

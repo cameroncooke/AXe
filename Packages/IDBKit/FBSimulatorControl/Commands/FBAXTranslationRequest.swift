@@ -155,7 +155,7 @@ final class FBAXTranslationRequest {
       panel: makePanelRead()
     )
     if options.includeSplitViewApplications, options.nestedFormat, displayContext != nil, let translator {
-      mainAppElements = try mergingSplitView(mainAppElements, rootPID: element.axTranslationPid,
+      mainAppElements = try mergingSplitView(mainAppElements, root: element,
         bounds: screenBounds, keys: keys, translator: translator)
     } else if options.includeSplitViewApplications, options.nestedFormat, readsWindowedDevice, let translator {
       mainAppElements = try mergingWindows(mainAppElements, root: element, keys: keys, translator: translator)

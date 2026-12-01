@@ -112,7 +112,7 @@ axe split-view pin --udid <UDID>           # the two leave and return together; 
 - Input: `tap`, `touch`, `swipe`, `drag`, `draw`, `type`, `key*` and coordinate gestures work in either half.
 - Scroll presets: pass `--inside-id` or `--inside-label`. Without one the stroke starts on the bar between the apps and nothing scrolls.
 - `slider` works in the left half only (`rejectedBeforeInput` in the right): `split-view swap` first.
-- After `swap`, an app that supports several windows can list every element twice (`ambiguousElement`). Tap by coordinates, or relaunch the app.
+- `ambiguousElement` on an ID right after `swap`: read again. An app's old window drops out of the tree once the halves have settled, about half a second.
 
 iPad simulator (iPadOS 27, apps are windows):
 

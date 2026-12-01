@@ -619,6 +619,27 @@ struct Gesture: PhysicalDeviceCommand {
         
         try await performGlobalSetup(logger: logger)
 
+        // The home gesture. On a simulator with the DTUHID touch service a touch counts as coming from
+        // the edge only on a connection opened for that edge; on the shared connection the same stroke
+        // is a swipe on the app, and the app stayed where it was (iPhone Duo simulator, iOS 27.3, both
+        // screens). A simulator with no measured screen keeps the ordinary route below.
+        if case .swipeFromBottomEdge = preset, until.query == nil, insideQuery == nil, screenWidth == nil, screenHeight == nil {
+            let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
+            if await OrdinaryBrokerInput.sendsEdgeStrokes(to: simulator), let observation = await SplitViewStroke.observation(of: simulator) {
+                let size = observation.displayContext.logicalSize
+                let points = preset.coordinates(screenWidth: size.width, screenHeight: size.height, edgeInset: edgeInset ?? 1)
+                let stroke = SplitViewStroke(samples: [
+                    .init(point: CGPoint(x: points.startX, y: points.startY), time: 0),
+                    .init(point: CGPoint(x: points.endX, y: points.endY), time: duration ?? preset.defaultDuration),
+                ], fromBottomEdge: true)
+                if let preDelay, preDelay > 0 { try await Task.sleep(for: .seconds(preDelay)) }
+                try await stroke.send(to: simulator, observation: observation)
+                if let postDelay, postDelay > 0 { try await Task.sleep(for: .seconds(postDelay)) }
+                logger.info().log("Gesture completed successfully")
+                return
+            }
+        }
+
         // A broker that is already running binds the screen and lays the preset out on it. A preset with
         // an explicit screen size, one inside an element and one repeated until an element shows read or
         // override the screen first, so they keep the measured route.

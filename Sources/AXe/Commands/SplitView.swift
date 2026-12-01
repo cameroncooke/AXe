@@ -362,7 +362,7 @@ struct SplitView: PhysicalDeviceCommand {
                 }
             },
             send: { stroke in
-                try await send(try stroke(observation.displayContext.logicalSize), to: simulator, observation: observation)
+                try await stroke(observation.displayContext.logicalSize).send(to: simulator, observation: observation)
             })
         try DeviceState.emit(after, text: after.textLines)
     }
@@ -455,7 +455,7 @@ struct SplitView: PhysicalDeviceCommand {
                     NSRectFromString(found["AXFrame"] as? String ?? ""))
         }
         func touch(_ samples: [SplitViewStroke.Sample]) async throws {
-            try await send(SplitViewStroke(samples: samples, fromBottomEdge: false), to: simulator, observation: observation)
+            try await SplitViewStroke(samples: samples, fromBottomEdge: false).send(to: simulator, observation: observation)
         }
         /// Where the window's controls are. A window that fills the screen hides them; pulling its
         /// corner in shows them.
@@ -604,17 +604,22 @@ struct SplitView: PhysicalDeviceCommand {
         return left >= right
     }
 
+}
+
+extension SplitViewStroke {
+    /// Sends the stroke to a simulator on a connection of its own. A touch carries an edge only on a
+    /// connection that was opened for that edge, so a stroke from the bottom edge cannot share the
+    /// connection ordinary input uses.
     @MainActor
-    private func send(_ stroke: SplitViewStroke, to simulator: FBSimulator,
-                      observation: FBSimulatorHIDSessionObservation) async throws {
-        guard !stroke.samples.isEmpty else { return }
+    func send(to simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation) async throws {
+        guard !samples.isEmpty else { return }
         let context = observation.displayContext
         let lease = try HIDInputLease.acquire(simulatorUDID: simulator.udid)
         defer { withExtendedLifetime(lease) {} }
         let hid = try await FBSimulatorHID.ready(for: simulator, displayContext: context,
-            nativeEdge: stroke.fromBottomEdge ? FBSimulatorHIDLogicalEdge.bottom.nativeEdge(for: context.rotation) : .none)
+            nativeEdge: fromBottomEdge ? FBSimulatorHIDLogicalEdge.bottom.nativeEdge(for: context.rotation) : .none)
         defer { hid.disconnect() }
-        let steps = stroke.steps
+        let steps = steps
         do {
             for (index, step) in steps.enumerated() {
                 try await FBSimulatorHIDEvent.touch(direction: index == steps.count - 1 ? .up : .down,
@@ -629,5 +634,16 @@ struct SplitView: PhysicalDeviceCommand {
             throw error
         }
         try await hid.waitBeforeDisconnect()
+    }
+
+    /// The observation a stroke needs: the active screen, measured. Nil where the simulator has no
+    /// measured screen, as on runtimes before the DTUHID touch service.
+    @MainActor
+    static func observation(of simulator: FBSimulator) async -> FBSimulatorHIDSessionObservation? {
+        if let duo = try? await AccessibilityFetcher.measuredDuoObservation(for: simulator) { return duo }
+        guard let discovery = try? await ActivePanelReader.discoverWithMetadata(for: simulator) else { return nil }
+        let panel = discovery.readback.snapshot.activePanel.identity
+        return try? await FBSimulatorNativeContextReader(simulator: simulator, screenID: panel.displayID,
+            screenUniqueID: panel.uniqueID).observation()
     }
 }

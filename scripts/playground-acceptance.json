@@ -78,7 +78,9 @@
     "OutputSchemaValidator.swift",
     "PlaygroundGestureConvenienceTests.swift",
     "TestUIState.swift",
-    "TestUtilities.swift"
+    "TestUtilities.swift",
+    "PlaygroundDuoSplitViewTests.swift",
+    "PlaygroundPadWindowTests.swift"
   ],
   "profiles": {
     "iphone": [
@@ -134,7 +136,8 @@
       "PlaygroundOrdinaryTextTests",
       "PlaygroundWindowTests",
       "PlaygroundOrdinaryMediaTests",
-      "PlaygroundAgentWebTests"
+      "PlaygroundAgentWebTests",
+      "PlaygroundPadWindowTests"
     ],
     "duo": [
       "PlaygroundDuoCoreTests",
@@ -161,6 +164,7 @@
       "PlaygroundDuoLegacyBatchInterruptionTests",
       "PlaygroundDuoSameAppFoldTests",
       "PlaygroundDuoHorizontalPresetTests",
+      "PlaygroundDuoSplitViewTests",
       "PlaygroundDuoManualBoundaryTests",
       "PlaygroundSelectedClientExitTests",
       "PlaygroundAgentTests",
@@ -415,7 +419,8 @@
         "PlaygroundGestureConvenienceTests",
         "PlaygroundOrdinaryRegressionTests",
         "PlaygroundOrdinaryInputTests",
-        "PlaygroundOrdinaryBatchTests"
+        "PlaygroundOrdinaryBatchTests",
+        "PlaygroundPadWindowTests"
       ],
       "duo": [
         "PlaygroundDuoCoreTests",
@@ -442,6 +447,7 @@
         "PlaygroundDuoLegacyBatchInterruptionTests",
         "PlaygroundDuoSameAppFoldTests",
         "PlaygroundDuoHorizontalPresetTests",
+        "PlaygroundDuoSplitViewTests",
         "PlaygroundDuoManualBoundaryTests",
         "PlaygroundSelectedClientExitTests"
       ]
@@ -636,7 +642,9 @@
     "PlaygroundOrdinaryTextTests": "PlaygroundOrdinaryKeyboardTests.swift",
     "PlaygroundOrdinaryButtonTests": "PlaygroundOrdinaryKeyboardTests.swift",
     "PlaygroundOrdinaryMediaTests": "PlaygroundOrdinaryMediaTests.swift",
-    "PlaygroundAgentWebTests": "PlaygroundAgentWebTests.swift"
+    "PlaygroundAgentWebTests": "PlaygroundAgentWebTests.swift",
+    "PlaygroundDuoSplitViewTests": "PlaygroundDuoSplitViewTests.swift",
+    "PlaygroundPadWindowTests": "PlaygroundPadWindowTests.swift"
   },
   "directSuiteSources": {
     "PlaygroundAgentAdaptiveOutputTests": "PlaygroundAgentAdaptiveOutputTests.swift",

@@ -82,5 +82,7 @@
   "PlaygroundOrdinaryTextTests": 9,
   "PlaygroundOrdinaryButtonTests": 4,
   "PlaygroundOrdinaryMediaTests": 6,
-  "PlaygroundAgentWebTests": 2
+  "PlaygroundAgentWebTests": 2,
+  "PlaygroundDuoSplitViewTests": 6,
+  "PlaygroundPadWindowTests": 1
 }
