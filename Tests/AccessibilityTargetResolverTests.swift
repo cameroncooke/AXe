@@ -284,6 +284,31 @@ struct AccessibilityTargetResolverTests {
         #expect(match.element.normalizedValue == "0.25")
     }
 
+    @Test("In split view a match belongs to the application that holds it")
+    func splitViewMatchOwner() throws {
+        let roots = try decodeElements(
+            """
+            [
+              { "type": "Application", "pid": 100, "AXLabel": "Settings",
+                "frame": { "x": 0, "y": 0, "width": 669, "height": 951 },
+                "children": [ { "type": "Slider", "role": "AXSlider", "AXUniqueId": "brightness", "AXValue": "0.5",
+                                "frame": { "x": 20, "y": 200, "width": 300, "height": 34 } } ] },
+              { "type": "Application", "pid": 200, "AXLabel": "Music",
+                "frame": { "x": 0, "y": 0, "width": 669, "height": 951 },
+                "children": [ { "type": "Slider", "role": "AXSlider", "AXUniqueId": "volume", "AXValue": "0.25",
+                                "frame": { "x": 502, "y": 200, "width": 300, "height": 34 } } ] }
+            ]
+            """
+        )
+        let left = try AccessibilityTargetResolver.resolveElement(roots: roots, query: .id("brightness"))
+        #expect(left.applicationPID == 100 && left.inFrontmostApplication)
+        let right = try AccessibilityTargetResolver.resolveElement(roots: roots, query: .id("volume"))
+        #expect(right.applicationPID == 200 && !right.inFrontmostApplication)
+        // One application, as always outside split view.
+        let alone = try AccessibilityTargetResolver.resolveElement(roots: [roots[1]], query: .id("volume"))
+        #expect(alone.applicationPID == 200 && alone.inFrontmostApplication)
+    }
+
     private func decodeElements(_ json: String) throws -> [AccessibilityElement] {
         let data = try #require(json.data(using: .utf8))
         return try JSONDecoder().decode([AccessibilityElement].self, from: data)

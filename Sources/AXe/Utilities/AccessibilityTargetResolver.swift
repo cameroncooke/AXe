@@ -53,13 +53,18 @@ struct AccessibilityMatch {
     let selectorDescription: String
     let applicationFrame: AccessibilityElement.Frame?
     let applicationPID: Int32?
+    /// False for the second application of a split view. The frontmost application, which the owned
+    /// accessibility route reads, is the first one.
+    let inFrontmostApplication: Bool
 
     init(element: AccessibilityElement, selectorDescription: String,
-         applicationFrame: AccessibilityElement.Frame?, applicationPID: Int32? = nil) {
+         applicationFrame: AccessibilityElement.Frame?, applicationPID: Int32? = nil,
+         inFrontmostApplication: Bool = true) {
         self.element = element
         self.selectorDescription = selectorDescription
         self.applicationFrame = applicationFrame
         self.applicationPID = applicationPID
+        self.inFrontmostApplication = inFrontmostApplication
     }
 }
 
@@ -101,11 +106,14 @@ struct AccessibilityTargetResolver {
             selectorDescription = "--value '\(rawValue)'"
         }
 
+        // In split view the tree holds two applications; the match belongs to one of them.
+        let owners = roots.count > 1 ? roots.filter { contains(matchedElement, in: $0) } : roots
         return AccessibilityMatch(
             element: matchedElement,
             selectorDescription: selectorDescription,
-            applicationFrame: applicationFrame(from: roots),
-            applicationPID: applicationPID(from: roots)
+            applicationFrame: applicationFrame(from: owners.isEmpty ? roots : owners),
+            applicationPID: applicationPID(from: owners),
+            inFrontmostApplication: roots.count < 2 || roots.first.map { contains(matchedElement, in: $0) } == true
         )
     }
 
@@ -153,6 +161,10 @@ struct AccessibilityTargetResolver {
         guard roots.count == 1, let application = roots.first, application.type == "Application",
               let pid = application.pid, pid > 0 else { return nil }
         return pid
+    }
+
+    private static func contains(_ element: AccessibilityElement, in root: AccessibilityElement) -> Bool {
+        sameElement(root, element) || (root.children ?? []).contains { contains(element, in: $0) }
     }
 
     private static func applicationFrame(from roots: [AccessibilityElement]) -> AccessibilityElement.Frame? {

@@ -222,6 +222,12 @@ struct Slider: AsyncParsableCommand {
         // Numeric endpoints use the verified semantic endpoint route where the owned route is
         // available, as selected and agent modes do. Elsewhere they keep the existing HID drag,
         // so an endpoint never adds a refusal that the drag did not have.
+        // The slider route reads the frontmost application, which in split view is the left one, and
+        // a plain drag does not set a value closely enough to confirm it.
+        guard initialMatch.inFrontmostApplication else {
+            throw CLIError(errorDescription: "The slider is in the right pane of a split view, and slider works in the left pane only. Run `axe split-view swap` first, or drag with coordinates. No input was sent.",
+                code: .rejectedBeforeInput)
+        }
         let ownedDisplay: ActivePanelIdentity?
         if endpoint != nil {
             ownedDisplay = try? await OrdinaryBrokerInput.captureSliderDisplay(

@@ -113,7 +113,7 @@ public enum FBAXSplitView {
       }
       let moved = application.map { shifted(application: $0, by: pane.origin) }
       // An application with nothing to look up is taken at its word.
-      let probes = elements(in: moved, within: pane, limit: 3)
+      let probes = elements(in: moved, within: pane, limit: 6)
       guard try probes.isEmpty || probes.contains(where: {
         try hit(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) == $0.pid
       }) else { return }
@@ -156,42 +156,31 @@ public enum FBAXSplitView {
   }
 
   /// The first descendants with a process and a frame inside `bounds`, depth first, at most `limit`.
+  /// Elements without children come first, and no place twice. A container's middle can be an empty
+  /// place between its children, and nothing answers a hit test there: on the simulator an app whose
+  /// page had scrolled left a gap in the middle of its pane, and its three outermost groups, which all
+  /// fill the pane, were the only elements asked.
   public static func elements(in elements: [[String: Any]], within bounds: CGRect,
                               limit: Int) -> [(frame: CGRect, pid: Int32)] {
-    var found: [(frame: CGRect, pid: Int32)] = []
+    var leaves: [(frame: CGRect, pid: Int32)] = []
+    var containers: [(frame: CGRect, pid: Int32)] = []
     func visit(_ elements: [[String: Any]], depth: Int) {
-      for element in elements where found.count < limit {
+      for element in elements where leaves.count < limit {
+        let children = element["children"] as? [[String: Any]] ?? []
         if depth > 0, let frame = element["frame"] as? [String: Any],
            let x = (frame["x"] as? NSNumber)?.doubleValue, let y = (frame["y"] as? NSNumber)?.doubleValue,
            let width = (frame["width"] as? NSNumber)?.doubleValue,
            let height = (frame["height"] as? NSNumber)?.doubleValue, width > 0, height > 0,
            let pid = (element["pid"] as? NSNumber)?.int32Value, pid > 0 {
           let rect = CGRect(x: x, y: y, width: width, height: height)
-          if bounds.contains(rect) { found.append((rect, pid)) }
+          if bounds.contains(rect), !(leaves + containers).contains(where: { $0.frame == rect }) {
+            if children.isEmpty { leaves.append((rect, pid)) } else if containers.count < limit { containers.append((rect, pid)) }
+          }
         }
-        if let children = element["children"] as? [[String: Any]] { visit(children, depth: depth + 1) }
+        visit(children, depth: depth + 1)
       }
     }
     visit(elements, depth: 0)
-    return found
-  }
-
-  /// The first descendant with a process and a frame inside `bounds`, depth first. It is where a moved
-  /// application is checked: the element's own process must answer a hit test at its centre.
-  public static func firstElement(in elements: [[String: Any]], within bounds: CGRect,
-                                  depth: Int = 0) -> (frame: CGRect, pid: Int32)? {
-    for element in elements {
-      if depth > 0, let frame = element["frame"] as? [String: Any],
-         let x = (frame["x"] as? NSNumber)?.doubleValue, let y = (frame["y"] as? NSNumber)?.doubleValue,
-         let width = (frame["width"] as? NSNumber)?.doubleValue,
-         let height = (frame["height"] as? NSNumber)?.doubleValue, width > 0, height > 0,
-         let pid = (element["pid"] as? NSNumber)?.int32Value, pid > 0 {
-        let rect = CGRect(x: x, y: y, width: width, height: height)
-        if bounds.contains(rect) { return (rect, pid) }
-      }
-      if let children = element["children"] as? [[String: Any]],
-         let found = firstElement(in: children, within: bounds, depth: depth + 1) { return found }
-    }
-    return nil
+    return Array((leaves + containers).prefix(limit))
   }
 }

@@ -560,6 +560,36 @@ struct PhysicalDeviceDisplayTests {
         #expect(FBAXSplitView.elements(in: tree, within: leading, limit: 3).map(\.pid) == [app, page])
     }
 
+    @Test("An app is looked up at its controls, not in the middle of the groups that hold them")
+    func splitViewProbes() {
+        let leading = CGRect(x: 0, y: 0, width: 469, height: 669), trailing = CGRect(x: 482, y: 0, width: 469, height: 669)
+        func frame(_ x: Double, _ y: Double, _ width: Double, _ height: Double) -> [String: Any] {
+            ["x": x, "y": y, "width": width, "height": height]
+        }
+        // Measured on the simulator: three groups that fill the pane, then the controls. With the page
+        // scrolled the middle of the pane was a gap between two controls, where nothing answered.
+        let controls: [[String: Any]] = [
+            ["pid": 10, "frame": frame(84, 38, 104, 21), "children": [[String: Any]]()],
+            ["pid": 10, "frame": frame(108, 296, 337, 34), "children": [[String: Any]]()],
+        ]
+        let inner: [String: Any] = ["pid": 10, "frame": frame(0, 0, 469, 669), "children": controls]
+        let middle: [String: Any] = ["pid": 10, "frame": frame(0, 0, 469, 669), "children": [inner]]
+        let outer: [String: Any] = ["pid": 10, "frame": frame(0, 0, 469, 669), "children": [middle]]
+        let app: [[String: Any]] = [["pid": 10, "AXLabel": "Playground", "frame": frame(0, 0, 669, 951), "children": [outer]]]
+        let probes = FBAXSplitView.elements(in: app, within: leading, limit: 3)
+        #expect(probes.map(\.frame.minY) == [38, 296, 0])
+        let hit: (CGPoint) -> Int32? = { point in
+            guard point.x < 469 else { return 20 }
+            return controls.contains { ($0["frame"] as? [String: Double]).map {
+                CGRect(x: $0["x"]!, y: $0["y"]!, width: $0["width"]!, height: $0["height"]!).contains(point) } == true } ? 10 : nil
+        }
+        let other: [[String: Any]] = [["pid": 20, "AXLabel": "Settings", "frame": frame(0, 0, 669, 951), "children": [
+            ["pid": 20, "frame": frame(20, 100, 300, 50), "children": [[String: Any]]()]]]]
+        let both = FBAXSplitView.arrange(frontmost: app, frontmostPID: 10, onScreen: [10, 20], springBoard: 1,
+            panes: (leading, trailing), hit: hit, read: { $0 == 20 ? other : nil })
+        #expect(both.compactMap { $0["AXLabel"] as? String } == ["Playground", "Settings"])
+    }
+
     @Test("Split view lists the apps SpringBoard names, left first, and drops one that has left the screen")
     func splitViewArrange() {
         let leading = CGRect(x: 0, y: 0, width: 469, height: 669), trailing = CGRect(x: 482, y: 0, width: 469, height: 669)

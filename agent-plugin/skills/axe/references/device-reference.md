@@ -109,6 +109,10 @@ axe split-view pin --udid <UDID>           # the two leave and return together; 
 - `describe-ui` lists both apps as two applications, left first, positions as on screen. `--point` and `tap --id`/`--label`/`--value` work in either half. The same ID or label in both apps is `ambiguousElement`: use coordinates from the tree.
 - `--agent` reads the left app only. For the right app use `describe-ui` and plain `tap`.
 - Pinned apps go home together and come back together when either is opened.
+- Input: `tap`, `touch`, `swipe`, `drag`, `draw`, `type`, `key*` and coordinate gestures work in either half.
+- Scroll presets: pass `--inside-id` or `--inside-label`. Without one the stroke starts on the bar between the apps and nothing scrolls.
+- `slider` works in the left half only (`rejectedBeforeInput` in the right): `split-view swap` first.
+- After `swap`, an app that supports several windows can list every element twice (`ambiguousElement`). Tap by coordinates, or relaunch the app.
 
 ## App input on the iPhone Duo
 

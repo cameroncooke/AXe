@@ -289,6 +289,8 @@ axe split-view full left --udid "$UDID"               # the left app has the who
 
 While the screen is split, `describe-ui` lists both apps as two applications, the left one first, with every position as it is on screen, and `describe-ui --point` and `tap --id`, `--label` and `--value` work in either half. An ID or label that both apps use is ambiguous, as within one app. Agent mode still reads the left app only.
 
+Every plain input command works in either half, pinned or not: `tap`, `touch`, `swipe`, `drag`, `draw`, `type`, `key`, `key-sequence`, `key-combo` and the coordinate gestures, checked 21 of 22 in the right half and 22 of 22 in the left on the Duo simulator. Three things differ. A scroll preset with no `--inside-id` or `--inside-label` starts in the middle of the screen, which is the bar between the apps, so nothing scrolls: name the element to scroll inside, or `swipe` between points in one half. `slider` works in the left half only, because it reads the frontmost app; in the right half it is refused before any input, and `split-view swap` brings the app over. And an app that can open several windows keeps the window it had before a `swap` in its tree, so after a swap its elements can be listed twice and `tap --id` reports several matches until the app is relaunched; coordinates still work.
+
 ## Settings
 
 `axe settings` changes device-wide settings on a booted simulator or a connected iPhone or iPad, through `xcrun devicectl` (Xcode 27 or later).
