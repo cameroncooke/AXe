@@ -29,7 +29,7 @@ enum PhysicalAccessibility {
         }
     }
 
-    static func project(_ archive: PhysicalAXTreeArchive, display: PhysicalDeviceDisplay,
+    static func project(_ archive: PhysicalAXTreeArchive, display: PhysicalDeviceDisplay, windowed: Bool = false,
                         forward: ((FBPhysicalAXTreeProjection.LiveRequest) throws -> Data)? = nil) throws -> PhysicalAccessibilitySnapshot {
         let json: Data
         let roots: [AccessibilityElement]
@@ -39,6 +39,12 @@ enum PhysicalAccessibility {
                 json = try FBPhysicalAXTreeProjection.read(archive: archive.data, entries: projectionEntries(archive),
                                                            forward: forward) { root, reader in
                     try PhysicalSplitView.merged(root: root, reader: reader, display: display)
+                }
+            } else if let forward, windowed {
+                // An iPad's app is a window that can be anywhere on screen.
+                json = try FBPhysicalAXTreeProjection.read(archive: archive.data, entries: projectionEntries(archive),
+                                                           forward: forward) { root, reader in
+                    try PhysicalSplitView.placedInWindow(root: root, reader: reader, display: display)
                 }
             } else {
                 json = try FBPhysicalAXTreeProjection.json(archive: archive.data, entries: projectionEntries(archive),

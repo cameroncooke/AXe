@@ -51,11 +51,8 @@ extension FBAXTranslationRequest {
       springBoard: panes.springBoard.pid, panes: (panes.leading, panes.trailing),
       hit: { try self.splitViewHit($0, translator: translator)?.pid },
       read: { pid in
-        guard let object = applications.first(where: { $0.pid == pid }),
-              let application = self.splitViewElement(object, translator: translator) else { return nil }
-        return try FBSimulatorAccessibilitySerializer.recursiveDescription(
-          fromElement: application, token: self.token, nestedFormat: true, keys: keys, collector: self.collector,
-          coverageGrid: nil, seenPids: nil, panel: self.splitViewPanelRead())
+        guard let object = applications.first(where: { $0.pid == pid }) else { return nil }
+        return try self.serializedApplication(object, keys: keys, translator: translator, panel: self.splitViewPanelRead())
       })
   }
 
@@ -66,6 +63,107 @@ extension FBAXTranslationRequest {
     if let many = elements as? [[String: Any]] { return many.map { FBAXSplitView.moved($0, by: pane.origin) } }
     if let one = elements as? [String: Any] { return FBAXSplitView.moved(one, by: pane.origin) }
     return elements
+  }
+
+  // MARK: - Windowed apps on an iPad
+
+  /// Whether this request reads an iPad, where apps are windows. See `FBAXSplitView`.
+  var readsWindowedDevice: Bool {
+    displayContext == nil && device?.deviceType?.identifier.contains("iPad") == true
+  }
+
+  /// The applications on screen on an iPad, the frontmost first, each with its frames moved to where
+  /// its window is. `main` unchanged when nothing has moved or SpringBoard gives no card.
+  func mergingWindows(_ main: [[String: Any]], root: FBAXPlatformElement, keys: Set<FBAXKeys>,
+                      translator: AXPTranslator) throws -> [[String: Any]] {
+    try Task.checkCancellation()
+    let rootPID = root.axTranslationPid
+    guard let springBoard = try springBoardApplication(translator: translator), springBoard.pid != rootPID else { return main }
+    let others = splitViewObjects(attribute: 63, parameter: FBAXSplitView.onScreenApplicationsAttribute,
+                                  of: springBoard, translator: translator)
+      .filter { $0.isApplicationElement && $0.pid != springBoard.pid && $0.pid != rootPID }
+    var cards = frontmostWindowCard(springBoard: springBoard, translator: translator)
+    guard let springBoardElement = splitViewElement(springBoard, translator: translator) else { return main }
+    let screen = springBoardElement.axFrame().size
+    var trees: [[[String: Any]]] = [main]
+    var home: [[String: Any]]?
+    if !others.isEmpty {
+      // The one card SpringBoard hands over is the frontmost app's; the rest are in its tree.
+      let tree = try FBSimulatorAccessibilitySerializer.recursiveDescription(
+        fromElement: springBoardElement, token: token, nestedFormat: true, keys: keys, collector: nil,
+        coverageGrid: nil, seenPids: nil, panel: nil)
+      home = tree
+      cards += FBAXSplitView.windowCards(in: tree)
+      for object in others {
+        if let tree = try serializedApplication(object, keys: keys, translator: translator, panel: nil) { trees.append(tree) }
+      }
+    }
+    let placed = try FBAXSplitView.placingWindows(trees, cards: cards, screen: screen,
+      hit: { try self.splitViewHit($0, translator: translator)?.pid })
+    guard !placed.frontmostPlaced else { return placed.applications }
+    // The frontmost app has slid off the screen, which shows the home screen: that is what can be used.
+    let springBoardTree = try home ?? FBSimulatorAccessibilitySerializer.recursiveDescription(
+      fromElement: springBoardElement, token: token, nestedFormat: true, keys: keys, collector: nil,
+      coverageGrid: nil, seenPids: nil, panel: nil)
+    return springBoardTree + placed.applications
+  }
+
+  /// A point read's element on an iPad, moved to where its app's window is.
+  func movingToWindow(_ elements: Any, keys: Set<FBAXKeys>, translator: AXPTranslator) throws -> Any {
+    guard case .point(let point) = kind, let object = try splitViewHit(point, translator: translator),
+          let application = splitViewObjects(attribute: 41, parameter: nil, of: object, translator: translator).first,
+          application.isApplicationElement, let root = splitViewElement(application, translator: translator),
+          let springBoard = try springBoardApplication(translator: translator), springBoard.pid != application.pid else {
+      return elements
+    }
+    let size = root.axFrame().size
+    let label = root.axLabel()
+    var origin = FBAXSplitView.windowOrigin(applicationLabel: label, size: size,
+      cards: frontmostWindowCard(springBoard: springBoard, translator: translator))
+    if origin == nil, let element = splitViewElement(springBoard, translator: translator) {
+      origin = FBAXSplitView.windowOrigin(applicationLabel: label, size: size,
+        cards: FBAXSplitView.windowCards(in: try FBSimulatorAccessibilitySerializer.recursiveDescription(
+          fromElement: element, token: token, nestedFormat: true, keys: keys, collector: nil,
+          coverageGrid: nil, seenPids: nil, panel: nil)))
+    }
+    guard let origin, origin != .zero else { return elements }
+    if let many = elements as? [[String: Any]] { return many.map { FBAXSplitView.moved($0, by: origin) } }
+    if let one = elements as? [String: Any] { return FBAXSplitView.moved(one, by: origin) }
+    return elements
+  }
+
+  /// One of the applications SpringBoard names, serialized. An app that was launched beside another
+  /// comes back with nothing in it until the simulator's accessibility has been prepared again; the
+  /// caller sees the empty application and makes the prepared read.
+  private func serializedApplication(_ object: AXPTranslationObject, keys: Set<FBAXKeys>, translator: AXPTranslator,
+                                     panel: FBAXPanelRead?) throws -> [[String: Any]]? {
+    guard let application = splitViewElement(object, translator: translator) else { return nil }
+    return try FBSimulatorAccessibilitySerializer.recursiveDescription(
+      fromElement: application, token: token, nestedFormat: true, keys: keys, collector: collector,
+      coverageGrid: nil, seenPids: nil, panel: panel)
+  }
+
+  /// SpringBoard's application element, reached from the status bar, which is SpringBoard's. The clock
+  /// is at the bar's left end; where an app was opened from another, a link back takes that place. A
+  /// point between two items answers nothing.
+  private func springBoardApplication(translator: AXPTranslator) throws -> AXPTranslationObject? {
+    for point in [CGPoint(x: 36, y: 16), CGPoint(x: 24, y: 16), CGPoint(x: 60, y: 16), CGPoint(x: 150, y: 16)] {
+      guard let object = try splitViewHit(point, translator: translator) else { continue }
+      guard let application = splitViewObjects(attribute: 41, parameter: nil, of: object, translator: translator).first,
+            application.isApplicationElement, application.pid == object.pid else { return nil }
+      return application
+    }
+    return nil
+  }
+
+  /// The card SpringBoard gives for the frontmost app's scene.
+  private func frontmostWindowCard(springBoard: AXPTranslationObject, translator: AXPTranslator) -> [FBAXSplitView.WindowCard] {
+    splitViewObjects(attribute: 63, parameter: FBAXSplitView.sceneCardAttribute, of: springBoard, translator: translator)
+      .compactMap { splitViewElement($0, translator: translator) }
+      .compactMap { card -> FBAXSplitView.WindowCard? in
+        guard card.axIdentifier()?.hasPrefix(FBAXSplitView.cardPrefix) == true, let label = card.axLabel() else { return nil }
+        return (label, card.axFrame())
+      }
   }
 
   private func splitViewHit(_ point: CGPoint, translator: AXPTranslator) throws -> AXPTranslationObject? {

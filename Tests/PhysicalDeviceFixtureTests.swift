@@ -632,6 +632,57 @@ struct PhysicalDeviceDisplayTests {
         #expect(labels(right) == ["Settings"] && rowX(right, 0) == 502)
     }
 
+    @Test("An iPad window's frames move to where SpringBoard's card puts the window")
+    func padWindowPlacement() {
+        func frame(_ x: Double, _ y: Double, _ width: Double, _ height: Double) -> [String: Any] {
+            ["x": x, "y": y, "width": width, "height": height]
+        }
+        func app(_ pid: Int32, _ label: String, _ width: Double, _ height: Double) -> [[String: Any]] {
+            [["pid": pid, "AXLabel": label, "frame": frame(0, 0, width, height), "children": [
+                ["pid": pid, "AXUniqueId": "\(label).button", "frame": frame(24, 248, 100, 38), "children": [[String: Any]]()]]]]
+        }
+        func buttonX(_ apps: [[String: Any]], _ index: Int) -> Double? {
+            (((apps[index]["children"] as? [[String: Any]])?.first?["frame"] as? [String: Any])?["x"] as? NSNumber)?.doubleValue
+        }
+        func rootX(_ apps: [[String: Any]], _ index: Int) -> Double? {
+            ((apps[index]["frame"] as? [String: Any])?["x"] as? NSNumber)?.doubleValue
+        }
+        let screen = CGSize(width: 820, height: 1180)
+        // Measured: a window 442 by 760 whose corner is at (189, 153).
+        let floating: [FBAXSplitView.WindowCard] = [("Playground", CGRect(x: 189, y: 153, width: 442, height: 760))]
+        #expect(FBAXSplitView.windowOrigin(applicationLabel: "Playground", size: CGSize(width: 442, height: 760), cards: floating)
+            == CGPoint(x: 189, y: 153))
+        #expect(FBAXSplitView.windowOrigin(applicationLabel: "Settings", size: CGSize(width: 442, height: 760), cards: floating) == nil)
+        let moved = FBAXSplitView.placingWindows([app(10, "Playground", 442, 760)], cards: floating, screen: screen) { _ in 10 }
+        #expect(moved.frontmostPlaced && rootX(moved.applications, 0) == 189 && buttonX(moved.applications, 0) == 213)
+        // Two windows side by side, each with its own card.
+        let pair: [FBAXSplitView.WindowCard] = [("Settings", CGRect(x: 415, y: 0, width: 405, height: 1057)),
+                                                ("Playground", CGRect(x: 0, y: 0, width: 405, height: 1057))]
+        let both = FBAXSplitView.placingWindows([app(10, "Playground", 405, 1057), app(20, "Settings", 405, 1057)],
+            cards: pair, screen: screen) { $0.x < 410 ? 10 : 20 }
+        #expect(both.applications.count == 2 && buttonX(both.applications, 0) == 24 && buttonX(both.applications, 1) == 439)
+        // Set aside for the home screen: the card is drawn at three quarters of the window's size.
+        let aside: [FBAXSplitView.WindowCard] = [("Playground", CGRect(x: -261, y: 114, width: 303, height: 824))]
+        #expect(FBAXSplitView.windowIsAside(applicationLabel: "Playground", size: CGSize(width: 405, height: 1057), cards: aside))
+        #expect(!FBAXSplitView.windowIsAside(applicationLabel: "Playground", size: CGSize(width: 405, height: 1057), cards: pair))
+        #expect(!FBAXSplitView.windowIsAside(applicationLabel: "Notes", size: CGSize(width: 405, height: 1057), cards: aside))
+        let away = FBAXSplitView.placingWindows([app(10, "Playground", 405, 1057)], cards: aside, screen: screen) { _ in 10 }
+        #expect(!away.frontmostPlaced && away.applications.isEmpty)
+        // A window that is not where its card says, because nothing of it answers there, is left out.
+        let covered = FBAXSplitView.placingWindows([app(10, "Playground", 442, 760)], cards: floating, screen: screen) { _ in 1 }
+        #expect(!covered.frontmostPlaced && covered.applications.isEmpty)
+        // A window that has the whole screen is returned as it came, whatever answers.
+        let full: [FBAXSplitView.WindowCard] = [("Playground", CGRect(x: 0, y: 0, width: 820, height: 1180))]
+        let whole = FBAXSplitView.placingWindows([app(10, "Playground", 820, 1180)], cards: full, screen: screen) { _ in 1 }
+        #expect(whole.frontmostPlaced && buttonX(whole.applications, 0) == 24)
+        // The cards in SpringBoard's own tree.
+        let springBoard: [[String: Any]] = [["pid": 1, "AXLabel": " ", "children": [["children": [
+            ["AXUniqueId": "card:com.example.Playground:sceneID:1", "AXLabel": "Playground", "frame": frame(0, 0, 405, 1057)],
+            ["AXUniqueId": "Multitasking Dock", "frame": frame(0, 1065, 820, 115)]]]]]]
+        let cards = FBAXSplitView.windowCards(in: springBoard)
+        #expect(cards.count == 1 && cards[0].application == "Playground" && cards[0].frame.width == 405)
+    }
+
     @Test("A right-pane app's frames move to where they are on screen, children included")
     func splitViewShift() throws {
         let app: [String: Any] = [

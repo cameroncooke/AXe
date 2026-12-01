@@ -218,8 +218,10 @@ actor PhysicalDeviceBrokerOwner {
         guard before == after else {
             throw CLIOutputFailure(code: "screenChanged", message: "The device display changed during the accessibility read.")
         }
+        // An iPad's apps are windows; see `PhysicalSplitView.placedInWindow`.
+        let windowed = device?.model?.contains("iPad") == true
         let snapshot = try await Self.offPool(session) {
-            try PhysicalAccessibility.project(archive, display: before) { request in
+            try PhysicalAccessibility.project(archive, display: before, windowed: windowed) { request in
                 try Self.forward(request, to: session, timeout: min(1.5, budget.remaining()))
             }
         }

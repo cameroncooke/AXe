@@ -89,6 +89,12 @@ struct AccessibilityFetcherTests {
 
         #expect(try !AccessibilityFetcher.containsAccessibilityDescendant(in: rootOnly))
         #expect(try AccessibilityFetcher.containsAccessibilityDescendant(in: populated))
+        // A second app beside the first that came back with nothing in it needs the prepared read.
+        let pair = Data(#"[{"type":"Application","children":[{"type":"Button"}]},{"type":"Application","children":[]}]"#.utf8)
+        let filled = Data(#"[{"type":"Application","children":[{"type":"Button"}]},{"type":"Application","children":[{"type":"Cell"}]}]"#.utf8)
+        #expect(try AccessibilityFetcher.containsEmptyApplication(in: pair))
+        #expect(try !AccessibilityFetcher.containsEmptyApplication(in: filled))
+        #expect(try !AccessibilityFetcher.containsEmptyApplication(in: rootOnly))
     }
 
     @Test("Serializes point lookup dictionaries without adding a response envelope")

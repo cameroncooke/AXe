@@ -52,7 +52,7 @@ axe displays --udid <UDID>
 - Waits for a fold or rotation to finish, then lists each screen: active or not, role (`outer`, `inner`, `main`), size in logical points (use for coordinates), scale, orientation, and hinge angle on iPhone Duo.
 - Pass the active screen's `id` and `uuid` to `--screen-id` and `--screen-uuid` to make a command refuse any other screen.
 - Fields: [device-reference.md](device-reference.md#screens-hinge-and-rotation).
-- iPhone Duo split view: `axe split-view left|right|swap|full <side>|home <side>|pin|unpin|status --udid <UDID>` ([device-reference.md](device-reference.md#split-view)).
+- Split view, iPhone Duo and iPad simulator: `axe split-view left|right|swap|full <side>|home <side>|pin|unpin|status --udid <UDID>` ([device-reference.md](device-reference.md#split-view)).
 
 ## Device settings
 

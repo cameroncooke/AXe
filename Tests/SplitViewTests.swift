@@ -161,3 +161,56 @@ struct SplitViewStrokeTests {
         #expect(try command(["unpin"]).isDone(before, from: pinned))
     }
 }
+
+@Suite("Split view on an iPad")
+struct SplitViewPadTests {
+    private static let screen = CGSize(width: 820, height: 1180)
+    private static func window(_ name: String, _ x: Double, _ y: Double, _ width: Double, _ height: Double) -> PadWindow {
+        PadWindow(name: name, frame: CGRect(x: x, y: y, width: width, height: height))
+    }
+
+    @Test("Tiled windows are a split view; a filled or floating window is not")
+    func state() {
+        let left = Self.window("Playground", 0, 0, 405, 1057), right = Self.window("Settings", 415, 0, 405, 1057)
+        #expect(PadWindow.state(of: [left, right], screen: Self.screen) == SplitViewState(left: "Playground", right: "Settings"))
+        #expect(PadWindow.state(of: [right, left], screen: Self.screen) == SplitViewState(left: "Playground", right: "Settings"))
+        #expect(PadWindow.state(of: [left], screen: Self.screen) == SplitViewState(left: "Playground", right: nil))
+        #expect(PadWindow.state(of: [right], screen: Self.screen) == SplitViewState(left: nil, right: "Settings"))
+        #expect(PadWindow.state(of: [Self.window("Playground", 0, 0, 820, 1180)], screen: Self.screen) == .none)
+        #expect(PadWindow.state(of: [Self.window("Playground", 189, 153, 442, 760)], screen: Self.screen) == .none)
+        #expect(PadWindow.state(of: [], screen: Self.screen) == .none)
+        // Measured: Settings tiled left in front of the Playground, which fills the screen behind it.
+        #expect(PadWindow.state(of: [left, Self.window("Settings", 0, 0, 820, 1180)], screen: Self.screen)
+            == SplitViewState(left: "Playground", right: "Settings"))
+    }
+
+    @Test("A window set aside for the home screen is read from its card; a minimised window's card is not on screen")
+    func windowsFromHomeScreen() throws {
+        let roots = try JSONDecoder().decode([AccessibilityElement].self, from: Data("""
+        [{"type": "Application", "AXLabel": " ", "frame": {"x": 0, "y": 0, "width": 820, "height": 1180}, "children": [
+          {"type": "GenericElement", "AXLabel": "AxePlayground", "AXUniqueId": "card:com.example.Playground:sceneID:1",
+           "frame": {"x": -261, "y": 114, "width": 303, "height": 824}},
+          {"type": "GenericElement", "AXLabel": "Settings", "AXUniqueId": "card:com.apple.Preferences:sceneID:2",
+           "frame": {"x": 415, "y": 0, "width": 405, "height": 1057}}]}]
+        """.utf8))
+        let windows = PadWindow.windows(in: roots, screen: Self.screen)
+        #expect(windows == [Self.window("AxePlayground", -261, 114, 303, 824)])
+        #expect(PadWindow.state(of: windows, screen: Self.screen) == SplitViewState(left: "AxePlayground", right: nil))
+        // The same on the other side: 42 points of the window show at the right edge.
+        #expect(PadWindow.state(of: [Self.window("AxePlayground", 778, 114, 303, 824)], screen: Self.screen)
+            == SplitViewState(left: nil, right: "AxePlayground"))
+    }
+
+    @Test("Applications in the tree are windows at their frames")
+    func windowsFromApplications() throws {
+        let roots = try JSONDecoder().decode([AccessibilityElement].self, from: Data("""
+        [{"type": "Application", "AXLabel": "AxePlayground", "frame": {"x": 0, "y": 0, "width": 405, "height": 1057}},
+         {"type": "Application", "AXLabel": "Settings", "frame": {"x": 415, "y": 0, "width": 405, "height": 1057}},
+         {"type": "Application", "frame": {"x": 0, "y": 0, "width": 0, "height": 0}}]
+        """.utf8))
+        #expect(PadWindow.windows(in: roots, screen: Self.screen)
+            == [Self.window("AxePlayground", 0, 0, 405, 1057), Self.window("Settings", 415, 0, 405, 1057)])
+        #expect(Self.window("Settings", 415, 0, 405, 1057).controlPoints == [CGPoint(x: 456, y: 54), CGPoint(x: 456, y: 32)])
+    }
+}
+

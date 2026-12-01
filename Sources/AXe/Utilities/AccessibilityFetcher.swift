@@ -88,7 +88,7 @@ struct AccessibilityFetcher {
                     let element = try await frontmost(false)
                     defer { element.close() }
                     return try serializedAccessibilityData(from: element, keys: keys)
-                }, isUsable: containsAccessibilityDescendant,
+                }, isUsable: { try containsAccessibilityDescendant(in: $0) && !containsEmptyApplication(in: $0) },
                     bootstrapped: { try await fetchFrontmostAccessibilityInfoJSONData(keys: keys) { try await frontmost(true) } })
             }
         }
@@ -443,6 +443,20 @@ struct AccessibilityFetcher {
         return roots.contains { root in
             guard let children = root["children"] as? [Any] else { return false }
             return !children.isEmpty
+        }
+    }
+
+    /// Whether one of several applications in the tree came back with nothing in it. An app launched
+    /// beside another, in split view or as a second window on an iPad, has no accessibility until the
+    /// simulator's accessibility has been prepared again: on the iPad simulator (iPadOS 27.3) a second
+    /// app gave an application element with no children for as long as only direct reads were made, and
+    /// its whole tree on the read after a prepared one.
+    static func containsEmptyApplication(in data: Data) throws -> Bool {
+        guard let roots = try JSONSerialization.jsonObject(with: data) as? [[String: Any]], roots.count > 1 else {
+            return false
+        }
+        return roots.contains { root in
+            root["type"] as? String == "Application" && (root["children"] as? [Any] ?? []).isEmpty
         }
     }
 

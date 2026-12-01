@@ -114,6 +114,8 @@ final class FBAXTranslationRequest {
       let point = FBAXPanelFrameTransform(context: displayContext)?.logicalPoint(native) ?? native
       elements = try movingToSplitViewPane(elements, at: point,
         bounds: CGRect(origin: .zero, size: displayContext.logicalSize), translator: translator)
+    } else if options.includeSplitViewApplications, readsWindowedDevice, let translator {
+      elements = try movingToWindow(elements, keys: Self.serializerKeys(options), translator: translator)
     }
     return buildResponse(elements: elements, serializationStart: serializationStart, frameCoverage: nil, additionalFrameCoverage: nil)
   }
@@ -155,6 +157,8 @@ final class FBAXTranslationRequest {
     if options.includeSplitViewApplications, options.nestedFormat, displayContext != nil, let translator {
       mainAppElements = try mergingSplitView(mainAppElements, rootPID: element.axTranslationPid,
         bounds: screenBounds, keys: keys, translator: translator)
+    } else if options.includeSplitViewApplications, options.nestedFormat, readsWindowedDevice, let translator {
+      mainAppElements = try mergingWindows(mainAppElements, root: element, keys: keys, translator: translator)
     }
 
     // Base coverage after the main traversal.

@@ -114,6 +114,12 @@ axe split-view pin --udid <UDID>           # the two leave and return together; 
 - `slider` works in the left half only (`rejectedBeforeInput` in the right): `split-view swap` first.
 - After `swap`, an app that supports several windows can list every element twice (`ambiguousElement`). Tap by coordinates, or relaunch the app.
 
+iPad simulator (iPadOS 27, apps are windows):
+
+- `left`/`right` need exactly one app window on screen. The window then slides off that side and the home screen shows: launch the second app and the pair appears. An app that was already open comes back where it last was instead.
+- `swap` and `full left|right` need two tiled windows. `status` works always. `home`, `pin`, `unpin`: `splitViewUnavailable`. Physical iPad: `unsupportedOnDevice`.
+- `describe-ui` lists each window on screen as an application, frontmost first, frames as on screen; the application's `frame` is its window. While a window is set aside for the home screen the tree is the home screen's.
+
 ## App input on the iPhone Duo
 
 - Use the agent commands. An agent capture binds the active screen; a fold, rotation or hinge change makes its refs stale, so capture again.

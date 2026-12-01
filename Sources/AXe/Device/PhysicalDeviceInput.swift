@@ -5,6 +5,8 @@ struct PhysicalDeviceInput: Sendable {
     private let client: PhysicalDeviceBrokerClient
     /// The device's system version from CoreDevice, such as `27.2`.
     let osVersion: String?
+    /// The device's model from CoreDevice, such as `iPad Air 11-inch (M4)`.
+    let model: String?
 
     @MainActor
     static func withSession<T: Sendable>(
@@ -23,7 +25,7 @@ struct PhysicalDeviceInput: Sendable {
                 throw CLIOutputFailure(code: "targetNotReady", message: "The device has no hardware UDID.")
             }
             let client = try await PhysicalDeviceBrokerClient.connect(udid: udid)
-            let input = PhysicalDeviceInput(client: client, osVersion: device.osVersion)
+            let input = PhysicalDeviceInput(client: client, osVersion: device.osVersion, model: device.model)
             let result: Result<T, Error>
             do {
                 result = .success(try await work(input))

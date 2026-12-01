@@ -116,6 +116,9 @@ struct SplitViewState: Codable, Equatable, Sendable {
         right = apps.count > 1 ? apps[1] : (loneAppOnLeft ? nil : apps.first)
     }
 
+    /// A split with these apps, not pinned.
+    init(left: String?, right: String?) { self.init(split: true, pinned: false, left: left, right: right) }
+
     private init(split: Bool, pinned: Bool, left: String?, right: String?) {
         self.split = split
         self.pinned = pinned
@@ -139,10 +142,70 @@ struct SplitViewState: Codable, Equatable, Sendable {
     }
 }
 
+/// An app's window on an iPad, as `describe-ui` gives it: the application's name and its frame on screen.
+struct PadWindow: Equatable, Sendable {
+    let name: String
+    let frame: CGRect
+
+    static let controlsPrefix = "window-controls:"
+    static let minimiseIdentifier = "Minimize-button"
+
+    /// Where the window's controls can be: 41 points in from its corner, and 32 down, or 54 where the
+    /// window is under the status bar. Measured on the iPad simulator (iPadOS 27.3).
+    var controlPoints: [CGPoint] {
+        [CGPoint(x: frame.minX + 41, y: frame.minY + 54), CGPoint(x: frame.minX + 41, y: frame.minY + 32)]
+    }
+
+    /// The windows a tree names: each application, at its frame. When a tiled window has slid aside for
+    /// the home screen, the tree is the home screen's, and the window is the card SpringBoard draws for
+    /// it (`card:<bundle>:sceneID:...`, labelled with the app's name), which reaches past the side of the
+    /// screen. SpringBoard keeps cards for minimised windows too, at their old places inside the screen;
+    /// those are not on screen and are left out.
+    static func windows(in roots: [AccessibilityElement], screen: CGSize) -> [PadWindow] {
+        var found: [PadWindow] = []
+        func cards(in element: AccessibilityElement) -> [PadWindow] {
+            var held: [PadWindow] = []
+            if element.AXUniqueId?.hasPrefix(FBAXSplitView.cardPrefix) == true, let name = element.AXLabel,
+               let frame = element.frame, frame.width > 0, frame.height > 0 {
+                held.append(PadWindow(name: name, frame: CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)))
+            }
+            for child in element.children ?? [] { held += cards(in: child) }
+            return held
+        }
+        for root in roots {
+            let held = cards(in: root)
+            if !held.isEmpty {
+                found += held.filter { card in
+                    (card.frame.minX < -1 || card.frame.maxX > screen.width + 1) && !found.contains { $0.name == card.name }
+                }
+            } else if root.type == "Application", let name = root.AXLabel, !name.trimmingCharacters(in: .whitespaces).isEmpty,
+                      let frame = root.frame, frame.width > 0, frame.height > 0 {
+                found.append(PadWindow(name: name, frame: CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)))
+            }
+        }
+        return found
+    }
+
+    /// A window tiled to a side makes a split view: it touches that side edge, is narrower than three
+    /// quarters of the screen and most of its height. The other half is named for the window tiled
+    /// there, or for a window that fills the screen behind, or is the home screen. `windows` come
+    /// frontmost first. A window that fills the screen, or floats, is not a split view.
+    static func state(of windows: [PadWindow], screen: CGSize) -> SplitViewState {
+        func tiled(_ window: PadWindow) -> Bool {
+            window.frame.width < screen.width * 0.75 && window.frame.height > screen.height * 0.6
+        }
+        let left = windows.first { tiled($0) && $0.frame.minX < 1 }
+        let right = windows.first { tiled($0) && $0.frame.maxX > screen.width - 1 }
+        guard left != nil || right != nil else { return .none }
+        let behind = windows.first { $0.frame.width >= screen.width * 0.75 }
+        return SplitViewState(left: (left ?? behind)?.name, right: (right ?? behind)?.name)
+    }
+}
+
 struct SplitView: PhysicalDeviceCommand {
     static let configuration = CommandConfiguration(
         commandName: "split-view",
-        abstract: "Arrange two apps side by side on an iPhone Duo's inner screen.",
+        abstract: "Arrange two apps side by side on an iPhone Duo's inner screen or an iPad.",
         discussion: """
         left and right snap the app on screen to that half; the other half shows the home screen, and the next app opened there joins it. With the screen split: swap exchanges the halves, full gives one app the whole screen again, home sends one half back to the home screen, and pin joins the two apps so that they leave and return together until unpin. status prints what is on screen.
 
@@ -155,7 +218,7 @@ struct SplitView: PhysicalDeviceCommand {
 
     @Argument(help: "left, right, swap, full, home, pin, unpin or status.") var action: String
     @Argument(help: "full, home: which half, left or right.") var side: String?
-    @Option(name: .customLong("udid"), help: "UDID of the iPhone Duo simulator or physical device.") var simulatorUDID: String
+    @Option(name: .customLong("udid"), help: "UDID of the iPhone Duo or iPad simulator, or of a physical iPhone Duo.") var simulatorUDID: String
     @OptionGroup var deviceSet: SimulatorDeviceSetOptions
     @Option(name: .customLong("path"), help: ArgumentHelp("stroke: x,y@seconds points.", visibility: .hidden))
     var path: String?
@@ -249,8 +312,13 @@ struct SplitView: PhysicalDeviceCommand {
     }
 
     func runOnDevice(_ input: PhysicalDeviceInput) async throws -> SplitViewState {
+        // An iPad arranges windows through their menus, which has been built and measured on the
+        // simulator only. The iPhone Duo's gestures and divider actions would do something else there.
+        if input.model?.contains("iPad") == true {
+            throw AutomationTarget.unsupportedOnDevice("split-view on a physical iPad is not supported yet. It works on the iPad simulator.")
+        }
         // One read of the divider takes two to three seconds on a device.
-        try await run(confirmWithin: .seconds(12), state: { try await input.splitView(performing: nil) },
+        return try await run(confirmWithin: .seconds(12), state: { try await input.splitView(performing: nil) },
             perform: { _ = try await input.splitView(performing: $0) },
             send: { stroke in
                 let display = try await input.display()
@@ -274,8 +342,13 @@ struct SplitView: PhysicalDeviceCommand {
     func run() async throws {
         if try await runOnDeviceIfTargeted() { return }
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: AxeLogger())
+        if simulator.device.deviceType?.identifier.contains("iPad") == true {
+            let after = try await runOnPad(simulator)
+            try DeviceState.emit(after, text: after.textLines)
+            return
+        }
         guard let observation = try await AccessibilityFetcher.measuredDuoObservation(for: simulator) else {
-            throw CLIOutputFailure(code: "unsupportedTarget", message: "split-view needs an iPhone Duo.")
+            throw CLIOutputFailure(code: "unsupportedTarget", message: "split-view needs an iPhone Duo or an iPad.")
         }
         let after = try await run(confirmWithin: .seconds(4),
             state: { try await Self.divider(on: simulator, observation: observation) { state, _ in state } },
@@ -347,6 +420,137 @@ struct SplitView: PhysicalDeviceCommand {
         if action == "left" || action == "right" {
             throw CLIOutputFailure(code: "splitViewNotEntered",
                 message: "The app did not snap to the \(action) half. The screen must show one app, in landscape.")
+        }
+        throw CLIOutputFailure(code: "splitViewUnconfirmed",
+            message: "The screen did not show the result of \(action) in time. Run axe split-view status.")
+    }
+
+    // MARK: - iPad
+
+    /// An iPad has no divider actions: its apps are windows, and each window's controls open a menu
+    /// that tiles it. `left` and `right` tile the frontmost window, `swap` asks the right window for
+    /// "Left and Right", which puts it on the left and the other on the right, and `full` asks for
+    /// "Fill" and minimises the other window, which would otherwise stay in front.
+    @MainActor
+    private func runOnPad(_ simulator: FBSimulator) async throws -> SplitViewState {
+        let discovery = try await ActivePanelReader.discoverWithMetadata(for: simulator)
+        let panel = discovery.readback.snapshot.activePanel.identity
+        let observation = try await FBSimulatorNativeContextReader(simulator: simulator, screenID: panel.displayID,
+            screenUniqueID: panel.uniqueID).observation()
+        let screen = observation.displayContext.logicalSize
+        func windows() async throws -> [PadWindow] {
+            let json = try await AccessibilityFetcher.fetchAccessibilityInfoJSONData(for: simulator.udid, logger: AxeLogger())
+            return PadWindow.windows(in: try JSONDecoder().decode([AccessibilityElement].self, from: json), screen: screen)
+        }
+        func state() async throws -> SplitViewState { PadWindow.state(of: try await windows(), screen: screen) }
+        func label(at point: CGPoint) async -> (identifier: String?, label: String?, frame: CGRect)? {
+            guard let element = try? await simulator.accessibilityElement(at: point, bootstrap: false) else { return nil }
+            defer { element.close() }
+            guard let response = try? element.serialize(with: FBAccessibilityRequestOptions(nestedFormat: true,
+                      keys: AccessibilityFetcher.accessibilityRequestKeys)),
+                  let found = (response.elements as? [[String: Any]])?.first ?? (response.elements as? [String: Any]) else {
+                return nil
+            }
+            return (found["AXUniqueId"] as? String, found["AXLabel"] as? String,
+                    NSRectFromString(found["AXFrame"] as? String ?? ""))
+        }
+        func touch(_ samples: [SplitViewStroke.Sample]) async throws {
+            try await send(SplitViewStroke(samples: samples, fromBottomEdge: false), to: simulator, observation: observation)
+        }
+        /// Where the window's controls are. A window that fills the screen hides them; pulling its
+        /// corner in shows them.
+        func controls(of window: PadWindow, pullingCorner: Bool) async throws -> CGPoint {
+            var window = window
+            for attempt in 0..<2 {
+                for point in window.controlPoints {
+                    if await label(at: point)?.identifier?.hasPrefix(PadWindow.controlsPrefix) == true { return point }
+                }
+                guard pullingCorner, attempt == 0 else { break }
+                let corner = CGPoint(x: window.frame.maxX - 11, y: window.frame.maxY - 13)
+                let inner = CGPoint(x: corner.x - 140, y: corner.y - 140)
+                try await touch([.init(point: corner, time: 0), .init(point: corner, time: 0.2),
+                                 .init(point: inner, time: 0.8), .init(point: inner, time: 1.0)])
+                try await Task.sleep(for: .milliseconds(700))
+                guard let resized = try await windows().first(where: { $0.name == window.name }) else { break }
+                window = resized
+            }
+            throw CLIOutputFailure(code: "splitViewActionFailed",
+                message: "\(window.name)'s window controls were not found. Another window may cover them.")
+        }
+        /// Taps the window's controls, which then show Close, Minimise and Zoom, and taps Minimise.
+        func minimise(_ window: PadWindow) async throws {
+            let controls = try await controls(of: window, pullingCorner: false)
+            try await touch([.init(point: controls, time: 0), .init(point: controls, time: 0.06)])
+            try await Task.sleep(for: .milliseconds(600))
+            for column in stride(from: -24.0, through: 96.0, by: 10.0) {
+                guard let found = await label(at: CGPoint(x: controls.x + column, y: controls.y)),
+                      found.identifier == PadWindow.minimiseIdentifier, found.frame.width > 0 else { continue }
+                let centre = CGPoint(x: found.frame.midX, y: found.frame.midY)
+                try await touch([.init(point: centre, time: 0), .init(point: centre, time: 0.06)])
+                return
+            }
+            throw CLIOutputFailure(code: "splitViewActionFailed", message: "\(window.name)'s window has no Minimise button.")
+        }
+        /// Opens the window's menu and chooses `item`.
+        func choose(_ item: String, for window: PadWindow) async throws {
+            let controls = try await controls(of: window, pullingCorner: true)
+            try await touch([.init(point: controls, time: 0), .init(point: controls, time: 1.0)])
+            try await Task.sleep(for: .milliseconds(700))
+            // The menu opens under the controls: two rows of four icons. Each is found by its name.
+            for row in stride(from: 70.0, through: 190.0, by: 24.0) {
+                for column in stride(from: -16.0, through: 190.0, by: 24.0) {
+                    let point = CGPoint(x: controls.x + column, y: controls.y + row)
+                    guard let found = await label(at: point), found.label == item, found.frame.width > 0 else { continue }
+                    let centre = CGPoint(x: found.frame.midX, y: found.frame.midY)
+                    try await touch([.init(point: centre, time: 0), .init(point: centre, time: 0.06)])
+                    return
+                }
+            }
+            // Close the menu again before failing: a tap on the controls it came from.
+            try? await touch([.init(point: controls, time: 0), .init(point: controls, time: 0.06)])
+            throw CLIOutputFailure(code: "splitViewActionFailed", message: "The window menu has no \"\(item)\".")
+        }
+
+        let before = try await windows()
+        let was = PadWindow.state(of: before, screen: screen)
+        switch action {
+        case "status":
+            return was
+        case "left", "right":
+            // With several windows on screen the tree does not say which one a person would call the
+            // front one, so the command asks for the same start as on the iPhone Duo: one app.
+            guard before.count == 1, let frontmost = before.first else {
+                throw CLIOutputFailure(code: "splitViewUnavailable", message: before.isEmpty
+                    ? "No app window is on screen."
+                    : "\(action) needs one app window on screen; there are \(before.count). Use swap or full.")
+            }
+            try await choose(action == "left" ? "Left" : "Right", for: frontmost)
+        case "swap":
+            guard was.split, was.left != nil, let right = before.first(where: { $0.name == was.right }) else {
+                throw CLIOutputFailure(code: "splitViewUnavailable", message: "swap needs two windows side by side.")
+            }
+            try await choose("Left and Right", for: right)
+        case "full":
+            guard was.split, let name = side == "left" ? was.left : was.right,
+                  let window = before.first(where: { $0.name == name }) else {
+                throw CLIOutputFailure(code: "splitViewUnavailable", message: "The \(side ?? "") half has no app window.")
+            }
+            try await choose("Fill", for: window)
+            // The other window stays where it was, in front of the one that now fills the screen.
+            // Where the filled window came to the front the other is covered, and there is nothing to do.
+            try await Task.sleep(for: .milliseconds(900))
+            if let other = try await windows().first(where: { $0.name != name && $0.name == (side == "left" ? was.right : was.left) }) {
+                try? await minimise(other)
+            }
+        default:
+            throw CLIOutputFailure(code: "splitViewUnavailable",
+                message: "\(action) is not available on an iPad. Use left, right, swap, full or status.")
+        }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while true {
+            if let after = try? await state(), isDone(after, from: was) { return after }
+            guard ContinuousClock.now < deadline else { break }
+            try await Task.sleep(for: .milliseconds(200))
         }
         throw CLIOutputFailure(code: "splitViewUnconfirmed",
             message: "The screen did not show the result of \(action) in time. Run axe split-view status.")

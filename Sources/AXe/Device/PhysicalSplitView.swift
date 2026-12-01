@@ -37,6 +37,48 @@ enum PhysicalSplitView {
         return try JSONSerialization.data(withJSONObject: apps, options: [.sortedKeys])
     }
 
+    /// An iPad's pushed tree with its frames moved to where the app's window is on screen. An app in a
+    /// window reports its frames from the window's corner; SpringBoard's scene card has the window's
+    /// rectangle (see `FBAXSplitView`). Measured on the iPad simulator only: no physical iPad has been
+    /// read this way yet, so anything that does not fit returns the pushed tree as it came. The card is
+    /// taken for the app's when it has the window's size, and the move is kept only when one of the
+    /// app's controls answers a hit test at its new place.
+    static func placedInWindow(root: Data, reader: FBPhysicalAXTreeProjection.LiveReader,
+                               display: PhysicalDeviceDisplay) throws -> Data {
+        do {
+            let applications = try elements(root)
+            guard let frame = applications.first?["frame"] as? [String: Any],
+                  let width = (frame["width"] as? NSNumber)?.doubleValue, let height = (frame["height"] as? NSNumber)?.doubleValue,
+                  width > 0, height > 0, let displayID = display.displayID.flatMap(UInt32.init(exactly:)) else { return root }
+            func hit(_ point: CGPoint) throws -> Element? {
+                try reader.hit(at: display.nativePoint(point), displayID: displayID)
+            }
+            // The status bar is SpringBoard's: the clock at its left end, or a link back to another app.
+            var springBoard: Element?
+            for point in [CGPoint(x: 36, y: 16), CGPoint(x: 24, y: 16), CGPoint(x: 60, y: 16), CGPoint(x: 150, y: 16)] {
+                guard let found = try hit(point) else { continue }
+                springBoard = found.pid == reader.rootPID ? nil : try reader.application(of: found)
+                break
+            }
+            guard let springBoard else { return root }
+            let cards = try reader.elements(iOSAttribute: FBAXSplitView.sceneCardAttribute, of: springBoard, described: true)
+                .filter { $0.identifier?.hasPrefix(FBAXSplitView.cardPrefix) == true }
+                .map { try display.interfaceRect(fromNative: $0.frame) }
+            guard let card = cards.first(where: { abs($0.width - width) < 1 && abs($0.height - height) < 1 }),
+                  abs(card.minX) >= 1 || abs(card.minY) >= 1 else { return root }
+            let moved = applications.map { FBAXSplitView.moved($0, by: card.origin) }
+            let probes = FBAXSplitView.elements(in: moved, within: card, limit: 4)
+            guard try probes.contains(where: { try hit(CGPoint(x: $0.frame.midX, y: $0.frame.midY))?.pid == $0.pid }) else {
+                return root
+            }
+            return try JSONSerialization.data(withJSONObject: moved, options: [.sortedKeys])
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return root
+        }
+    }
+
     /// What the divider says, after performing one of its actions when `action` names one. A state with
     /// `split` false means the screen has no divider, and no action was performed. `root` is the pushed
     /// tree, which places the app when the other half shows the home screen.

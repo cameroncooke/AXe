@@ -184,3 +184,101 @@ public enum FBAXSplitView {
     return Array((leaves + containers).prefix(limit))
   }
 }
+
+// MARK: - Windowed apps on an iPad
+
+/// Measured on the iPad simulator (iPadOS 27.3, "Windowed Apps", its default): an app is a window that
+/// can sit anywhere on screen, and it reports its frames from its own window's corner, with the window's
+/// size as its application frame. A window 442 by 760 points whose corner was at (189, 153) gave a
+/// button at (24, 248) that was on screen at (213, 401). SpringBoard's scene card for the app
+/// (`sceneCardAttribute`, identifier `card:<bundle>:sceneID:...`, labelled with the app's name) has the
+/// window's rectangle on screen as its frame.
+extension FBAXSplitView {
+  /// A scene card: the app it is for, by name, and its window's rectangle on screen.
+  public typealias WindowCard = (application: String, frame: CGRect)
+
+  /// The scene cards in SpringBoard's serialized tree.
+  public static func windowCards(in springBoard: [[String: Any]]) -> [WindowCard] {
+    var found: [WindowCard] = []
+    func visit(_ elements: [[String: Any]]) {
+      for element in elements {
+        if (element["AXUniqueId"] as? String)?.hasPrefix(cardPrefix) == true,
+           let label = element["AXLabel"] as? String, let frame = rect(element["frame"]) {
+          found.append((label, frame))
+        }
+        if let children = element["children"] as? [[String: Any]] { visit(children) }
+      }
+    }
+    visit(springBoard)
+    return found
+  }
+
+  /// Where an app's window starts on screen: the corner of the card that has the app's name and its
+  /// window's size. Nil with no such card, as when every app has the whole screen.
+  public static func windowOrigin(applicationLabel: String?, size: CGSize, cards: [WindowCard]) -> CGPoint? {
+    guard let applicationLabel, size.width > 0, size.height > 0,
+          let card = cards.first(where: { $0.application == applicationLabel
+            && abs($0.frame.width - size.width) < 1 && abs($0.frame.height - size.height) < 1 }) else { return nil }
+    // Less than a point is rounding, not a move.
+    return CGPoint(x: abs(card.frame.minX) < 1 ? 0 : card.frame.minX, y: abs(card.frame.minY) < 1 ? 0 : card.frame.minY)
+  }
+
+  /// Whether the app's window has been set aside: its cards are all drawn at another size than the
+  /// window's. After "Left" or "Right" with no second window, iPadOS shrinks the window to three
+  /// quarters and slides it off the side, a strip 42 points wide left showing, and shows the home screen
+  /// so that another app can be chosen. The app goes on reporting its frames as if it had its tiled place.
+  public static func windowIsAside(applicationLabel: String?, size: CGSize, cards: [WindowCard]) -> Bool {
+    guard let applicationLabel, size.width > 0, size.height > 0 else { return false }
+    let own = cards.filter { $0.application == applicationLabel }
+    return !own.isEmpty && !own.contains { abs($0.frame.width - size.width) < 1 && abs($0.frame.height - size.height) < 1 }
+  }
+
+  /// The applications on screen, each moved to where its window is, application frame included. An app
+  /// with no card stays as it came.
+  ///
+  /// An app whose window has been set aside (`windowIsAside`) is left out, and so is one whose window
+  /// is smaller than the screen and none of whose controls answers a hit test where the card puts it.
+  /// `frontmostPlaced` is false when the first app was left out. A window that has the whole screen is
+  /// never checked or left out.
+  public static func placingWindows(_ applications: [[[String: Any]]], cards: [WindowCard], screen: CGSize,
+                                    hit: (CGPoint) throws -> Int32?) rethrows
+    -> (applications: [[String: Any]], frontmostPlaced: Bool) {
+    var placed: [[String: Any]] = []
+    var frontmostPlaced = true
+    for (index, application) in applications.enumerated() {
+      guard let root = application.first, let frame = rect(root["frame"]) else {
+        placed += application
+        continue
+      }
+      if windowIsAside(applicationLabel: root["AXLabel"] as? String, size: frame.size, cards: cards) {
+        if index == 0 { frontmostPlaced = false }
+        continue
+      }
+      guard let origin = windowOrigin(applicationLabel: root["AXLabel"] as? String, size: frame.size, cards: cards) else {
+        placed += application
+        continue
+      }
+      let fillsScreen = origin == .zero && frame.width >= screen.width - 1 && frame.height >= screen.height - 1
+      let moved = origin == .zero ? application : application.map { self.moved($0, by: origin) }
+      if !fillsScreen {
+        let window = CGRect(origin: origin, size: frame.size).intersection(CGRect(origin: .zero, size: screen))
+        let probes = elements(in: moved, within: window, limit: 6)
+        guard try probes.isEmpty || probes.contains(where: {
+          try hit(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) == $0.pid
+        }) else {
+          if index == 0 { frontmostPlaced = false }
+          continue
+        }
+      }
+      placed += moved
+    }
+    return (placed, frontmostPlaced)
+  }
+
+  static func rect(_ value: Any?) -> CGRect? {
+    guard let frame = value as? [String: Any], let x = (frame["x"] as? NSNumber)?.doubleValue,
+          let y = (frame["y"] as? NSNumber)?.doubleValue, let width = (frame["width"] as? NSNumber)?.doubleValue,
+          let height = (frame["height"] as? NSNumber)?.doubleValue else { return nil }
+    return CGRect(x: x, y: y, width: width, height: height)
+  }
+}

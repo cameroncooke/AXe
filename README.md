@@ -291,6 +291,10 @@ While the screen is split, `describe-ui` lists both apps as two applications, th
 
 Every plain input command works in either half, pinned or not: `tap`, `touch`, `swipe`, `drag`, `draw`, `type`, `key`, `key-sequence`, `key-combo` and the coordinate gestures, checked 21 of 22 in the right half and 22 of 22 in the left on the Duo simulator. Three things differ. A scroll preset with no `--inside-id` or `--inside-label` starts in the middle of the screen, which is the bar between the apps, so nothing scrolls: name the element to scroll inside, or `swipe` between points in one half. `slider` works in the left half only, because it reads the frontmost app; in the right half it is refused before any input, and `split-view swap` brings the app over. And an app that can open several windows keeps the window it had before a `swap` in its tree, so after a swap its elements can be listed twice and `tap --id` reports several matches until the app is relaunched; coordinates still work.
 
+On an iPad (simulator, iPadOS 27) apps are windows, and two tiled side by side are the same thing. `left` and `right` tile the one app on screen to that half through its window menu; iPadOS then slides the window off that side and shows the home screen, and an app launched next takes the other half and brings the first back beside it. `swap` and `full left|right` need two tiled windows; `full` also minimises the other window, which iPadOS would otherwise leave in front. `status` names the window tiled to each side. `home`, `pin` and `unpin` are for the iPhone Duo and are refused, and a physical iPad is not supported yet. A command takes 3 to 7 seconds, most of it the long press that opens the menu.
+
+`describe-ui` on an iPad lists every app window on screen as its own application, the frontmost first, with positions as they are on screen and the application's frame as its window's. While a tiled window is set aside for the home screen, the tree is the home screen's.
+
 ## Settings
 
 `axe settings` changes device-wide settings on a booted simulator or a connected iPhone or iPad, through `xcrun devicectl` (Xcode 27 or later).
