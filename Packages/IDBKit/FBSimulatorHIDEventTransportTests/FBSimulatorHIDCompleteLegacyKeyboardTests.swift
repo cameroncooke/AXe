@@ -49,13 +49,42 @@ struct FBSimulatorHIDCompleteLegacyKeyboardTests {
     await owner.close()
   }
 
+  /// One batch after another shares a connection, as one command after another does.
   @Test(arguments: [false, true])
-  func legacyBatchAndTouchRemainIneligibleForReuse(touch: Bool) async throws {
+  func aLegacyBatchThatReleasedEverythingReturnsItsConnection(touch: Bool) async throws {
     let fixture = try LegacyKeyboardFixture()
     defer { fixture.close() }
     let owner = FBSimulatorHIDTransportOwner()
     let session = try await fixture.session(owner: owner)
     _ = try await session.submitLegacyBatchPart(touch ? .tapAt(x: 10, y: 20) : .shortKeyPress(4))
+    _ = try await session.close()
+    let next = try await owner.reserve(observation: fixture.observation)
+    #expect(next.transport === fixture.transport)
+    await owner.discard(next.identifier)
+    await owner.close()
+  }
+
+  @Test func aLegacyBatchThatSentNothingReturnsItsConnection() async throws {
+    let fixture = try LegacyKeyboardFixture()
+    defer { fixture.close() }
+    let owner = FBSimulatorHIDTransportOwner()
+    let session = try await fixture.session(owner: owner)
+    _ = try await session.close()
+    #expect(fixture.peer.inputCount == 0)
+    let next = try await owner.reserve(observation: fixture.observation)
+    #expect(next.transport === fixture.transport)
+    await owner.discard(next.identifier)
+    await owner.close()
+  }
+
+  @Test(arguments: [false, true])
+  func aLegacyBatchClosedWithInputStillHeldCannotCache(touch: Bool) async throws {
+    let fixture = try LegacyKeyboardFixture()
+    defer { fixture.close() }
+    let owner = FBSimulatorHIDTransportOwner()
+    let session = try await fixture.session(owner: owner)
+    _ = try await session.submitLegacyBatchPart(touch ? .touch(direction: .down, x: 10, y: 20)
+      : .keyboard(direction: .down, keyCode: 225))
     _ = try await session.close()
     let next = try await owner.reserve(observation: fixture.observation)
     #expect(next.transport == nil)

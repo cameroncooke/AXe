@@ -43,6 +43,9 @@ public enum FBSimulatorHIDError: Error, LocalizedError {
   case dtuhidXPCSymbolsUnavailable
   /// The `dtuhidd` host XPC connection could not be created.
   case dtuhidConnectionFailed
+  /// The simulator's log says it attached this connection's touchscreen unusable, so iOS would
+  /// ignore the touch. Thrown before the touch is sent.
+  case dtuhidTouchscreenUnusable
 
   public var errorDescription: String? {
     switch self {
@@ -76,6 +79,8 @@ public enum FBSimulatorHIDError: Error, LocalizedError {
       return "Could not resolve the private _4sim XPC endpoint symbols required for the DTUHID transport"
     case .dtuhidConnectionFailed:
       return "Could not create the dtuhidd host XPC connection"
+    case .dtuhidTouchscreenUnusable:
+      return "The simulator did not set up this input connection's touchscreen, so it would ignore the touch. No touch was sent. Run the command again"
     }
   }
 }

@@ -41,6 +41,17 @@ extension FBSimulator {
   var defaultHIDTransport: FBSimulatorHIDTransportType {
     isLegacyHIDSuppressed ? .dtuhid : .indigo
   }
+
+  /// This simulator's `dtuhidd` and `backboardd`, whose log lines report a new connection's
+  /// set-up, or nil when either is not running.
+  var dtuhidSetUpProcesses: FBSimulatorDTUHIDSetUpProcesses? {
+    let fetcher = FBProcessFetcher()
+    guard let launchdSim = fetcher.launchdSim(forSimulatorUDID: udid) else { return nil }
+    let dtuhidd = fetcher.subprocess(of: launchdSim.processIdentifier, withName: "dtuhidd")
+    let backboardd = fetcher.subprocess(of: launchdSim.processIdentifier, withName: "backboardd")
+    guard dtuhidd > 0, backboardd > 0 else { return nil }
+    return FBSimulatorDTUHIDSetUpProcesses(dtuhidd: dtuhidd, backboardd: backboardd)
+  }
 }
 
 // MARK: - Simulator process tree

@@ -41,10 +41,14 @@ protocol FBSimulatorHIDTransport: Sendable {
   /// Waits before a disconnect, for a caller that sent several events without `flush()` between
   /// them. Defaults to one `flush()`.
   func waitBeforeDisconnect() async throws
+  /// Throws when the transport knows the simulator would ignore a touch sent now, so a caller can
+  /// find out before it records the touch as begun. Defaults to never throwing.
+  func requireUsableTouchscreen() async throws
 }
 
 extension FBSimulatorHIDTransport {
   func waitBeforeDisconnect() async throws { try await flush() }
+  func requireUsableTouchscreen() async throws {}
 }
 
 /// Only the session's owned state can construct these release requests. No DOWN is representable.

@@ -56,6 +56,22 @@ enum SelectedHIDBroker {
         return response.error == nil && response.outcome == "keptAlive"
     }
 
+    /// Sends the request that opens an ordinary batch, starting a broker when none is ready, and
+    /// returns the socket for the batch's messages. The caller closes it.
+    static func openOrdinaryBatch(_ request: SelectedHIDRequest, simulatorUDID: String) throws -> Int32 {
+        guard request.ordinaryBatch != nil else { throw SelectedHIDFailure.invalid("Missing batch payload") }
+        let data = try encoded(request)
+        let descriptor = try readyDescriptor(simulatorUDID: simulatorUDID)
+        do {
+            try HIDBroker.configureSocketTimeouts(descriptor, readMilliseconds: 120_000, writeMilliseconds: 2000)
+            try HIDBroker.writeAll(data, to: descriptor)
+        } catch {
+            Darwin.close(descriptor)
+            throw error
+        }
+        return descriptor
+    }
+
     /// Raw keyboard has no whole-command deadline. Cancellation closes this owned exchange, never replays it.
     static func sendOrdinaryKeyboard(_ request: SelectedHIDRequest, simulatorUDID: String) async throws -> SelectedHIDResponse {
         guard request.ordinaryKeyboard != nil else { throw SelectedHIDFailure.invalid("Missing legacy keyboard payload") }
@@ -177,7 +193,7 @@ enum SelectedHIDBroker {
         let listener = try HIDBroker.makeListener(at: endpoint)
         let identity = try HIDBroker.socketIdentity(at: endpoint)
         defer { Darwin.close(listener); try? HIDBroker.removeOwnedSocket(endpoint, matching: identity) }
-        let owner = SelectedHIDOwner(simulatorUDID: simulatorUDID, logger: logger)
+        let owner = SelectedHIDOwner(simulatorUDID: simulatorUDID, logger: logger, setUpLog: .startingNow)
         let agentController = AgentModeController(simulatorUDID: simulatorUDID, logger: logger, owner: owner)
         var tasks: [UUID: Task<Void, Never>] = [:]
         do {
@@ -217,6 +233,17 @@ enum SelectedHIDBroker {
                             try HIDBroker.writeHandshake(ready: ready, version: SelectedHIDRequest.version, to: client)
                             guard ready else { throw SelectedHIDFailure.busy }
                             return try readRequest(from: client)
+                        }
+                        if request.ordinaryBatch != nil {
+                            // A batch keeps this socket for all its parts and answers each itself.
+                            let channel = OrdinaryBatchChannel(descriptor: client)
+                            if rejectedWhileBusy || agentController.isBusy {
+                                try? await channel.send(OrdinaryBatchReply(SelectedHIDFailure.busy))
+                            } else {
+                                agentController.invalidate()
+                                await owner.serveOrdinaryBatch(request, channel: channel)
+                            }
+                            return
                         }
                         var response: SelectedHIDResponse
                         let timer = request.timing == true ? PhaseTimer() : nil

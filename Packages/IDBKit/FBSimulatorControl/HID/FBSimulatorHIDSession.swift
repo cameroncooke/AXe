@@ -36,6 +36,8 @@ public actor FBSimulatorHIDSession {
   private var ownedStreamMode: OwnedStreamMode?
   private var usesOwnedParts: Bool { ownedStreamMode != nil }
   private var sentCount = 0
+  /// Input has been submitted to this session, whether or not any of it was sent.
+  private var executionAttempted = false
   private var lastCleanup: FBSimulatorHIDCleanupOutcome = .notNeeded
   private var lastCleanupEvidence: FBSimulatorHIDCleanupEvidence?
   private var lastExecutionEvidence: FBSimulatorHIDExecutionEvidence?
@@ -133,8 +135,14 @@ public actor FBSimulatorHIDSession {
         for attempt in 0..<2 {
           let opened: FBSimulatorDTUHIDTransport
           do {
+            // An owner that reads the simulator's log gives each new connection a reader, so
+            // its first key waits for the simulator to set the connection up.
+            let holdsFirstInput = reservation?.holdsFirstInput ?? false
+            let setUpLog = await transportOwner?.setUpLogForNewConnection(
+              keysExpected: (reservation?.keysExpected ?? false) || holdsFirstInput)
             opened = try FBSimulatorDTUHIDTransport.dtuhid(for: simulator,
-              displayContext: observation.displayContext, nativeEdge: nativeEdge, ownedCleanup: true)
+              displayContext: observation.displayContext, nativeEdge: nativeEdge, ownedCleanup: true,
+              setUpLog: setUpLog, holdsEveryFirstInput: holdsFirstInput)
           } catch FBSimulatorHIDError.dtuhidDigitizerServiceUnavailable(let underlying) {
             guard indigoFallbackApplies(simulator: simulator, observation: observation, nativeEdge: nativeEdge) else {
               throw FBSimulatorHIDError.dtuhidDigitizerServiceUnavailable(underlying: underlying)
@@ -318,6 +326,7 @@ public actor FBSimulatorHIDSession {
     try enter()
     defer { inFlight = false }
     lastExecutionEvidence = nil
+    executionAttempted = true
     let firstLegacyBatchPart = mode == .legacyBatch && ownedStreamMode == nil
     let events: [FBSimulatorHIDEvent]
     switch mode {
@@ -500,9 +509,15 @@ public actor FBSimulatorHIDSession {
     }
     inFlight = true
     defer { inFlight = false }
-    var reusable = state == .ready && !hasOwnedInput && token == nil && ownedStreamMode == nil && !Task.isCancelled
-      && lastExecutionEvidence?.phase == .completed && lastExecutionEvidence?.drainCompleted == true
+    // The connection goes back to its owner for the next session when this one left it as it found
+    // it: its last input ran to the end with everything released, or it was never asked to send
+    // any. A batch that ends that way qualifies as a complete command does; one batch after
+    // another then shares a connection, and the simulator sets up no new one for each (its set-up
+    // time grows with every connection it has had since boot, measured on iOS 27.3).
+    let released = lastExecutionEvidence?.phase == .completed && lastExecutionEvidence?.drainCompleted == true
       && lastExecutionEvidence?.allInputsReleasedBeforeCleanup == true
+    var reusable = state == .ready && !hasOwnedInput && token == nil && !Task.isCancelled
+      && (ownedStreamMode == nil || ownedStreamMode == .legacyBatch) && (released || !executionAttempted)
     let cleanup = await cleanupContacts(uncertain: state == .invalidated, trigger: "close")
     if let liveProvider {
       do { try liveProvider.validateCurrentRevision(expected: observation) }
@@ -833,6 +848,13 @@ public actor FBSimulatorHIDSession {
 
   private func dispatch(_ event: FBSimulatorHIDEvent) async throws {
     // Store possible active state before enqueue so a send error cannot omit cleanup.
+    // Asked before the touch is recorded as begun: a refusal sends nothing and leaves nothing to
+    // release. Only the first DOWN of a contact can be refused.
+    switch event {
+    case .touch(.down, _, _), .twoFingerTouch(.down, _, _):
+      if contacts == nil { try await transport.requireUsableTouchscreen() }
+    default: break
+    }
     switch event {
     case let .touch(.down, x, y): contacts = .single(CGPoint(x: x, y: y))
     case let .twoFingerTouch(.down, first, second): contacts = .pair(first, second)

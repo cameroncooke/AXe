@@ -51,6 +51,7 @@ enum SelectedWebOperation {
             }
             let hid = try await PhaseTimer.measure("web.hidOpen") { () async throws -> FBSimulatorHIDSession in
                 if let transportOwner {
+                    if ax.kind == .webType { await transportOwner.expectKeys() }
                     return try await FBSimulatorHIDSession.open(for: simulator, observation: live.initialObservation,
                         liveFreshnessProvider: live, transportOwner: transportOwner)
                 }

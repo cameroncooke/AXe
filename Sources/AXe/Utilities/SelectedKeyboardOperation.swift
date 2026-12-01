@@ -45,6 +45,7 @@ enum SelectedKeyboardOperation {
             try await focus.prepare()
             let hid = try await PhaseTimer.measure("keyboard.hidOpen") { () async throws -> FBSimulatorHIDSession in
                 if let transportOwner {
+                    await transportOwner.expectKeys()
                     return try await FBSimulatorHIDSession.open(for: simulator, observation: live.initialObservation,
                         liveFreshnessProvider: live, transportOwner: transportOwner)
                 }

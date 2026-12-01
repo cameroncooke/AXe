@@ -19,6 +19,8 @@ final class SelectedHIDOwner {
     private var quarantined = false
     private var maintainingRetainedInput = false
     private var batchRunning = false
+    /// What closing the last ordinary batch released; nil while none has closed.
+    private var lastOrdinaryBatchCleanup: String?
     private var quarantineReceipt: SelectedHIDQuarantine?
     private var lastRequest: SelectedHIDRequest?
     private var libraryToken: FBSimulatorHIDContactToken?
@@ -28,9 +30,25 @@ final class SelectedHIDOwner {
     var isBusy: Bool { admission.inFlight || maintainingRetainedInput || batchRunning || shouldStop || quarantined }
     var currentTime: TimeInterval { dependencies.now() }
 
-    init(simulatorUDID: String, logger: AxeLogger, dependencies: SelectedAXDependencies? = nil) {
+    /// `setUpLog` says how this owner's new connections read the simulator's log for their set-up,
+    /// so a first key waits for it; see `ConnectionSetUpLog`.
+    enum SetUpLog {
+        /// Connections do not read it.
+        case none
+        /// The long-running helper: a reader is started now, ahead of the first connection.
+        case startingNow
+    }
+
+    init(simulatorUDID: String, logger: AxeLogger, dependencies: SelectedAXDependencies? = nil,
+         setUpLog: SetUpLog = .none) {
         self.simulatorUDID = simulatorUDID; self.logger = logger
-        let transportOwner = FBSimulatorHIDTransportOwner()
+        let transportOwner: FBSimulatorHIDTransportOwner
+        switch setUpLog {
+        case .startingNow:
+            transportOwner = FBSimulatorHIDTransportOwner(startSetUpLog: { ConnectionSetUpLog.start() })
+        case .none:
+            transportOwner = FBSimulatorHIDTransportOwner()
+        }
         self.transportOwner = transportOwner
         self.dependencies = dependencies ?? .live(transportOwner: transportOwner)
         lastActivity = self.dependencies.now()
@@ -372,13 +390,15 @@ final class SelectedHIDOwner {
         try await open(displayID: display.id, displayUUID: display.uuid,
             expectedContext: request.expectedContext, requiresDuo: false,
             requiresSharedOwner: request.path?.generator == .ordinary || request.ordinaryTouch != nil
-                || request.ordinaryKeyboard != nil) { observation in
+                || request.ordinaryKeyboard != nil,
+            expectsKeys: request.ordinaryKeyboard != nil) { observation in
                 try request.button?.validate(observation: observation)
             }
     }
 
     private func open(displayID: UInt32, displayUUID: UUID, expectedContext: SelectedHIDContext?,
-                      requiresDuo: Bool, requiresSharedOwner: Bool = false,
+                      requiresDuo: Bool, requiresSharedOwner: Bool = false, expectsKeys: Bool = false,
+                      holdsFirstInput: Bool = false,
                       validate: (FBSimulatorHIDSessionObservation) throws -> Void = { _ in }) async throws {
         try acquireLease()
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
@@ -399,6 +419,8 @@ final class SelectedHIDOwner {
             throw SelectedHIDFailure.invalid("Measured Duo input context changed before input")
         }
         try validate(feed.initialObservation)
+        if expectsKeys { await transportOwner.expectKeys() }
+        if holdsFirstInput { await transportOwner.holdFirstInputOfNewConnection() }
         do {
             session = try await FBSimulatorHIDSession.open(for: simulator, observation: feed.initialObservation,
                 liveFreshnessProvider: feed, transportOwner: transportOwner)
@@ -409,22 +431,25 @@ final class SelectedHIDOwner {
         }
     }
 
-    /// One in-process owner for the complete ordinary batch. It never rebinds after failure.
-    func withOrdinaryBatch(context: SelectedHIDContext,
-                         body: @MainActor () async throws -> Void) async throws {
+    /// One owner for the complete ordinary batch. It never rebinds after failure. The batch goes
+    /// straight from one step to the next, so a connection opened for it holds its first input
+    /// until the simulator has set the connection up; `sendsKeys` says a step types.
+    func withOrdinaryBatch(context: SelectedHIDContext, sendsKeys: Bool = false,
+                         body: @MainActor () async throws -> OrdinaryBatchEnd) async throws {
         guard !isBusy, session == nil, admission.token == nil else { throw SelectedHIDFailure.busy }
         try context.validate()
         guard let uuid = UUID(uuidString: context.screenUUID) else {
             throw SelectedHIDFailure.invalid("Invalid measured Duo display identity")
         }
         batchRunning = true
+        lastOrdinaryBatchCleanup = nil
         defer { batchRunning = false; lastActivity = dependencies.now() }
         var actionError: Error?
         do {
             try await open(displayID: context.screenID, displayUUID: uuid,
-                expectedContext: context, requiresDuo: true)
-            try await body()
-            try await validateOrdinaryBatchBoundary()
+                expectedContext: context, requiresDuo: false, requiresSharedOwner: true,
+                expectsKeys: sendsKeys, holdsFirstInput: true)
+            if try await body() == .completed { try await validateOrdinaryBatchBoundary() }
         } catch { actionError = error }
 
         var cleanup = "notNeeded"
@@ -433,6 +458,7 @@ final class SelectedHIDOwner {
             catch { cleanup = "uncertain" }
         }
         await feed?.closeAndWait()
+        lastOrdinaryBatchCleanup = cleanup
         logger.info().log("Duo batch closed; cleanup=\(cleanup)")
         if cleanup == "uncertain" {
             let diagnostic = actionError.map { String(describing: $0) } ?? "Batch completion"
@@ -453,6 +479,64 @@ final class SelectedHIDOwner {
         if let actionError {
             let failure = CLIErrorMapping.failure(for: actionError)
             throw CLIOutputFailure(code: failure.code, message: failure.message + " Input was not repeated.")
+        }
+    }
+
+    /// Runs a batch for a client of the input service: opens it on the measured screen, then
+    /// answers the client's messages on `channel` until one ends the batch. A client that goes
+    /// away ends it too, and the session's input is released as after any failed batch.
+    func serveOrdinaryBatch(_ request: SelectedHIDRequest, channel: OrdinaryBatchChannel) async {
+        var clientReportedFailure = false
+        do {
+            guard let open = request.ordinaryBatch, let context = request.expectedContext else {
+                throw SelectedHIDFailure.invalid("Missing batch payload")
+            }
+            try channel.waitWithoutLimit()
+            try await withOrdinaryBatch(context: context, sendsKeys: open.sendsKeys) {
+                try await channel.send(OrdinaryBatchReply.done)
+                while true {
+                    let message = try await channel.receive(OrdinaryBatchMessage.self)
+                    switch message.kind {
+                    case .end: return .completed
+                    case .abandon: return .abandoned
+                    case .fail:
+                        clientReportedFailure = true
+                        throw SelectedHIDFailure.invalid("A batch step failed")
+                    default: break
+                    }
+                    // A client that goes away during a long part cancels it.
+                    let reply = await SelectedHIDClientLifetime.run(descriptor: channel.descriptor) {
+                        do { try await self.perform(message); return OrdinaryBatchReply.done }
+                        catch { return OrdinaryBatchReply(error) }
+                    }
+                    try await channel.send(reply)
+                }
+            }
+            var reply = OrdinaryBatchReply.done
+            reply.cleanup = lastOrdinaryBatchCleanup
+            try? await channel.send(reply)
+        } catch {
+            // The client already has the step's own failure; only what closing found is news to it.
+            var reply = clientReportedFailure && error is CLIOutputFailure ? OrdinaryBatchReply.done : OrdinaryBatchReply(error)
+            reply.cleanup = lastOrdinaryBatchCleanup
+            try? await channel.send(reply)
+        }
+    }
+
+    private func perform(_ message: OrdinaryBatchMessage) async throws {
+        switch message.kind {
+        case .part:
+            guard let event = message.event else { throw SelectedHIDFailure.invalid("Missing batch event") }
+            try await submitOrdinaryBatchPart(try event.event())
+        case .touchUp:
+            guard let x = message.x, let y = message.y else { throw SelectedHIDFailure.invalid("Missing batch point") }
+            try await releaseOrdinaryBatchTouch(at: (x: x, y: y))
+        case .wait:
+            guard let seconds = message.seconds else { throw SelectedHIDFailure.invalid("Missing batch wait") }
+            try await waitForOrdinaryBatch(seconds: seconds)
+        case .validateContext: try await validateOrdinaryBatchContext()
+        case .validateBoundary: try await validateOrdinaryBatchBoundary()
+        case .end, .abandon, .fail: throw SelectedHIDFailure.invalid("The batch has ended")
         }
     }
 

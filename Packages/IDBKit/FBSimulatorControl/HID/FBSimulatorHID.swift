@@ -36,8 +36,21 @@ public final class FBSimulatorHID: CustomStringConvertible, @unchecked Sendable 
 
   // MARK: Properties
 
-  /// The transport for the touch / button / keyboard primitives.
-  private let transport: FBSimulatorHIDTransport
+  /// The transport for the touch / button / keyboard primitives. It changes only when a DTUHID
+  /// connection is replaced (see `replaceConnection`), so reads take the lock.
+  private var transport: FBSimulatorHIDTransport {
+    transportLock.lock(); defer { transportLock.unlock() }
+    return currentTransport
+  }
+  private var currentTransport: FBSimulatorHIDTransport
+  private let transportLock = NSLock()
+  /// What a replacement DTUHID connection is opened with; nil when connections are not replaced.
+  private let replacement: Replacement?
+
+  private struct Replacement {
+    let displayContext: FBSimulatorHIDDisplayContext?
+    let setUpLog: FBSimulatorDTUHIDSetUpLog
+  }
   /// The Purple/GSEvent payload builder (orientation, lock).
   public let purple: FBSimulatorPurpleHID
 
@@ -82,12 +95,25 @@ public final class FBSimulatorHID: CustomStringConvertible, @unchecked Sendable 
   /// that carries no input, so the caller's first input is not sent to a service that has not
   /// reached this connection yet. There is no reconnect: each abandoned connection adds to the
   /// guest's backlog.
-  public static func ready(for simulator: FBSimulator) async throws -> FBSimulatorHID {
-    let hid = try FBSimulatorHID(for: simulator)
-    if let dtuhid = hid.transport as? FBSimulatorDTUHIDTransport {
-      try await dtuhid.prepareConnection(timeout: connectionReadyTimeout)
+  ///
+  /// `setUpLog` is a reader of the simulator's log, for a caller that sends several inputs on the
+  /// connection without waiting between them, as a batch does. A DTUHID connection then holds its
+  /// first input until the simulator has set the connection up, and a touch the simulator would
+  /// ignore is sent on a new connection instead.
+  public static func ready(for simulator: FBSimulator, setUpLog: FBSimulatorDTUHIDSetUpLog? = nil) async throws -> FBSimulatorHID {
+    guard let setUpLog, simulator.defaultHIDTransport == .dtuhid else {
+      // No DTUHID connection will read it.
+      setUpLog?.stop()
+      let hid = try FBSimulatorHID(for: simulator)
+      if let dtuhid = hid.transport as? FBSimulatorDTUHIDTransport {
+        try await dtuhid.prepareConnection(timeout: connectionReadyTimeout)
+      }
+      return hid
     }
-    return hid
+    let transport = try FBSimulatorDTUHIDTransport.dtuhid(for: simulator, setUpLog: setUpLog, holdsEveryFirstInput: true)
+    try await transport.prepareConnection(timeout: connectionReadyTimeout)
+    return FBSimulatorHID(transport: transport, transportType: .dtuhid, purple: FBSimulatorPurpleHID(),
+      simulator: simulator, replacement: Replacement(displayContext: nil, setUpLog: setUpLog))
   }
 
   /// Starts the simulator's `dtuhidd`, which launchd runs only once something connects to it, and
@@ -120,8 +146,9 @@ public final class FBSimulatorHID: CustomStringConvertible, @unchecked Sendable 
     return hid
   }
 
-  private init(transport: FBSimulatorHIDTransport, transportType: FBSimulatorHIDTransportType, purple: FBSimulatorPurpleHID, simulator: FBSimulator) {
-    self.transport = transport
+  private init(transport: FBSimulatorHIDTransport, transportType: FBSimulatorHIDTransportType, purple: FBSimulatorPurpleHID, simulator: FBSimulator, replacement: Replacement? = nil) {
+    self.currentTransport = transport
+    self.replacement = replacement
     self.transportType = transportType
     self.purple = purple
     self.simulator = simulator
@@ -140,12 +167,42 @@ public final class FBSimulatorHID: CustomStringConvertible, @unchecked Sendable 
 
   /// Sends a single-finger touch at the given point (in points).
   func sendTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double) async throws {
-    try await transport.sendTouch(direction: direction, x: x, y: y)
+    do { try await transport.sendTouch(direction: direction, x: x, y: y) }
+    catch FBSimulatorHIDError.dtuhidTouchscreenUnusable {
+      try await replaceConnection()
+      try await transport.sendTouch(direction: direction, x: x, y: y)
+    }
   }
 
   /// Sends a two-finger touch (for multi-touch gestures) at the given points (in points).
   func sendTwoFingerTouch(direction: FBSimulatorHIDDirection, finger1: CGPoint, finger2: CGPoint) async throws {
-    try await transport.sendTwoFingerTouch(direction: direction, finger1: finger1, finger2: finger2)
+    do { try await transport.sendTwoFingerTouch(direction: direction, finger1: finger1, finger2: finger2) }
+    catch FBSimulatorHIDError.dtuhidTouchscreenUnusable {
+      try await replaceConnection()
+      try await transport.sendTwoFingerTouch(direction: direction, finger1: finger1, finger2: finger2)
+    }
+  }
+
+  /// Opens a new DTUHID connection in place of one whose touchscreen the simulator attached
+  /// unusable. The transport refused the touch before sending it, so nothing is sent twice. The new
+  /// connection is used once the simulator has set it up; nothing is sent while it does, so nothing
+  /// disturbs it. A second unusable touchscreen is reported, not replaced again. The old connection
+  /// stays open for its drain, for the keys it has already taken.
+  private func replaceConnection() async throws {
+    guard let replacement, let simulator else { throw FBSimulatorHIDError.dtuhidTouchscreenUnusable }
+    let old = transport
+    let fresh = try FBSimulatorDTUHIDTransport.dtuhid(for: simulator,
+      displayContext: replacement.displayContext, setUpLog: replacement.setUpLog, holdsEveryFirstInput: true)
+    try await fresh.prepareConnection(timeout: Self.connectionReadyTimeout)
+    guard await fresh.awaitUsableTouchscreen() else {
+      fresh.disconnect()
+      throw FBSimulatorHIDError.dtuhidTouchscreenUnusable
+    }
+    transportLock.lock()
+    currentTransport = fresh
+    transportLock.unlock()
+    old.disconnect()
+    FBControlCoreGlobalConfiguration.defaultLogger.log("DTUHID connection replaced: the simulator attached its touchscreen unusable")
   }
 
   /// Sends a hardware button event.

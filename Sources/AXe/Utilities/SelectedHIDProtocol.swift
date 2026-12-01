@@ -2,7 +2,7 @@ import Foundation
 import FBSimulatorControl
 
 struct SelectedHIDRequest: Codable, Sendable {
-    static let version = 94
+    static let version = 95
     enum Operation: String, Codable, Sendable { case complete, begin, move, end, close }
 
     /// What a request asks the owner to do. A request carries exactly one, so a mixed request
@@ -23,6 +23,10 @@ struct SelectedHIDRequest: Codable, Sendable {
         case agentBatch(AgentBatchRequest)
         case ordinaryTouch(OrdinaryBrokerTouch)
         case ordinaryKeyboard(OrdinaryBrokerKeyboard)
+        /// Opens an ordinary batch on the measured screen. The client then sends the batch's parts
+        /// over the same socket, and the broker sends them on its retained connection; see
+        /// `RemoteOrdinaryBatch`.
+        case ordinaryBatch(OrdinaryBatchOpen)
         /// No input: tells an idle broker a client still needs it, so it does not shut down.
         /// `axe serve` sends it while waiting for its next command.
         case keepAlive
@@ -76,6 +80,7 @@ struct SelectedHIDRequest: Codable, Sendable {
     var agentBatch: AgentBatchRequest? { if case .agentBatch(let value) = payload { return value }; return nil }
     var ordinaryTouch: OrdinaryBrokerTouch? { if case .ordinaryTouch(let value) = payload { return value }; return nil }
     var ordinaryKeyboard: OrdinaryBrokerKeyboard? { if case .ordinaryKeyboard(let value) = payload { return value }; return nil }
+    var ordinaryBatch: OrdinaryBatchOpen? { if case .ordinaryBatch(let value) = payload { return value }; return nil }
     var isKeepAlive: Bool { if case .keepAlive = payload { return true }; return false }
 
     /// The same agent action on a new snapshot and reference, for a retry after the screen moved on.
@@ -132,7 +137,7 @@ struct SelectedHIDRequest: Codable, Sendable {
         let ordinary: Bool
         switch payload {
         case .path(let path): ordinary = path.generator == .ordinary
-        case .ordinaryTouch, .ordinaryKeyboard: ordinary = true
+        case .ordinaryTouch, .ordinaryKeyboard, .ordinaryBatch: ordinary = true
         default: ordinary = false
         }
         if let plainRoute {
@@ -221,6 +226,10 @@ struct SelectedHIDRequest: Codable, Sendable {
             try touch.validate()
         case .ordinaryKeyboard(let keyboard):
             try keyboard.validate()
+        case .ordinaryBatch:
+            guard isComplete, expectedContext != nil else {
+                throw SelectedHIDFailure.invalid("An ordinary batch opens with one complete request on its measured display")
+            }
         case .rotation(let rotation):
             guard isComplete else { throw SelectedHIDFailure.invalid("Rotation requires one complete operation without contact fields") }
             try rotation.validate()
@@ -283,7 +292,7 @@ struct SelectedHIDRequest: Codable, Sendable {
     var event: FBSimulatorHIDEvent { .composite(primitives.map(\.event)) }
     func completeEvent(observation: FBSimulatorHIDSessionObservation) throws -> FBSimulatorHIDEvent {
         try validate()
-        guard keyboard == nil, rotation == nil, ordinaryTouch == nil, ordinaryKeyboard == nil else { throw SelectedHIDFailure.invalid("Keyboard, rotation and legacy input require separate admission") }
+        guard keyboard == nil, rotation == nil, ordinaryTouch == nil, ordinaryKeyboard == nil, ordinaryBatch == nil else { throw SelectedHIDFailure.invalid("Keyboard, rotation and legacy input require separate admission") }
         if let button { return try button.event(observation: observation) }
         if let pinch { return try pinch.event(observation: observation) }
         if let gesture { return try gesture.event(observation: observation) }
@@ -291,7 +300,7 @@ struct SelectedHIDRequest: Codable, Sendable {
     }
 
     func completeEvent(logicalSize: CGSize) throws -> FBSimulatorHIDEvent {
-        guard pinch == nil, gesture == nil, keyboard == nil, button == nil, rotation == nil, ordinaryTouch == nil, ordinaryKeyboard == nil else { throw SelectedHIDFailure.invalid("Complete gestures require a fresh selected observation") }
+        guard pinch == nil, gesture == nil, keyboard == nil, button == nil, rotation == nil, ordinaryTouch == nil, ordinaryKeyboard == nil, ordinaryBatch == nil else { throw SelectedHIDFailure.invalid("Complete gestures require a fresh selected observation") }
         guard let path else { return event }
         return try path.event(logicalSize: logicalSize)
     }

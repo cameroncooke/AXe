@@ -12,7 +12,7 @@ struct BatchPlanRunner {
 
     private enum Executor {
         case legacy(LegacyInput)
-        case duo(SelectedHIDOwner)
+        case duo(any OrdinaryBatchOwner)
     }
     private let executor: Executor
     let logger: AxeLogger
@@ -28,7 +28,7 @@ struct BatchPlanRunner {
         executor = .legacy(legacyInput); self.logger = logger
     }
 
-    init(duoOwner: SelectedHIDOwner, logger: AxeLogger) {
+    init(duoOwner: any OrdinaryBatchOwner, logger: AxeLogger) {
         executor = .duo(duoOwner); self.logger = logger
     }
 

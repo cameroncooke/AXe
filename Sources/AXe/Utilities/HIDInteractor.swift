@@ -31,8 +31,10 @@ struct HIDInteractor {
     }
 
     /// `loaded` is a simulator the caller has already read from the simulator set in this command,
-    /// which saves reading the set again.
-    static func makeSession(for simulatorUDID: String, loaded: FBSimulator? = nil, logger: AxeLogger) async throws -> Session {
+    /// which saves reading the set again. `setUpLog` is a running reader of the simulator's log, for
+    /// a caller that will type on a connection this opens; see `ConnectionSetUpLog`.
+    static func makeSession(for simulatorUDID: String, loaded: FBSimulator? = nil, logger: AxeLogger,
+                            setUpLog: FBSimulatorDTUHIDSetUpLog? = nil) async throws -> Session {
         let inputLease = try HIDInputLease.acquire(simulatorUDID: simulatorUDID)
         logger.info().log("Loading private frameworks for HID operations...")
         let frameworkLoader = FBSimulatorControlFrameworkLoader.xcodeFrameworks
@@ -80,7 +82,7 @@ struct HIDInteractor {
             now: Date.init,
             sleep: { delay in try await Task.sleep(for: .seconds(delay)) }
         )
-        let hid = try await getOrCreateHIDConnection(for: simulator, logger: logger)
+        let hid = try await getOrCreateHIDConnection(for: simulator, logger: logger, setUpLog: setUpLog)
         let connectedBootIdentity = try HIDBroker.currentBootIdentity(simulatorUDID: simulatorUDID)
         guard bootIdentity == connectedBootIdentity else {
             hidConnections.removeValue(forKey: simulatorUDID)
@@ -245,14 +247,15 @@ struct HIDInteractor {
     }
 
     // Get or create a cached HID connection (matching CompanionLib's connectToHID behavior)
-    private static func getOrCreateHIDConnection(for simulator: FBSimulator, logger: AxeLogger) async throws -> FBSimulatorHID {
+    private static func getOrCreateHIDConnection(for simulator: FBSimulator, logger: AxeLogger,
+                                                 setUpLog: FBSimulatorDTUHIDSetUpLog?) async throws -> FBSimulatorHID {
         if let existingHID = hidConnections[simulator.udid] {
             logger.info().log("Using existing HID connection for simulator \(simulator.udid)")
             return existingHID
         }
 
         logger.info().log("Creating new HID connection for simulator \(simulator.udid)...")
-        let hid = try await simulator.connectToHID()
+        let hid = try await simulator.connectToHID(setUpLog: setUpLog)
 
         hidConnections[simulator.udid] = hid
         logger.info().log("HID connection created and cached for simulator \(simulator.udid)")

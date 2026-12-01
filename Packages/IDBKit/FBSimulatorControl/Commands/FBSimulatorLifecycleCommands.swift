@@ -264,14 +264,14 @@ public final class FBSimulatorLifecycleCommands: NSObject, FBiOSTargetCommand {
     return try FBFramebuffer.mainScreenSurface(for: simulator, logger: simulator.logger!)
   }
 
-  fileprivate func connectToHIDAsync() async throws -> FBSimulatorHID {
+  fileprivate func connectToHIDAsync(setUpLog: FBSimulatorDTUHIDSetUpLog? = nil) async throws -> FBSimulatorHID {
     if let hid = self.hid {
       return hid
     }
     guard let simulator = self.simulator else {
       throw FBSimulatorError.describe("Simulator deallocated").build()
     }
-    let hid = try await FBSimulatorHID.ready(for: simulator)
+    let hid = try await FBSimulatorHID.ready(for: simulator, setUpLog: setUpLog)
     self.hid = hid
     return hid
   }
@@ -344,5 +344,11 @@ extension FBSimulator: AsyncSimulatorLifecycleCommands {
 
   public func connectToHID() async throws -> FBSimulatorHID {
     try await lifecycleCommands().connectToHIDAsync()
+  }
+
+  /// As `connectToHID()`, giving a new DTUHID connection a running reader of the simulator's log;
+  /// see `FBSimulatorHID.ready(for:setUpLog:)`.
+  public func connectToHID(setUpLog: FBSimulatorDTUHIDSetUpLog?) async throws -> FBSimulatorHID {
+    try await lifecycleCommands().connectToHIDAsync(setUpLog: setUpLog)
   }
 }

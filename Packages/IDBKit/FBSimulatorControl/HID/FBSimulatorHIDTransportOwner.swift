@@ -16,8 +16,42 @@ public actor FBSimulatorHIDTransportOwner {
   private var idle: Connection?
   private var borrowed: Borrow?
   private var closed = false
+  private let startSetUpLog: (@Sendable () -> FBSimulatorDTUHIDSetUpLog?)?
+  private var setUpLogAhead: FBSimulatorDTUHIDSetUpLog?
+  private var keysExpected = false
+  private var firstInputHoldExpected = false
 
-  public init() {}
+  public init() { startSetUpLog = nil }
+
+  /// An owner whose new connections read the simulator's log for their set-up, so the first key
+  /// waits for it; see `FBSimulatorDTUHIDTransport.awaitSetUpBeforeFirstInput`. `startSetUpLog`
+  /// starts a reader. A reader takes 10 to 50 ms to attach, so one is started now, ahead of the
+  /// first connection, or the caller passes one it `started` earlier. Later connections get one
+  /// only when the caller has said keys are coming, with `expectKeys()`, and then wait for it to
+  /// attach; a connection opened for a touch is not delayed.
+  public init(startSetUpLog: @escaping @Sendable () -> FBSimulatorDTUHIDSetUpLog?,
+              started: FBSimulatorDTUHIDSetUpLog? = nil) {
+    self.startSetUpLog = startSetUpLog
+    setUpLogAhead = started ?? startSetUpLog()
+  }
+
+  /// The next session types. If it has to open a connection, that connection reads its set-up.
+  public func expectKeys() { keysExpected = true }
+
+  /// The next session goes straight from its first input to reading the screen, as a batch does.
+  /// If it has to open a connection, that connection reads its set-up and holds its first input of
+  /// any kind until the set-up is done, not only a first key.
+  public func holdFirstInputOfNewConnection() { firstInputHoldExpected = true }
+
+  /// The reader for a connection that is about to be opened, if it should have one.
+  func setUpLogForNewConnection(keysExpected: Bool) -> FBSimulatorDTUHIDSetUpLog? {
+    let ahead = setUpLogAhead
+    setUpLogAhead = nil
+    if let ahead, ahead.isRunning { return ahead }
+    // For keys, a reader that has stopped is better than none: it still asks for the hold, which
+    // the connection then keeps on the clock.
+    return keysExpected ? startSetUpLog?() ?? ahead : nil
+  }
 
   /// Discard idle transport. A current action retains its connection for owned cleanup,
   /// but cannot return that transport to this owner afterwards.
@@ -31,6 +65,8 @@ public actor FBSimulatorHIDTransportOwner {
   /// waiting for all input cleanup; this method does not interrupt their release work.
   public func close() {
     closed = true
+    setUpLogAhead?.stop()
+    setUpLogAhead = nil
     invalidate()
   }
 
@@ -41,15 +77,20 @@ public actor FBSimulatorHIDTransportOwner {
     borrowed = Borrow(identifier: identifier, allowsReuse: true)
     let previous = idle
     idle = nil
+    let keys = keysExpected, hold = firstInputHoldExpected
+    keysExpected = false
+    firstInputHoldExpected = false
     guard let previous else {
-      return FBSimulatorHIDTransportReservation(identifier: identifier, connectionID: UUID(), transport: nil)
+      return FBSimulatorHIDTransportReservation(identifier: identifier, connectionID: UUID(), transport: nil,
+        keysExpected: keys, holdsFirstInput: hold)
     }
     guard previous.observation == observation else {
       previous.transport.disconnect()
-      return FBSimulatorHIDTransportReservation(identifier: identifier, connectionID: UUID(), transport: nil)
+      return FBSimulatorHIDTransportReservation(identifier: identifier, connectionID: UUID(), transport: nil,
+        keysExpected: keys, holdsFirstInput: hold)
     }
     return FBSimulatorHIDTransportReservation(identifier: identifier,
-      connectionID: previous.identifier, transport: previous.transport)
+      connectionID: previous.identifier, transport: previous.transport, keysExpected: keys, holdsFirstInput: hold)
   }
 
   func discard(_ identifier: UUID) {
@@ -77,6 +118,10 @@ struct FBSimulatorHIDTransportReservation: Sendable {
   let identifier: UUID
   let connectionID: UUID
   let transport: FBSimulatorDTUHIDTransport?
+  /// The caller said this session types; see `FBSimulatorHIDTransportOwner.expectKeys()`.
+  var keysExpected = false
+  /// See `FBSimulatorHIDTransportOwner.holdFirstInputOfNewConnection()`.
+  var holdsFirstInput = false
 }
 
 struct FBSimulatorHIDTransportLease: Sendable {

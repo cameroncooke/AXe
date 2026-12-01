@@ -80,12 +80,39 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
   private let nativeEdge: FBSimulatorHIDNativeEdge
   private var contact = DigitizerContactTracker()
   private var twoFingerContact = DigitizerContactTracker()
+  private let setUp: FBSimulatorDTUHIDSetUpWatch?
+  private let hold: FBSimulatorDTUHIDFirstInputHold
+  private let setUpTimeout: TimeInterval
+  /// When the simulator answered the connection's first message; until then, when it was created.
+  private var openedUptime = ProcessInfo.processInfo.systemUptime
+  private var setUpAwaited = false
+  private var setUpLogWasLive = false
+  private var touchscreenKnownUsable = false
+
+  /// How long a new connection waits for a log reader that has been started but is not attached
+  /// yet. A reader started with the command is attached long before the connection opens (10 to
+  /// 50 ms against 115 ms or more, iOS 27.3); this bounds a slow start. Past it the first key is
+  /// held on the clock alone.
+  static let setUpLogLiveTimeout: TimeInterval = 0.5
+  /// The longest the first key is held, counted from when the connection opened. The log normally
+  /// ends the hold far sooner: with the keys held back, set-up takes about 60 ms on a fresh boot
+  /// and about 130 ms after 160 connections in one boot (iPad, iOS 27.3). When the log does not
+  /// say, because it cannot be read or words its lines differently, the key goes out at this limit
+  /// instead. With the log unreadable on that slowed simulator, a first step of 300 characters
+  /// then passed 16 of 16 where no hold passed 0 of 8; a 0.2 s pause had passed 9 of 12.
+  static let setUpTimeout: TimeInterval = 0.8
 
   // MARK: Initializers
 
   /// Builds a DTUHID transport for the provided Simulator, establishing the host XPC connection to
   /// `dtuhidd`. All setup is synchronous, so the returned transport is ready to send.
-  static func dtuhid(for simulator: FBSimulator, displayContext: FBSimulatorHIDDisplayContext? = nil, nativeEdge: FBSimulatorHIDNativeEdge = .none, ownedCleanup: Bool = false) throws -> FBSimulatorDTUHIDTransport {
+  ///
+  /// `setUpLog` is a reader of the simulator's log, from a caller that will type. With one, the
+  /// connection holds its first key until the simulator has set the connection up, or for
+  /// `setUpTimeout` when the reader cannot say, and refuses a touch the simulator would ignore; see
+  /// `awaitSetUpBeforeFirstInput` and `requireUsableTouchscreen`. `holdsEveryFirstInput` holds a
+  /// first touch or button the same way, for a caller that reads the screen straight after it.
+  static func dtuhid(for simulator: FBSimulator, displayContext: FBSimulatorHIDDisplayContext? = nil, nativeEdge: FBSimulatorHIDNativeEdge = .none, ownedCleanup: Bool = false, setUpLog: FBSimulatorDTUHIDSetUpLog? = nil, holdsEveryFirstInput: Bool = false) throws -> FBSimulatorDTUHIDTransport {
     guard let handle = dlopen(nil, RTLD_NOW) else {
       throw FBSimulatorHIDError.dtuhidXPCSymbolsUnavailable
     }
@@ -113,14 +140,27 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
     // The load-bearing step: without this the daemon observes the peer but never the payload.
     enableSim2Host(connection)
 
+    // `dtuhidd` sees the connection once its first message arrives, in `prepareConnection`, so
+    // every connection the log has reported up to here is an earlier one.
     return FBSimulatorDTUHIDTransport(
       connection: connection,
       mainScreenSize: simulator.device.deviceType.mainScreenSize,
       mainScreenScale: simulator.device.deviceType.mainScreenScale,
-      displayContext: displayContext, nativeEdge: nativeEdge, ownedCleanup: ownedCleanup)
+      displayContext: displayContext, nativeEdge: nativeEdge, ownedCleanup: ownedCleanup,
+      setUp: setUpLog.flatMap { log in
+        // Without the simulator's two processes its lines cannot be told from another simulator's.
+        guard let processes = simulator.dtuhidSetUpProcesses else { log.stop(); return nil }
+        return FBSimulatorDTUHIDSetUpWatch(watching: log, processes: processes)
+      },
+      hold: setUpLog == nil ? FBSimulatorDTUHIDFirstInputHold.none : holdsEveryFirstInput ? .anyInput : .key)
   }
 
-  init(connection: xpc_connection_t, mainScreenSize: CGSize, mainScreenScale: Float, displayContext: FBSimulatorHIDDisplayContext? = nil, nativeEdge: FBSimulatorHIDNativeEdge = .none, ownedCleanup: Bool = false) {
+  /// `hold` says which first input waits; without it a connection with a `setUp` watch holds its
+  /// first key. A hold needs no watch: it then runs on the clock alone.
+  init(connection: xpc_connection_t, mainScreenSize: CGSize, mainScreenScale: Float, displayContext: FBSimulatorHIDDisplayContext? = nil, nativeEdge: FBSimulatorHIDNativeEdge = .none, ownedCleanup: Bool = false, setUp: FBSimulatorDTUHIDSetUpWatch? = nil, hold: FBSimulatorDTUHIDFirstInputHold? = nil, setUpTimeout: TimeInterval = FBSimulatorDTUHIDTransport.setUpTimeout) {
+    self.setUp = setUp
+    self.hold = hold ?? (setUp != nil ? .key : .none)
+    self.setUpTimeout = setUpTimeout
     let handle = FBSimulatorDTUHIDConnection(connection)
     self.connection = handle
     let gate = FBSimulatorDTUHIDEnqueueGate(retainForOwnedCleanup: ownedCleanup,
@@ -152,12 +192,22 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
   /// Connection startup. This confirms guest service progress before the first input; it does
   /// not confirm UIKit readiness or change contact timing. A failure closes the connection.
   func prepareConnection(timeout: TimeInterval = 2) async throws {
+    if let setUp {
+      // The log line for this connection is written as soon as the first message arrives; a
+      // reader that is not attached by then misses it.
+      setUpLogWasLive = await setUp.log.wait(timeout: Self.setUpLogLiveTimeout) { $0.isLive }
+    }
     try await enqueueGate.performInitialGuestBarrier(timeout: timeout) {
       connection.sendGuestBarrier(completion: $0)
     }
+    openedUptime = ProcessInfo.processInfo.systemUptime
   }
 
   func sendTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double) async throws {
+    if direction == .down {
+      if hold == .anyInput { await awaitSetUpBeforeFirstInput() }
+      try refuseIgnoredTouch()
+    }
     let ratio = try normalizedPoint(CGPoint(x: x, y: y))
     let event = IndigoDigitizerEvent(
       pointOne: DigitizerPoint(x: Double(ratio.x), y: Double(ratio.y)),
@@ -167,6 +217,10 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
   }
 
   func sendTwoFingerTouch(direction: FBSimulatorHIDDirection, finger1: CGPoint, finger2: CGPoint) async throws {
+    if direction == .down {
+      if hold == .anyInput { await awaitSetUpBeforeFirstInput() }
+      try refuseIgnoredTouch()
+    }
     let r1 = try normalizedPoint(finger1)
     let r2 = try normalizedPoint(finger2)
     let event = IndigoDigitizerEvent(
@@ -190,6 +244,7 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
       throw FBSimulatorHIDError.notImplementedOnDTUHIDTransport(
         operation: "sendButton(.applePay) — Apple Pay is a double side-button press, not a single HID usage; send two .sideButton presses instead")
     }
+    if hold == .anyInput { await awaitSetUpBeforeFirstInput() }
     let state: HIDButtonState = direction == .down ? .down : .up
     try await send(
       messageType: "IndigoButtonEvent",
@@ -197,10 +252,72 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
   }
 
   func sendKeyboard(direction: FBSimulatorHIDDirection, keyCode: UInt32) async throws {
+    await awaitSetUpBeforeFirstInput()
     let state: HIDButtonState = direction == .down ? .down : .up
     try await send(
       messageType: "IndigoKeyboardButtonEvent",
       payload: IndigoKeyboardButtonEvent(usageCode: UInt64(keyCode), state: state))
+  }
+
+  // MARK: Connection set-up
+
+  /// Holds the first input of a new connection until the simulator's log says the connection is
+  /// set up or `setUpTimeout` has passed since the connection opened, whichever comes first.
+  /// Returns at once on every later input, and on a connection whose caller asked for no hold.
+  ///
+  /// Keys that reach `dtuhidd` while it is still opening the connection's devices stall that set-up
+  /// (measured on iOS 27.3). Two faults follow. `backboardd` can attach the touchscreen unusable
+  /// and then ignore every touch the connection sends, while the guest barrier still answers. And
+  /// on a simulator whose set-up has slowed, a long first text times out at the guest barrier with
+  /// part of it typed. Neither can be repaired afterwards, so the keys wait for set-up instead.
+  ///
+  /// A touch or button sent that early is not lost: `dtuhidd` keeps it and delivers it when its
+  /// device opens, while the guest barrier has long answered. That was 45 ms after the connection
+  /// began on a fresh boot and 190 ms after 350 connections in one boot (iPad, iOS 27.3). A caller
+  /// that reads the screen straight after the touch, as a batch does for its next step, then reads
+  /// it before the touch has landed; `FBSimulatorDTUHIDFirstInputHold.anyInput` holds those too.
+  func awaitSetUpBeforeFirstInput() async {
+    guard hold != .none, !setUpAwaited else { return }
+    setUpAwaited = true
+    let logger = FBControlCoreGlobalConfiguration.defaultLogger
+    let started = ProcessInfo.processInfo.systemUptime
+    let deadline = openedUptime + setUpTimeout
+    guard started < deadline else { return }
+    // A reader that was not attached when the connection opened has missed its lines for good.
+    if let setUp, setUpLogWasLive {
+      let index = setUp.index, processes = setUp.processes
+      if await setUp.log.wait(timeout: deadline - started, until: { $0.setUp(at: index, of: processes)?.isComplete == true }) {
+        logger.log("DTUHID first input: connection set up, waited \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms")
+        return
+      }
+    }
+    // The wait above returns early when the reader has stopped; the clock still has to run out.
+    let remaining = deadline - ProcessInfo.processInfo.systemUptime
+    if remaining > 0 { try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
+    logger.log("DTUHID first input: the log did not report the connection set up; sent after \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms")
+  }
+
+  /// For a connection that replaces one with an unusable touchscreen: waits for the simulator to
+  /// set this one up, and says whether its touchscreen is usable. Without a verdict in the log it
+  /// is taken as unusable, since the caller is about to send the touch that the old one refused.
+  func awaitUsableTouchscreen() async -> Bool {
+    guard let setUp else { return false }
+    setUpAwaited = true
+    let log = setUp.log, index = setUp.index, processes = setUp.processes
+    _ = await log.wait(timeout: setUpTimeout) { $0.setUp(at: index, of: processes)?.isComplete == true }
+    return log.snapshot.setUp(at: index, of: processes)?.touchscreenUsable == true
+  }
+
+  /// Throws before a touch that the simulator has said it will ignore, so the caller can send it on
+  /// a new connection. A touchscreen with no verdict yet takes the touch as before: touches sent
+  /// while the devices open are held by `dtuhidd` and delivered, and only keys disturb set-up.
+  func requireUsableTouchscreen() async throws { try refuseIgnoredTouch() }
+
+  private func refuseIgnoredTouch() throws {
+    guard let setUp, !touchscreenKnownUsable else { return }
+    guard let usable = setUp.log.snapshot.setUp(at: setUp.index, of: setUp.processes)?.touchscreenUsable else { return }
+    guard usable else { throw FBSimulatorHIDError.dtuhidTouchscreenUnusable }
+    touchscreenKnownUsable = true
   }
 
   /// Release only input recorded by the owning session, using its original connection.
@@ -288,6 +405,34 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
     try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
   }
 
+}
+
+/// Which first input of a new connection waits for the simulator to set the connection up.
+enum FBSimulatorDTUHIDFirstInputHold: Sendable {
+  case none
+  /// The first key. Touches and buttons go out at once.
+  case key
+  /// The first input of any kind.
+  case anyInput
+}
+
+/// A connection's place in the simulator's set-up log.
+struct FBSimulatorDTUHIDSetUpWatch: Sendable {
+  let log: FBSimulatorDTUHIDSetUpLog
+  /// The simulator's processes whose lines are this connection's.
+  let processes: FBSimulatorDTUHIDSetUpProcesses
+  /// How many of the simulator's connections the log had reported before this one was opened;
+  /// this one is the next.
+  let index: Int
+
+  /// For a connection that is about to be opened. The reader stops itself once it has shown this
+  /// connection set up.
+  init(watching log: FBSimulatorDTUHIDSetUpLog, processes: FBSimulatorDTUHIDSetUpProcesses) {
+    self.log = log
+    self.processes = processes
+    index = log.snapshot.sessionCount(of: processes)
+    log.stop(afterUsableSetUpAt: index, of: processes)
+  }
 }
 
 /// XPC permits send and cancellation from different threads. The handle never changes.

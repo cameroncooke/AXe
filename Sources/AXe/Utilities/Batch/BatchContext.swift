@@ -21,7 +21,7 @@ final class BatchContext {
     let tapStyle: TapStyle
     let waitTimeout: TimeInterval
     let pollInterval: TimeInterval
-    let duoOwner: SelectedHIDOwner?
+    let duoOwner: (any OrdinaryBatchOwner)?
     /// The measured logical size of the display a Duo batch owns, for omitted preset dimensions.
     let duoLogicalSize: (width: Double, height: Double)?
 
@@ -35,7 +35,7 @@ final class BatchContext {
         tapStyle: TapStyle = .automatic,
         waitTimeout: TimeInterval = 0,
         pollInterval: TimeInterval = 0.25,
-        duoOwner: SelectedHIDOwner? = nil,
+        duoOwner: (any OrdinaryBatchOwner)? = nil,
         duoLogicalSize: (width: Double, height: Double)? = nil
     ) {
         self.simulatorUDID = simulatorUDID
