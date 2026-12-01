@@ -270,6 +270,23 @@ public final class FBAccessibilityElement {
     }
   }
 
+  /// The names of the element's accessibility custom actions, read from the simulator now.
+  public func customActionNames() throws -> [String] {
+    if closed {
+      throw FBAccessibilityError.closedElement(operation: "read the custom actions of")
+    }
+    return element.axFreshCustomActionNames()
+  }
+
+  /// Performs the element's accessibility custom action with this exact name, such as the split-view
+  /// divider's "Swap Positions". Returns false when the element has no such action or reports failure.
+  public func performCustomAction(named name: String) throws -> Bool {
+    if closed {
+      throw FBAccessibilityError.closedElement(operation: "perform a custom action on")
+    }
+    return element.axPerformCustomAction(named: name)
+  }
+
   /// Perform an accessibility scroll on the element.
   public func scroll(with direction: FBAccessibilityScrollDirection) throws {
     if closed {

@@ -100,7 +100,7 @@ final class FBAXTranslationRequest {
 
   private func runPoint(_ element: FBAXPlatformElement, options: FBAccessibilityRequestOptions) throws -> FBAccessibilityElementsResponse {
     let serializationStart = CFAbsoluteTimeGetCurrent()
-    let elements = try FBSimulatorAccessibilitySerializer.formattedDescription(
+    var elements: Any = try FBSimulatorAccessibilitySerializer.formattedDescription(
       ofElement: element,
       token: token,
       nestedFormat: options.nestedFormat,
@@ -109,6 +109,12 @@ final class FBAXTranslationRequest {
       coverageGrid: nil,
       transform: pointFrameTransform(for: element)
     )
+    if options.includeSplitViewApplications, let translator, let displayContext, case .point(let native) = kind {
+      // The request carries the panel-native point; the panes are in interface coordinates.
+      let point = FBAXPanelFrameTransform(context: displayContext)?.logicalPoint(native) ?? native
+      elements = try movingToSplitViewPane(elements, at: point,
+        bounds: CGRect(origin: .zero, size: displayContext.logicalSize), translator: translator)
+    }
     return buildResponse(elements: elements, serializationStart: serializationStart, frameCoverage: nil, additionalFrameCoverage: nil)
   }
 
@@ -136,7 +142,7 @@ final class FBAXTranslationRequest {
     let serializationStart = CFAbsoluteTimeGetCurrent()
 
     // Serialize, passing the grid to be populated during traversal.
-    let mainAppElements = try FBSimulatorAccessibilitySerializer.recursiveDescription(
+    var mainAppElements = try FBSimulatorAccessibilitySerializer.recursiveDescription(
       fromElement: element,
       token: token,
       nestedFormat: options.nestedFormat,
@@ -146,6 +152,10 @@ final class FBAXTranslationRequest {
       seenPids: seenPids,
       panel: makePanelRead()
     )
+    if options.includeSplitViewApplications, options.nestedFormat, displayContext != nil, let translator {
+      mainAppElements = try mergingSplitView(mainAppElements, rootPID: element.axTranslationPid,
+        bounds: screenBounds, keys: keys, translator: translator)
+    }
 
     // Base coverage after the main traversal.
     var frameCoverage: Double?
@@ -355,6 +365,9 @@ final class FBAXTranslationRequest {
   /// A selected whole-tree read on a two-panel device leaves the other panel's SpringBoard
   /// windows and icons out; on a quarter-turned panel it orients native-oriented windows (#87).
   /// The AX display ID of a selected request is the active panel's screen ID; legacy requests use 0.
+  /// The panel rules for an application read outside the frontmost one.
+  func splitViewPanelRead() -> FBAXPanelRead? { makePanelRead() }
+
   private func makePanelRead() -> FBAXPanelRead? {
     guard pointDisplayID != 0 else { return nil }
     let filter = device.flatMap { FBAXInactivePanelWindowFilter(panels: FBAXIntegratedPanelCatalog.panels(for: $0),

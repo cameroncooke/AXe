@@ -206,8 +206,9 @@ private final class PhysicalAXWireResponse: NSObject, NSSecureCoding {
             result = coder.decodeObject(of: PhysicalAXWireObject.self, forKey: "resultData")
         case 5, 11:
             result = coder.decodeObject(of: [
+                // A link in web content carries its address as an NSURL.
                 NSDictionary.self, NSArray.self, NSString.self, NSNumber.self, NSValue.self,
-                NSUUID.self, NSData.self, NSAttributedString.self,
+                NSUUID.self, NSData.self, NSAttributedString.self, NSURL.self,
                 PhysicalAXWireResponse.self, PhysicalAXWireObject.self,
             ], forKey: "resultData") as? NSObject
         default:

@@ -41,7 +41,7 @@ axe tap --udid "$DEVICE_UDID" --semantic-press --id "$CHECKBOX_ID"
 ## Unsupported and orientation
 
 - `unsupportedOnDevice`: agent snapshots, selected simulator display options, side button, Apple Pay, right-edge swipe preset, `displays`, `shutdown`, `hinge`, `clipboard`, `slider`.
-- Bottom-edge preset: unavailable in landscape with the camera on the right. Left-edge preset: unavailable upside down.
+- Left-edge preset: unavailable upside down.
 - Input, reads, video and `rotate` work on iPhone and iPad in every orientation.
 - `rotate` needs Orientation Lock off, else `rotationLocked`.
 - `rotationUnconfirmed` (rotate) or `displayOrientationMismatch` (touch): display state lagged the interface, or the app does not support that orientation. No input was sent. Rotate again, then read the screen before more input.
@@ -50,7 +50,7 @@ axe tap --udid "$DEVICE_UDID" --semantic-press --id "$CHECKBOX_ID"
 
 - Every command follows the screen in use: the outer one closed, the inner one open. Points, screenshots and video are that screen's, so read the screen again after a fold. `screenChanged` means the fold happened mid-command: read again, then repeat.
 - `hinge` is simulator-only: a person folds the device.
-- Split view (inner screen, landscape): `describe-ui` lists both apps as two applications, left pane first, with positions as they are on screen. `--point` and `tap --id`/`--label`/`--value` work in either pane; `--semantic-press` in the left pane only. The second app adds about 50 ms an element to a read.
+- Split view (inner screen, landscape): `axe split-view` arranges it, as on the simulator ([device-reference.md](device-reference.md#split-view)); each command takes 2 to 7 s. `describe-ui` lists both apps as two applications, left pane first, with positions as they are on screen. `--point` and `tap --id`/`--label`/`--value` work in either pane; `--semantic-press` in the left pane only. The second app adds about 50 ms an element to a read.
 - Recording the inner screen from screenshots reaches about 1 fps at full size. Native `h264` gives about 50 fps, scaled down to 1408 × 2016.
 
 ## Stream or record the screen

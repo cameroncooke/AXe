@@ -40,7 +40,7 @@ Every command needs an explicit `--udid`; AXe never picks a device for you. Coor
 
 Without `--output`, commands print text:
 
-- Commands that read or change state print that state in a few lines (`displays`, `settings`, `hinge`, `rotate`, `doctor`, `shutdown`, `clipboard copy`).
+- Commands that read or change state print that state in a few lines (`displays`, `settings`, `hinge`, `rotate`, `split-view`, `doctor`, `shutdown`, `clipboard copy`).
 - Input commands print nothing on success, except `tap`, `slider` and `batch`, which print a `✓ … completed successfully` line.
 - `screenshot` and `record-video` print the file path.
 - A failure prints `Error: <message>` to stderr and exits nonzero.
@@ -270,6 +270,24 @@ axe rotate left --udid "$UDID"
 ```
 
 `hinge read` returns `{udid, hinge: {degrees, mechanicalDegrees, posture}}`: `degrees` is the angle iOS senses, `mechanicalDegrees` the angle `hinge set` drives, and `posture` is `closed`, `partiallyOpen` or `open`. `hinge set` sends one request, waits up to 8 seconds for the screens to settle (`--no-wait` skips this) and returns `{udid, previousDegrees, hinge, activeScreen?}`. `rotate left|right` works on the Duo and on physical devices and returns `{udid, direction, previousRotation?, activeScreen?}`; it is not the two-finger `gesture rotate`. Read the UI again after any of them. Failures: `noHinge` (one-screen simulator), `bootChanged`, `hingeUnavailable`, `screensDidNotSettle`, `rotationFailed`, plus the common codes. Duo-specific input, selected-screen input and capture are in the [device reference](agent-plugin/skills/axe/references/device-reference.md).
+
+### Split view
+
+In landscape the iPhone Duo's inner screen can show two apps side by side.
+
+```bash
+axe split-view left --udid "$UDID"                    # snap the app on screen to the left half
+xcrun simctl launch "$UDID" com.apple.reminders       # the next app opened takes the other half
+axe split-view status --udid "$UDID"                  # Split view: Settings | Reminders
+axe split-view swap --udid "$UDID"                    # Split view: Reminders | Settings
+axe split-view pin --udid "$UDID"                     # the two now leave and come back together
+axe split-view home right --udid "$UDID"              # that half goes back to the home screen
+axe split-view full left --udid "$UDID"               # the left app has the whole screen again
+```
+
+`left` and `right` make the home gesture and carry it to that side, so they need one app on the whole screen; they fail with `splitViewNotEntered` if it did not snap and `splitViewUnavailable` if the screen is already split. Everything else uses the actions iOS gives its own split-view divider: `swap`, `full left|right`, `home left|right`, and `pin` and `unpin` (iOS's name for joining the two apps, done by hand by holding the bar between them). With the home screen in one half iOS ignores those actions, so `swap`, `full` and `home` make the gesture a person would, and `pin` is refused. They fail with `splitViewUnavailable` when the screen is not split or the half has no app, `splitViewActionFailed` when the divider refuses, and `splitViewUnconfirmed` when the screen did not show the result in time. Each command waits for the result and prints it: `Split view: Settings | Reminders (pinned)`, `Split view: home screen | Settings` or `No split view`; JSON is `{split, pinned, left?, right?}`. It works on the Duo simulator, where a command takes from 0.2 s to 4 s for the gestures, and on a physical Duo, where it takes 2 to 7 seconds.
+
+While the screen is split, `describe-ui` lists both apps as two applications, the left one first, with every position as it is on screen, and `describe-ui --point` and `tap --id`, `--label` and `--value` work in either half. An ID or label that both apps use is ambiguous, as within one app. Agent mode still reads the left app only.
 
 ## Settings
 

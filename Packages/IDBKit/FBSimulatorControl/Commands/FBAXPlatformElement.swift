@@ -40,6 +40,12 @@ protocol FBAXPlatformElement: AnyObject {
   func axIsHidden() -> Bool
   func axIsFocused() -> Bool
   func axCustomActionNames() -> [String]
+  /// Performs the custom action with this exact name. False when there is none or it reports failure.
+  func axPerformCustomAction(named name: String) -> Bool
+  /// The custom action names read again from the guest. The translator hands back the same element
+  /// object for the same guest element and that object keeps the first list it read, so after a
+  /// split-view "Swap Positions" or "Pin Apps" the divider still listed its old actions.
+  func axFreshCustomActionNames() -> [String]
   func axActionNames() -> [String]
   func axTraits() -> [String]?
   func axChildren() -> [FBAXPlatformElement]
@@ -81,6 +87,19 @@ extension AXPMacPlatformElement: FBAXPlatformElement {
   func axIsHidden() -> Bool { isAccessibilityHidden() }
   func axIsFocused() -> Bool { isAccessibilityFocused() }
   func axCustomActionNames() -> [String] { (accessibilityCustomActions() ?? []).map { $0.name } }
+  func axFreshCustomActionNames() -> [String] {
+    cachedCustomActions = nil
+    return axCustomActionNames()
+  }
+  func axPerformCustomAction(named name: String) -> Bool {
+    cachedCustomActions = nil
+    guard let action = (accessibilityCustomActions() ?? []).first(where: { $0.name == name }) else { return false }
+    if let handler = action.handler { return handler() }
+    guard let target = action.target as? NSObject, let selector = action.selector,
+          let implementation = target.method(for: selector) else { return false }
+    typealias Perform = @convention(c) (AnyObject, Selector) -> Bool
+    return unsafeBitCast(implementation, to: Perform.self)(target, selector)
+  }
   func axActionNames() -> [String] {
     // Read by message: the instance `accessibilityActionNames` is shadowed by a
     // class member of the same name on `AXPMacPlatformElement` in this context.
@@ -170,6 +189,8 @@ extension AXPMacPlatformElement: FBAXPlatformElement {
 // Test doubles and other adapters keep the individual accessor reads.
 extension FBAXPlatformElement {
   func axBatchedAttributes(_ names: [String]) -> [String: Any]? { nil }
+  func axPerformCustomAction(named name: String) -> Bool { false }
+  func axFreshCustomActionNames() -> [String] { axCustomActionNames() }
 }
 
 // Diagnostic boundary only: the native AX API returns heterogeneous objects.

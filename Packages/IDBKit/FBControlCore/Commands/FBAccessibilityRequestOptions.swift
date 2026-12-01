@@ -57,13 +57,18 @@ public struct FBAccessibilityRequestOptions: Sendable {
   /// Options for remote content fetching. `nil` (default) means remote content is not fetched.
   public var remoteContentOptions: FBAccessibilityRemoteContentOptions?
 
+  /// In split view, add the application in the other pane to a nested frontmost read and move each
+  /// application's frames, and a point read's, to where its pane is on screen. Default: `false`.
+  public var includeSplitViewApplications: Bool
+
   public init(
     nestedFormat: Bool = false,
     keys: Set<FBAXKeys>? = FBAXKeys.defaultSet,
     enableLogging: Bool = false,
     enableProfiling: Bool = false,
     collectFrameCoverage: Bool = false,
-    remoteContentOptions: FBAccessibilityRemoteContentOptions? = nil
+    remoteContentOptions: FBAccessibilityRemoteContentOptions? = nil,
+    includeSplitViewApplications: Bool = false
   ) {
     self.nestedFormat = nestedFormat
     self.keys = keys
@@ -71,6 +76,7 @@ public struct FBAccessibilityRequestOptions: Sendable {
     self.enableProfiling = enableProfiling
     self.collectFrameCoverage = collectFrameCoverage
     self.remoteContentOptions = remoteContentOptions
+    self.includeSplitViewApplications = includeSplitViewApplications
   }
 }
 

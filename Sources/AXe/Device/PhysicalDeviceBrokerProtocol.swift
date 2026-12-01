@@ -11,11 +11,14 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
     case rotate(PhysicalRotationDirection, timeout: Double)
     case tree(timeout: Double)
     case semanticPress(identifier: String)
+    /// Reads the split-view divider, first performing one of its actions when one is named.
+    case splitView(action: String?)
 
     var sendsInput: Bool {
         switch self {
         case .display, .tree, .keepAlive: false
         case .touch, .keys, .button, .rotate, .semanticPress: true
+        case let .splitView(action): action != nil
         }
     }
 
@@ -52,6 +55,9 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
                 throw CLIOutputFailure(code: "invalidArguments", message: "Supply one nonempty exact checkbox ID.")
             }
             duration = 0
+        case let .splitView(action):
+            guard action.map({ !$0.isEmpty && $0.utf8.count <= 256 }) ?? true else { throw Self.invalidOperation }
+            duration = 0
         case .display, .keepAlive:
             duration = 0
         }
@@ -68,6 +74,7 @@ enum PhysicalDeviceBrokerValue: Codable, Sendable {
     case display(PhysicalDeviceDisplay)
     case tree(Data, display: PhysicalDeviceDisplay)
     case semanticPress(PhysicalSemanticPressReceipt)
+    case splitView(SplitViewState)
 }
 
 enum PhysicalDeviceBrokerProtocol {

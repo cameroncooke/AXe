@@ -211,7 +211,7 @@ struct AccessibilityFetcher {
     }
 
     /// Nil for rigid devices, whose default display query already resolves points.
-    private static func measuredDuoObservation(for target: FBSimulator) async throws -> FBSimulatorHIDSessionObservation? {
+    static func measuredDuoObservation(for target: FBSimulator) async throws -> FBSimulatorHIDSessionObservation? {
         guard target.device.deviceType?.identifier == "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo" else {
             return nil
         }
@@ -423,7 +423,8 @@ struct AccessibilityFetcher {
         let response = try accessibilityElement.serialize(
             with: FBAccessibilityRequestOptions(
                 nestedFormat: true,
-                keys: keys
+                keys: keys,
+                includeSplitViewApplications: true
             )
         )
         return try serializeAccessibilityInfo(addingCompatibilityDefaults(to: response.elements))

@@ -154,7 +154,7 @@ RemoteXPC requests without a reply, each a dictionary `messageType`, `featureIde
 | `IndigoKeyboardButtonEvent` | `com.apple.coredevice.feature.remote.hid.keyboard` | `usageCode` uint64 HID usage, `state` uint64 1 down / 2 up |
 | `IndigoButtonEvent` | `com.apple.coredevice.feature.remote.hid.button` | `usagePage`, `usageCode`, `state` |
 
-Edge values verified by effect: 1 = left (back), 3 = bottom (home); top swipes work with 0. Buttons:
+Edge values verified by effect: 1 = left (back), 3 = bottom (home); top swipes work with 0. They name the panel's edges in its native orientation. 4 is its right edge: on an iPhone Duo's inner screen in landscape, camera on the right, a stroke from the bottom of the interface with edge 4 sent a split-view half to the home screen, and snapped a full-screen app into a half. Buttons:
 usage page `0x0C`, home `0x40`, lock `0x30`, siri `0xCF`, volume up `0xE9`, volume down `0xEA`.
 `target` 0 is the device's default display. On an open iPhone Duo a tap sent with `target` 0 did
 nothing on the inner screen, and the same tap with `target` 2, the inner display's `displayId`, landed.
@@ -218,6 +218,19 @@ Settings'; with Claude left and X right, X having been used last, it was X's, wh
 tree and 1101 stayed with the left app. A sweep of 1000 to 1700 and 3000 to 3090 found
 no card for a second application. An application answered 3052 with its windows, each the size of
 its pane at the origin.
+
+An element's custom actions are attribute 13. The Mac's translator turns each into an action whose
+handler sends a type 7 request for that element; the reply, like an AXPress reply, names no element.
+SpringBoard's split-view handle (identifier `splitview-handle`, value `Pinned` or `Not Pinned`)
+offers `Full Screen <app>` and `Dismiss <app>` for each app, `Swap Positions`, `Pin Apps` or
+`Unpin Apps`, `Switch Left` and `Switch Right`. Performed on an iPhone Duo they swapped the halves,
+pinned and unpinned them, gave one app the whole screen and sent a half home. The translator caches
+an element's custom actions on the object it keeps for that element, across reads.
+
+The pushed AdditionalData tree of a screen with a web link held an `NSURL`. macOS's
+`AXPTranslatorResponse` allows `AXPTranslationObject`, `NSData`, `NSAttributedString`, `NSValue`,
+`NSNull`, `NSNumber`, `NSUUID`, `NSString`, `NSDictionary` and `NSArray` when it decodes, and fails
+on the `NSURL`.
 
 A physical AXPress uses request type 7, action 5 and client type 2. Its separate push reports
 associated request type 7, attribute 0 and a native Boolean, with a null associated translation.

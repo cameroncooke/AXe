@@ -65,8 +65,10 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
     }
 
     /// The caller can block on a translator thread. Only the owner writes to the socket.
+    /// `outsideTree` admits an action on an element the pushed tree does not hold, such as SpringBoard's
+    /// split-view divider, which a read found through a hit test on this same tree.
     func request(_ secureArchive: Data, matching identity: DeviceAXRequestIdentity,
-                 timeout: TimeInterval, expectedSequence: UInt64? = nil) throws -> Data {
+                 timeout: TimeInterval, expectedSequence: UInt64? = nil, outsideTree: Bool = false) throws -> Data {
         try Self.validateTimeout(timeout)
         // A hit test names a point and no element; every other request names its element.
         guard identity.requestType == 6 ? identity.pid == 0 && identity.objectID == 0
@@ -83,7 +85,7 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
             if let expectedSequence, state.snapshot?.sequence != expectedSequence {
                 throw Self.screenChanged
             }
-            if identity.requestType == 7 {
+            if identity.requestType == 7, !outsideTree {
                 guard state.snapshot?.archive.entries.contains(where: {
                     $0.pid == identity.pid && $0.objectID == identity.objectID
                 }) == true else { throw Self.screenChanged }

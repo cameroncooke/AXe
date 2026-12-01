@@ -156,6 +156,13 @@ actor PhysicalDeviceBrokerOwner {
                 await closeAccessibility()
                 throw error
             }
+        case let .splitView(action):
+            do {
+                return .splitView(try await splitView(performing: action, on: input))
+            } catch {
+                await closeAccessibility()
+                throw error
+            }
         }
     }
 
@@ -218,6 +225,30 @@ actor PhysicalDeviceBrokerOwner {
         }
         _ = try budget.remaining()
         return snapshot
+    }
+
+    /// Reads the split-view divider on a fresh tree and performs one of its actions when one is named.
+    /// The divider is SpringBoard's, outside the pushed tree, so the action is admitted for an element
+    /// the tree does not hold, on that tree's sequence.
+    private func splitView(performing action: String?, on input: PhysicalDeviceInputOwner) async throws -> SplitViewState {
+        let budget = try ReadBudget(timeout: 16)
+        let display = try await input.display(timeout: budget.remaining())
+        let (session, connected) = try await accessibilitySession(on: input, budget: budget)
+        let archive = try await currentArchive(of: session, connected: connected, budget: budget)
+        let sequence = try await session.snapshot(timeout: budget.remaining()).sequence
+        let state = try await Self.offPool(session) {
+            try FBPhysicalAXTreeProjection.read(archive: archive.data,
+                entries: PhysicalAccessibility.projectionEntries(archive), forward: { request in
+                    try Self.forward(request, to: session, timeout: min(2.5, budget.remaining()),
+                        expectedSequence: request.requestType == 7 ? sequence : nil,
+                        outsideTree: request.requestType == 7)
+                }) { root, reader in
+                    try PhysicalSplitView.divider(performing: action, root: root, reader: reader, display: display)
+                }
+        }
+        // An action changes the screen; the next read must not reuse this connection's tree.
+        if action != nil { await closeAccessibility() }
+        return state
     }
 
     private func semanticPress(_ identifier: String, on input: PhysicalDeviceInputOwner) async throws -> PhysicalSemanticPressReceipt {
@@ -297,11 +328,12 @@ actor PhysicalDeviceBrokerOwner {
     }
 
     private static func forward(_ request: FBPhysicalAXTreeProjection.LiveRequest, to session: DeviceAccessibilitySession,
-                                timeout: TimeInterval, expectedSequence: UInt64? = nil) throws -> Data {
+                                timeout: TimeInterval, expectedSequence: UInt64? = nil,
+                                outsideTree: Bool = false) throws -> Data {
         let identity = DeviceAXRequestIdentity(requestType: request.requestType, attribute: request.attribute,
                                                pid: request.pid, objectID: request.objectID)
         return try session.request(request.archive, matching: identity, timeout: timeout,
-                                   expectedSequence: expectedSequence)
+                                   expectedSequence: expectedSequence, outsideTree: outsideTree)
     }
 
     private struct ReadBudget {

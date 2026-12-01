@@ -158,6 +158,10 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
             return 1
         case (.portrait, .bottom), (.landscape, .left), (.portraitUpsideDown, .top):
             return 3
+        case (.landscape, .bottom):
+            // The panel's right edge. The simulator's input service takes 4 for it (an iPhone Duo's
+            // inner screen in landscape, iOS 27.3); not yet tried on a device.
+            return 4
         default:
             throw CLIOutputFailure(code: "unsupportedOnDevice",
                 message: "This edge gesture is unavailable in the current device display orientation.")

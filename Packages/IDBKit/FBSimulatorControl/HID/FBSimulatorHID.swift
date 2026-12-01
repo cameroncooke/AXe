@@ -146,6 +146,19 @@ public final class FBSimulatorHID: CustomStringConvertible, @unchecked Sendable 
     return hid
   }
 
+  /// A ready DTUHID connection whose every touch carries an edge hint, as a system gesture that starts
+  /// at a screen edge needs: without it a stroke from the bottom edge neither goes home nor opens the
+  /// app switcher (iOS 27.3). `displayContext` aims it at one display; nil is the default display.
+  /// `nativeEdge` is the edge of the panel in its native orientation.
+  public static func ready(for simulator: FBSimulator, displayContext: FBSimulatorHIDDisplayContext?,
+                           nativeEdge: FBSimulatorHIDNativeEdge) async throws -> FBSimulatorHID {
+    let transport = try FBSimulatorDTUHIDTransport.dtuhid(for: simulator, displayContext: displayContext,
+                                                          nativeEdge: nativeEdge)
+    try await transport.prepareConnection(timeout: connectionReadyTimeout)
+    return FBSimulatorHID(transport: transport, transportType: .dtuhid, purple: FBSimulatorPurpleHID(),
+                          simulator: simulator)
+  }
+
   private init(transport: FBSimulatorHIDTransport, transportType: FBSimulatorHIDTransportType, purple: FBSimulatorPurpleHID, simulator: FBSimulator, replacement: Replacement? = nil) {
     self.currentTransport = transport
     self.replacement = replacement

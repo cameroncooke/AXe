@@ -38,6 +38,7 @@ struct Axe: AsyncParsableCommand {
             Slider.self,
             Hinge.self,
             Rotate.self,
+            SplitView.self,
             Type.self,
             Swipe.self,
             Drag.self,

@@ -827,16 +827,17 @@ How split view works, from the owner (1 December): landscape only on the Duo, al
 
 - [x] S1. A physical Duo's inner screen: screenshots, video, reads and input follow the active display (`0eaec07c3`). Checked on the device open and closed
 - [x] S2. Split view read on a physical Duo: both apps in the tree, each at its on-screen position. Checked on the device with Settings and Claude, either way round, and with Claude beside X showing a web page: `describe-ui` lists both, `tap --label` worked in each pane, `describe-ui --point` found the right-pane element. v2.2.0 on the same screens listed the left app only. Two wrong assumptions were found by changing the layout and fixed: the pane card is not always the left app's, and an app's web content is another process
-- [ ] S3. Split view read on the Duo simulator: the same two gaps exist there (only the left app in the tree; a point lookup over the right pane returns pane-relative frames)
-- [ ] S4. `axe split-view left|right`, `home left|right`, `swap` and a way back to one app, on the Duo simulator, with the device route sending the same strokes
-- [ ] S5. Joined panes (centre bar held): reads and input checked
-- [ ] S6. `gesture swipe-from-bottom-edge` in landscape on the Duo: it did not go home on the simulator's inner screen, and the device route refuses it in that orientation
+- [x] S3. Split view read on the Duo simulator. The same gaps existed there: only the left app in the tree, and a point lookup over the right pane returned frames 482 points out of place. Now `describe-ui` lists both, point lookups are placed, and `tap --label` worked in each half. A read of two apps took 0.28 s against 0.19 s for one
+- [x] S4. `axe split-view`: `left`, `right`, `swap`, `full left|right`, `home left|right`, `pin`, `unpin` and `status`, on the Duo simulator and on the physical Duo. The owner's gesture (home gesture, rest in the middle, across to a side, rest, release) enters split view; everything after uses the split-view divider's own accessibility actions, which were found by reading the divider, and the gestures a person uses when one half shows the home screen, where iOS ignores those actions. Each command was run on both and its result checked by `status` and by the tree
+- [x] S5. Joined panes, which iOS calls pinned. On the simulator: holding the bar pins, the tree and a point lookup stay right, the pair goes home together and comes back when one of the two is opened. `pin` and `unpin` do it on simulator and device. Input into pinned panes is part of S8
+- [ ] S6. `gesture swipe-from-bottom-edge` in landscape on the Duo. Device: the edge had no value in that orientation and the preset was refused; it is 4, proven by `split-view` strokes on the Duo, and now mapped. Simulator: the preset did not go home on the inner screen, because a simulator touch carries an edge only on a connection opened for it; `split-view` opens one, the preset does not yet
 - [ ] S7. iPad: split view read and `axe split-view` on the iPad simulator
 - [ ] S8. Every input command checked on the Duo simulator's outer screen, inner screen, and in split view in each pane: tap, touch, type, key, swipe, drag, draw, gesture
 - [ ] S9. End-to-end suites for split view and the Duo's screens
 - [ ] S10. Evidence document for S1 to S9
 - [ ] S11. Device recording speed: `record-video` on a device is built from screenshots (about 2.6 fps on a phone screen, 1.2 fps on the Duo's inner screen); the native stream gave about 50 fps
-- [ ] S12. Re-check S2 and S4 on the physical Duo, and S7 on a physical iPad, when one is connected and unlocked
+- [ ] S12. Re-check S7 on a physical iPad when one is connected and unlocked. S2 and S4 were checked on the physical Duo on 1 December
+- [x] S13. A physical device's screen with a web link in it could not be read ("invalid accessibility tree archive", in v2.2.0 too): the link's address arrives as an `NSURL`, which the Mac's decoder refuses. Found with X showing a web page in one half; fixed and checked on the Duo
 
 ## Open items for the owner
 

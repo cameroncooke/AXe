@@ -119,6 +119,14 @@ struct PhysicalDeviceInput: Sendable {
         return receipt
     }
 
+    /// What the split-view divider says, after performing one of its actions when one is named.
+    func splitView(performing action: String?) async throws -> SplitViewState {
+        guard case let .splitView(state) = try await client.exchange(.splitView(action: action)) else {
+            throw Self.badReply
+        }
+        return state
+    }
+
     private func requireDone(_ operation: PhysicalDeviceBrokerOperation) async throws {
         guard case .done = try await client.exchange(operation) else { throw Self.badReply }
     }

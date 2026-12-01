@@ -1,108 +1,87 @@
 import FBSimulatorControl
 import Foundation
 
-/// Two apps side by side on an iPhone Duo's inner screen.
-///
-/// Measured on an iPhone Duo on iOS 27.3, where split view exists only in landscape and is centred:
-/// - The pushed tree, like the device's frontmost application, is the app in the left pane, whichever
-///   pane was touched last or holds the keyboard. With no app in the left pane it is the right pane's.
-/// - Each app reports frames in its own pane's coordinates, and the whole display as its application
-///   frame. The left pane starts at the display's origin, so only the right pane's frames are wrong on
-///   screen: 482 points too far left on the 951-point-wide display.
-/// - SpringBoard owns the line between the panes. A hit test there, which takes a point in the display's
-///   own upright coordinates, returns its `splitview-handle` element, except at the line's middle, where
-///   the handle's grabber is.
-/// - SpringBoard's application element names the applications on screen (iOS attribute 1102) and a card
-///   for one application's scene (1521), whose frame is that pane's rectangle. Like the handle's frame,
-///   it is in the display's upright coordinates. The card was the left app's in one layout and the right
-///   app's, the one used last, in another, so a hit test in the card says whose pane it is.
+/// Split view on a physical iPhone Duo, read through the device's live requests. `FBAXSplitView` holds
+/// what was measured and the geometry the simulator read shares.
 enum PhysicalSplitView {
-    static let handleIdentifier = "splitview-handle"
-    static let cardPrefix = "card:"
-    private static let onScreenApplications = 1102
-    private static let sceneCard = 1521
+    private typealias Reader = FBPhysicalAXTreeProjection.LiveReader
+    private typealias Element = FBPhysicalAXTreeProjection.LiveElement
 
     /// The pushed tree with the other pane's app added and each app's frames moved to where its pane is
     /// on screen. Returns the pushed tree unchanged when the display shows no split view.
     static func merged(root: Data, reader: FBPhysicalAXTreeProjection.LiveReader,
                        display: PhysicalDeviceDisplay) throws -> Data {
-        guard display.isSecondaryBuiltIn, let displayID = UInt32(exactly: display.hidTarget) else { return root }
+        guard let displayID = displayID(display) else { return root }
         let bounds = try CGRect(x: 0, y: 0, width: display.width, height: display.height)
-        func hit(_ point: CGPoint) throws -> FBPhysicalAXTreeProjection.LiveElement? {
+        func hit(_ point: CGPoint) throws -> Element? {
             try reader.hit(at: display.nativePoint(point), displayID: displayID)
         }
-        guard let handle = try hit(CGPoint(x: bounds.midX, y: bounds.height / 4)),
-              handle.identifier == handleIdentifier,
-              let springBoard = try reader.application(of: handle),
-              let card = try reader.elements(iOSAttribute: sceneCard, of: springBoard, described: true).first,
-              card.identifier?.hasPrefix(cardPrefix) == true else { return root }
-        let panes = try panes(card: display.interfaceRect(fromNative: card.frame),
-                              handle: display.interfaceRect(fromNative: handle.frame), bounds: bounds)
-        // The card is not always the pushed app's: it followed the app used last. Ask who is in it.
-        guard let owner = try hit(CGPoint(x: panes.card.midX, y: panes.card.midY)) else { return root }
-        let rootPane = owner.pid == reader.rootPID ? panes.card : panes.other
-        let otherPane = owner.pid == reader.rootPID ? panes.other : panes.card
-        guard let rootPane else { return root }
-
-        var apps = try elements(root).map { shifted($0, by: rootPane.origin) }
-        let others = try reader.elements(iOSAttribute: onScreenApplications, of: springBoard, described: false)
-            .filter { $0.isApplication && $0.pid != reader.rootPID && $0.pid != springBoard.pid }
-        if let otherPane, others.count == 1, let json = try reader.applicationJSON(others[0]) {
-            let other = try elements(json).map { shifted($0, by: otherPane.origin) }
-            // One element of the added app must be where its moved frame says, or the app is left out.
-            // The element's own process answers: an app's web content is another process.
-            if let probe = firstElement(in: other, within: otherPane),
-               try hit(CGPoint(x: probe.frame.midX, y: probe.frame.midY))?.pid == probe.pid {
-                apps += other
-            }
-        }
+        guard let handle = try handle(reader: reader, display: display, displayID: displayID, bounds: bounds),
+              let springBoard = try reader.application(of: handle) else { return root }
+        // There is a card only when an app has SpringBoard's attention; with the home screen in the left
+        // half there was none.
+        let card = try reader.elements(iOSAttribute: FBAXSplitView.sceneCardAttribute, of: springBoard, described: true)
+            .first { $0.identifier?.hasPrefix(FBAXSplitView.cardPrefix) == true }
+        let panes = try FBAXSplitView.panes(handle: display.interfaceRect(fromNative: handle.frame),
+            card: card.map { try display.interfaceRect(fromNative: $0.frame) }, bounds: bounds)
+        let applications = try reader.elements(iOSAttribute: FBAXSplitView.onScreenApplicationsAttribute, of: springBoard, described: false)
+            .filter { $0.isApplication && $0.pid != springBoard.pid }
+        let apps = try FBAXSplitView.arrange(frontmost: elements(root), frontmostPID: reader.rootPID,
+            onScreen: applications.map(\.pid), springBoard: springBoard.pid, panes: (panes.leading, panes.trailing),
+            hit: { try hit($0)?.pid },
+            read: { pid in
+                guard let application = applications.first(where: { $0.pid == pid }),
+                      let json = try reader.applicationJSON(application) else { return nil }
+                return try elements(json)
+            })
         return try JSONSerialization.data(withJSONObject: apps, options: [.sortedKeys])
     }
 
-    /// The card's pane and the pane across the handle from it, in interface coordinates. The other pane
-    /// keeps the same gap to the handle and runs to the edge of the display.
-    static func panes(card: CGRect, handle: CGRect, bounds: CGRect) -> (card: CGRect, other: CGRect?) {
-        let other: CGRect
-        if handle.width <= handle.height {
-            // Side by side.
-            if card.maxX <= handle.minX {
-                let start = handle.maxX + (handle.minX - card.maxX)
-                other = CGRect(x: start, y: card.minY, width: bounds.maxX - start, height: card.height)
-            } else {
-                other = CGRect(x: bounds.minX, y: card.minY,
-                               width: handle.minX - (card.minX - handle.maxX) - bounds.minX, height: card.height)
-            }
-        } else if card.maxY <= handle.minY {
-            let start = handle.maxY + (handle.minY - card.maxY)
-            other = CGRect(x: card.minX, y: start, width: card.width, height: bounds.maxY - start)
-        } else {
-            other = CGRect(x: card.minX, y: bounds.minY, width: card.width,
-                           height: handle.minY - (card.minY - handle.maxY) - bounds.minY)
+    /// What the divider says, after performing one of its actions when `action` names one. A state with
+    /// `split` false means the screen has no divider, and no action was performed. `root` is the pushed
+    /// tree, which places the app when the other half shows the home screen.
+    static func divider(performing action: String?, root: Data, reader: FBPhysicalAXTreeProjection.LiveReader,
+                        display: PhysicalDeviceDisplay) throws -> SplitViewState {
+        guard let displayID = displayID(display) else { return .none }
+        let bounds = try CGRect(x: 0, y: 0, width: display.width, height: display.height)
+        guard let handle = try handle(reader: reader, display: display, displayID: displayID, bounds: bounds) else {
+            return .none
         }
-        return (card, other.width > 0 && other.height > 0 ? other : nil)
+        let before = try reader.state(of: handle)
+        var loneAppOnLeft = true
+        if SplitViewState.appCount(in: before.customActions) == 1, let springBoard = try reader.application(of: handle) {
+            let panes = try FBAXSplitView.panes(handle: display.interfaceRect(fromNative: handle.frame), card: nil, bounds: bounds)
+            loneAppOnLeft = try FBAXSplitView.frontmostIsLeading(application: elements(root),
+                panes: (panes.leading, panes.trailing), springBoard: springBoard.pid) { point in
+                    try reader.hit(at: display.nativePoint(point), displayID: displayID)?.pid
+                }
+        }
+        if let action {
+            guard before.customActions.contains(action) else {
+                throw CLIOutputFailure(code: "splitViewActionFailed",
+                    message: "The split-view divider has no action \"\(action)\". It offers: \(before.customActions.joined(separator: ", ")).")
+            }
+            guard try reader.performCustomAction(named: action, on: handle) else {
+                throw CLIOutputFailure(code: "splitViewActionFailed",
+                    message: "The split-view divider did not perform \"\(action)\".")
+            }
+        }
+        return SplitViewState(value: before.value, actions: before.customActions, loneAppOnLeft: loneAppOnLeft)
     }
 
-    /// An application with its elements' frames moved by `offset`. The application's own frame, which
-    /// the device reports as the whole display, stays.
-    static func shifted(_ application: [String: Any], by offset: CGPoint) -> [String: Any] {
-        guard offset != .zero, let children = application["children"] as? [[String: Any]] else { return application }
-        func moved(_ element: [String: Any]) -> [String: Any] {
-            var element = element
-            if var frame = element["frame"] as? [String: Any], let x = (frame["x"] as? NSNumber)?.doubleValue,
-               let y = (frame["y"] as? NSNumber)?.doubleValue {
-                frame["x"] = x + Double(offset.x)
-                frame["y"] = y + Double(offset.y)
-                element["frame"] = frame
-            }
-            if let text = element["AXFrame"] as? String {
-                element["AXFrame"] = NSStringFromRect(NSRectFromString(text).offsetBy(dx: offset.x, dy: offset.y))
-            }
-            if let children = element["children"] as? [[String: Any]] { element["children"] = children.map(moved) }
-            return element
-        }
-        var application = application
-        application["children"] = children.map(moved)
-        return application
+    /// Only an iPhone Duo's inner display shows two apps.
+    private static func displayID(_ display: PhysicalDeviceDisplay) -> UInt32? {
+        display.isSecondaryBuiltIn ? UInt32(exactly: display.hidTarget) : nil
+    }
+
+    /// SpringBoard's divider, or nil with no split view. The middle of the dividing line is the
+    /// divider's grabber, a separate element without the identifier.
+    private static func handle(reader: Reader, display: PhysicalDeviceDisplay, displayID: UInt32,
+                               bounds: CGRect) throws -> Element? {
+        guard let handle = try reader.hit(at: display.nativePoint(CGPoint(x: bounds.midX, y: bounds.height / 4)),
+                                          displayID: displayID),
+              handle.identifier == FBAXSplitView.handleIdentifier else { return nil }
+        return handle
     }
 
     private static func elements(_ json: Data) throws -> [[String: Any]] {
@@ -110,23 +89,5 @@ enum PhysicalSplitView {
             throw CLIOutputFailure(code: "treeUnavailable", message: "The device accessibility tree was not a list of applications.")
         }
         return elements
-    }
-
-    /// The first descendant with a process and a frame inside `bounds`, depth first.
-    private static func firstElement(in elements: [[String: Any]], within bounds: CGRect,
-                                     depth: Int = 0) -> (frame: CGRect, pid: Int32)? {
-        for element in elements {
-            if depth > 0, let frame = element["frame"] as? [String: Any],
-               let x = (frame["x"] as? NSNumber)?.doubleValue, let y = (frame["y"] as? NSNumber)?.doubleValue,
-               let width = (frame["width"] as? NSNumber)?.doubleValue,
-               let height = (frame["height"] as? NSNumber)?.doubleValue, width > 0, height > 0,
-               let pid = (element["pid"] as? NSNumber)?.int32Value, pid > 0 {
-                let rect = CGRect(x: x, y: y, width: width, height: height)
-                if bounds.contains(rect) { return (rect, pid) }
-            }
-            if let children = element["children"] as? [[String: Any]],
-               let found = firstElement(in: children, within: bounds, depth: depth + 1) { return found }
-        }
-        return nil
     }
 }

@@ -52,9 +52,11 @@ enum PhysicalAccessibility {
             try Task.checkCancellation()
             throw Self.unavailable
         }
-        // The pushed application comes first; a second one in split view follows it.
-        guard let root = roots.first, root.pid == archive.rootIdentity?.pid,
-              root.children?.isEmpty == false else {
+        // The pushed application, and in split view the one beside it. Split view can leave the pushed
+        // one out, when SpringBoard no longer names it as on screen.
+        guard let pushed = archive.rootIdentity?.pid, !roots.isEmpty,
+              roots.count > 1 || roots[0].pid != pushed || roots[0].children?.isEmpty == false,
+              roots.contains(where: { $0.pid == pushed }) || display.isSecondaryBuiltIn else {
             throw unavailable
         }
         return PhysicalAccessibilitySnapshot(json: json, roots: roots, display: display)

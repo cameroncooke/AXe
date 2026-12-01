@@ -109,6 +109,30 @@ public enum FBPhysicalAXTreeProjection {
         .compactMap { try self.element($0, described: described) }
     }
 
+    /// An element's value and the names of its custom actions.
+    public func state(of element: LiveElement) throws -> (value: String?, customActions: [String]) {
+      try Task.checkCancellation()
+      guard let platform = platformElement(element) else { return (nil, []) }
+      return try bridge.readingCustomActions { (platform.axValue().map { "\($0)" }, platform.axFreshCustomActionNames()) }
+    }
+
+    /// Performs one of an element's custom actions by its exact name. False when the element has no
+    /// such action or the device reports failure.
+    public func performCustomAction(named name: String, on element: LiveElement) throws -> Bool {
+      try Task.checkCancellation()
+      guard let platform = platformElement(element) else { return false }
+      return try bridge.acting { platform.axPerformCustomAction(named: name) }
+    }
+
+    private func platformElement(_ element: LiveElement) -> FBAXPlatformElement? {
+      guard objects.indices.contains(element.index),
+            let platform = translator.macPlatformElement(fromTranslation: objects[element.index]) as? FBAXPlatformElement else {
+        return nil
+      }
+      platform.axSetBridgeDelegateToken(token)
+      return platform
+    }
+
     /// A whole application, serialized like the pushed tree, with frames as the device reports them.
     public func applicationJSON(_ application: LiveElement) throws -> Data? {
       try Task.checkCancellation()
@@ -276,7 +300,36 @@ public enum FBPhysicalAXTreeProjection {
                        pid: target.pid, objectID: target.objectID)
   }
 
-  private static func decodeResponse(_ data: Data) throws -> AXPTranslatorResponse {
+  /// The archive with each `NSURL` replaced by its address as a string. iOS 27.3 sends a link's
+  /// address as an `NSURL`, and macOS's `AXPTranslatorResponse` refuses that class when it decodes, so a
+  /// screen with a web link in it could not be read at all.
+  static func replacingURLs(in archive: Data) -> Data {
+    typealias UIDValue = @convention(c) (CFTypeRef) -> UInt32
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_CFKeyedArchiverUIDGetValue"),
+          let plist = try? PropertyListSerialization.propertyList(from: archive, options: [.mutableContainers],
+                                                                  format: nil) as? NSMutableDictionary,
+          let objects = plist["$objects"] as? NSMutableArray else { return archive }
+    let uidValue = unsafeBitCast(symbol, to: UIDValue.self)
+    func index(_ value: Any?) -> Int? {
+      guard let value, let name = CFCopyTypeIDDescription(CFGetTypeID(value as CFTypeRef)) as String?,
+            name == "CFKeyedArchiverUID" else { return nil }
+      let index = Int(uidValue(value as CFTypeRef))
+      return index < objects.count ? index : nil
+    }
+    var changed = false
+    for position in 0..<objects.count {
+      guard let object = objects[position] as? NSDictionary, let classIndex = index(object["$class"]),
+            (objects[classIndex] as? NSDictionary)?["$classname"] as? String == "NSURL" else { continue }
+      objects[position] = (index(object["NS.relative"]).flatMap { objects[$0] as? String } ?? "") as NSString
+      changed = true
+    }
+    guard changed, let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary,
+                                                                   options: 0) else { return archive }
+    return data
+  }
+
+  private static func decodeResponse(_ archive: Data) throws -> AXPTranslatorResponse {
+    let data = replacingURLs(in: archive)
     let decoder = try NSKeyedUnarchiver(forReadingFrom: data)
     decoder.requiresSecureCoding = true
     decoder.decodingFailurePolicy = .setErrorAndReturn
@@ -302,6 +355,10 @@ public enum FBPhysicalAXTreeProjection {
     /// Set while a `LiveReader` call runs. Outside it, only single attributes the pushed tree lacks go
     /// to the device, as before.
     private var readingOutsideTree = false
+    /// Set while a `LiveReader` performs an action, the only time an action request goes to the device.
+    private var performingAction = false
+    /// Set while a `LiveReader` reads or performs an element's custom actions.
+    private var readingActions = false
     /// Attributes the device sent for elements outside the pushed tree, by element.
     private var liveAttributes: [Identity: NSDictionary] = [:]
     /// The attributes asked for in those reads. One that was asked for and not sent has no value.
@@ -334,6 +391,20 @@ public enum FBPhysicalAXTreeProjection {
       return value
     }
 
+    /// Runs one reader call that may also send an action to the device.
+    func acting<T>(_ body: () throws -> T) throws -> T {
+      lock.withLock { performingAction = true }
+      defer { lock.withLock { performingAction = false } }
+      return try readingCustomActions(body)
+    }
+
+    /// Runs one reader call that fetches an element's custom actions from the device.
+    func readingCustomActions<T>(_ body: () throws -> T) throws -> T {
+      lock.withLock { readingActions = true }
+      defer { lock.withLock { readingActions = false } }
+      return try live(body)
+    }
+
     func response(to request: AXPTranslatorRequest?) -> AXPTranslatorResponse? {
       if let cached = tree.response(to: request) { return cached }
       let empty = AXPTranslatorResponse.empty() as? AXPTranslatorResponse
@@ -349,7 +420,9 @@ public enum FBPhysicalAXTreeProjection {
         guard identity != nil else { return empty }
         // Custom actions missing from the pushed tree are treated as none. With the iPad software keyboard
         // up, each key asked for them live, about 45 ms apiece, and the read exceeded its time bound.
-        if request.attributeType == Self.customActionsAttribute { return empty }
+        // Only a reader call that asks for an element's actions fetches them: the split-view divider's
+        // are how it is driven.
+        if request.attributeType == Self.customActionsAttribute, !lock.withLock({ readingActions }) { return empty }
         // One whole-element read answers the single attributes asked after it.
         if let identity, request.parameters == nil,
            let (values, requested) = lock.withLock({ liveAttributes[identity].map { ($0, liveRequested[identity] ?? []) } }) {
@@ -363,6 +436,8 @@ public enum FBPhysicalAXTreeProjection {
         }
       case 3:
         guard identity != nil else { return empty }
+      case 7:
+        guard identity != nil, lock.withLock({ performingAction }) else { return empty }
       default:
         return empty
       }

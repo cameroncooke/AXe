@@ -1,6 +1,6 @@
 # iPhone Duo, display-selected input and device commands
 
-Open only for Duo hinge and rotation, input or capture pinned to one display, device buttons and simulator shutdown. App automation uses `--agent` (SKILL.md).
+Open only for Duo hinge, rotation and split view, input or capture pinned to one display, device buttons and simulator shutdown. App automation uses `--agent` (SKILL.md).
 
 Rules for every command here:
 
@@ -13,6 +13,7 @@ Rules for every command here:
 
 - [Simulator shutdown](#simulator-shutdown)
 - [Screens, hinge and rotation](#screens-hinge-and-rotation)
+- [Split view](#split-view)
 - [App input on the iPhone Duo](#app-input-on-the-iphone-duo)
 - [Selected input](#selected-input)
 - [Selected Home button](#selected-home-button)
@@ -87,6 +88,27 @@ Active  inner  951×669 pt @3x  landscape
 - Not the two-finger `gesture rotate`; not a batch step.
 
 Failures carry one code: `targetNotFound`, `notBooted`, `noHinge`, `bootChanged`, `busy`, `timeout`, `hingeUnavailable`, `screensDidNotSettle`, `displayUnavailable` (no consistent set of screens yet, as in the first seconds after boot; read again), `unsupportedDevice` (no built-in touch display, as on Apple TV; AXe supports iPhone and iPad simulators), `rotationFailed`, `quarantined`.
+
+## Split view
+
+Two apps side by side on the Duo's inner screen, landscape only, always split down the middle. Simulator and physical Duo.
+
+```bash
+axe split-view left --udid <UDID>          # or right: snap the app on screen to that half
+axe split-view status --udid <UDID>        # Split view: Settings | Reminders
+axe split-view swap --udid <UDID>
+axe split-view full right --udid <UDID>    # that app gets the whole screen back
+axe split-view home left --udid <UDID>     # that half returns to the home screen
+axe split-view pin --udid <UDID>           # the two leave and return together; unpin undoes it
+```
+
+- `left`/`right` need one app on the whole screen. The other half then shows the home screen: launch or tap an app and it fills that half.
+- Every command waits for its result and prints the state: `Split view: <left> | <right>`, ` (pinned)` when joined, `home screen` for a half with no app, or `No split view`. JSON `{split, pinned, left?, right?}`.
+- Codes: `splitViewNotEntered` (the app did not snap: check landscape and that one app is on screen), `splitViewUnavailable` (wrong state for the action, or that half has no app), `splitViewActionFailed`, `splitViewUnconfirmed` (run `status`).
+- `pin` needs an app in each half.
+- `describe-ui` lists both apps as two applications, left first, positions as on screen. `--point` and `tap --id`/`--label`/`--value` work in either half. The same ID or label in both apps is `ambiguousElement`: use coordinates from the tree.
+- `--agent` reads the left app only. For the right app use `describe-ui` and plain `tap`.
+- Pinned apps go home together and come back together when either is opened.
 
 ## App input on the iPhone Duo
 

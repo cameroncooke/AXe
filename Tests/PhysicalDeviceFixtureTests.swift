@@ -1,3 +1,4 @@
+import FBSimulatorControl
 import Foundation
 import Testing
 @testable import AXe
@@ -508,23 +509,97 @@ struct PhysicalDeviceDisplayTests {
         let card = try display.interfaceRect(fromNative: CGRect(x: 0, y: 482, width: 669, height: 469))
         #expect(card == CGRect(x: 0, y: 0, width: 469, height: 669))
         let bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
-        let panes = PhysicalSplitView.panes(card: card, handle: handle, bounds: bounds)
-        #expect(panes.card == card)
-        let other = try #require(panes.other)
+        let panes = FBAXSplitView.panes(handle: handle, card: card, bounds: bounds)
+        #expect(panes.leading == card)
         // Settings' rows measured 482 points from the left edge when it was in the right pane.
-        #expect(abs(other.minX - 482) < 0.5)
-        #expect(other.maxX == 951)
-        #expect(other.minY == 0)
-        #expect(other.height == 669)
-        // The frontmost app alone in the right pane: the other pane is the left one.
-        let right = PhysicalSplitView.panes(card: CGRect(x: 482, y: 0, width: 469, height: 669), handle: handle, bounds: bounds)
-        let left = try #require(right.other)
-        #expect(left.minX == 0)
-        #expect(abs(left.maxX - 469) < 0.5)
+        #expect(abs(panes.trailing.minX - 482) < 0.5)
+        #expect(panes.trailing.maxX == 951)
+        #expect(panes.trailing.minY == 0)
+        #expect(panes.trailing.height == 669)
+        // A card for the right pane: it is that pane exactly, and the left one keeps the same gap.
+        let right = FBAXSplitView.panes(handle: handle, card: CGRect(x: 482, y: 0, width: 469, height: 669), bounds: bounds)
+        #expect(right.trailing == CGRect(x: 482, y: 0, width: 469, height: 669))
+        #expect(right.leading.minX == 0)
+        #expect(abs(right.leading.maxX - 469) < 0.5)
+        // No card, as with the home screen in one half: the gap measured on the device.
+        let bare = FBAXSplitView.panes(handle: handle, card: nil, bounds: bounds)
+        #expect(bare.leading.minX == 0)
+        #expect(abs(bare.leading.maxX - 469) < 0.5)
+        #expect(abs(bare.trailing.minX - 482) < 0.01)
+        #expect(bare.trailing.maxX == 951)
 
         let upright = try PhysicalDeviceDisplay(response: Self.duo(outerActive: false, innerActive: true))
         #expect(try upright.nativePoint(CGPoint(x: 10, y: 20)) == CGPoint(x: 10, y: 20))
         #expect(try upright.interfaceRect(fromNative: CGRect(x: 1, y: 2, width: 3, height: 4)) == CGRect(x: 1, y: 2, width: 3, height: 4))
+    }
+
+    @Test("The frontmost app's pane is where its own elements answer")
+    func splitViewPaneOwner() {
+        let app: Int32 = 73040, page: Int32 = 75398, widgets: Int32 = 70001, springBoard: Int32 = 61740
+        let leading = CGRect(x: 0, y: 0, width: 469, height: 669), trailing = CGRect(x: 482, y: 0, width: 469, height: 669)
+        // An app with a toolbar button of its own and a web page under it.
+        let tree: [[String: Any]] = [["pid": app, "frame": ["x": 0, "y": 0, "width": 669, "height": 951], "children": [
+            ["pid": app, "frame": ["x": 20, "y": 30, "width": 40, "height": 40], "children": [[String: Any]]()],
+            ["pid": page, "frame": ["x": 30, "y": 200, "width": 300, "height": 100], "children": [[String: Any]]()],
+        ] as [[String: Any]]]]
+        func leadingPane(_ hit: (CGPoint) -> Int32?) -> Bool {
+            FBAXSplitView.frontmostIsLeading(application: tree, panes: (leading, trailing), springBoard: springBoard, hit: hit)
+        }
+        // Measured on the device: the home screen left, with a widget in its middle, and the app right,
+        // with the page in its middle.
+        #expect(!leadingPane { point in
+            if point.x < 469 { return point.y < 300 ? widgets : springBoard }
+            return point.y < 100 ? app : page
+        })
+        // The app in the left pane and another in the right.
+        #expect(leadingPane { point in point.x < 469 ? (point.y < 100 ? app : page) : 71209 })
+        // No element answers anywhere and the home screen is on the left: the app has the right half.
+        #expect(!leadingPane { point in point.x < 469 ? springBoard : 4242 })
+        // Nothing to go on: the frontmost app is the left pane's.
+        #expect(leadingPane { _ in 4242 })
+        #expect(FBAXSplitView.elements(in: tree, within: leading, limit: 3).map(\.pid) == [app, page])
+    }
+
+    @Test("Split view lists the apps SpringBoard names, left first, and drops one that has left the screen")
+    func splitViewArrange() {
+        let leading = CGRect(x: 0, y: 0, width: 469, height: 669), trailing = CGRect(x: 482, y: 0, width: 469, height: 669)
+        func app(_ pid: Int32, _ label: String) -> [[String: Any]] {
+            [["pid": pid, "AXLabel": label, "frame": ["x": 0, "y": 0, "width": 669, "height": 951], "children": [
+                ["pid": pid, "AXLabel": "\(label) row", "frame": ["x": 20, "y": 100, "width": 300, "height": 50], "children": [[String: Any]]()],
+            ] as [[String: Any]]]]
+        }
+        func labels(_ apps: [[String: Any]]) -> [String] { apps.compactMap { $0["AXLabel"] as? String } }
+        func rowX(_ apps: [[String: Any]], _ index: Int) -> Double? {
+            (((apps[index]["children"] as? [[String: Any]])?.first?["frame"] as? [String: Any])?["x"] as? NSNumber)?.doubleValue
+        }
+        // Settings left and Reminders right; the frontmost tree is Settings'.
+        let both = FBAXSplitView.arrange(frontmost: app(10, "Settings"), frontmostPID: 10, onScreen: [10, 20], springBoard: 1,
+            panes: (leading, trailing), hit: { $0.x < 469 ? 10 : 20 }, read: { $0 == 20 ? app(20, "Reminders") : nil })
+        #expect(labels(both) == ["Settings", "Reminders"])
+        #expect(rowX(both, 0) == 20 && rowX(both, 1) == 502)
+        // The home screen left and Reminders right, but the frontmost tree is still Settings', which has
+        // just left the screen, as the simulator reported for a second or two.
+        let stale = FBAXSplitView.arrange(frontmost: app(10, "Settings"), frontmostPID: 10, onScreen: [20], springBoard: 1,
+            panes: (leading, trailing), hit: { $0.x < 469 ? 1 : 20 }, read: { $0 == 20 ? app(20, "Reminders") : nil })
+        #expect(labels(stale) == ["Reminders"])
+        #expect(rowX(stale, 0) == 502)
+        // The same, with SpringBoard's list still naming Settings as well: nothing of Settings answers.
+        let listed = FBAXSplitView.arrange(frontmost: app(10, "Settings"), frontmostPID: 10, onScreen: [10, 20], springBoard: 1,
+            panes: (leading, trailing), hit: { $0.x < 469 ? 1 : 20 }, read: { $0 == 20 ? app(20, "Reminders") : nil })
+        #expect(labels(listed) == ["Reminders"])
+        #expect(rowX(listed, 0) == 502)
+        // Nothing can be placed, as under an alert that covers both halves: the tree is returned as it came.
+        let covered = FBAXSplitView.arrange(frontmost: app(10, "Settings"), frontmostPID: 10, onScreen: [10, 20], springBoard: 1,
+            panes: (leading, trailing), hit: { _ in 1 }, read: { $0 == 20 ? app(20, "Reminders") : nil })
+        #expect(labels(covered) == ["Settings"] && rowX(covered, 0) == 20)
+        // An app whose elements do not answer where they were moved to is left out.
+        let wrong = FBAXSplitView.arrange(frontmost: app(10, "Settings"), frontmostPID: 10, onScreen: [10, 20], springBoard: 1,
+            panes: (leading, trailing), hit: { $0.x < 469 ? 10 : 99 }, read: { $0 == 20 ? app(20, "Reminders") : nil })
+        #expect(labels(wrong) == ["Settings"])
+        // The frontmost app alone in the right half.
+        let right = FBAXSplitView.arrange(frontmost: app(10, "Settings"), frontmostPID: 10, onScreen: [10], springBoard: 1,
+            panes: (leading, trailing), hit: { $0.x < 469 ? 1 : 10 }, read: { _ in nil })
+        #expect(labels(right) == ["Settings"] && rowX(right, 0) == 502)
     }
 
     @Test("A right-pane app's frames move to where they are on screen, children included")
@@ -536,7 +611,7 @@ struct PhysicalDeviceDisplayTests {
                 "frame": ["x": 20, "y": 312, "width": 365, "height": 52], "children": [[String: Any]](),
             ] as [String: Any]],
         ]
-        let moved = PhysicalSplitView.shifted(app, by: CGPoint(x: 482, y: 0))
+        let moved = FBAXSplitView.shifted(application: app, by: CGPoint(x: 482, y: 0))
         let child = try #require((moved["children"] as? [[String: Any]])?.first)
         let frame = try #require(child["frame"] as? [String: Any])
         #expect((frame["x"] as? NSNumber)?.doubleValue == 502)
@@ -547,7 +622,7 @@ struct PhysicalDeviceDisplayTests {
         // The application's own frame is the whole display and stays.
         #expect(moved["AXFrame"] as? String == "{{0, 0}, {669, 951}}")
 
-        let same = PhysicalSplitView.shifted(app, by: .zero)
+        let same = FBAXSplitView.shifted(application: app, by: .zero)
         #expect(((same["children"] as? [[String: Any]])?.first?["AXFrame"]) as? String == "{{20, 312}, {365, 52}}")
     }
 
