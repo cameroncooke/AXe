@@ -41,18 +41,20 @@ export const Phone: React.FC<{
   height: number;
   aspect?: number; // screen width / height
   island?: boolean;
+  /** The body's corner radius, as a fraction of its height. */
+  corner?: number;
   rotateY?: number;
   rotateX?: number;
   rotateZ?: number;
   children: React.ReactNode;
   overlay?: React.ReactNode;
-}> = ({height, aspect = 402 / 874, island = true, rotateY = 0, rotateX = 0, rotateZ = 0, children, overlay}) => {
+}> = ({height, aspect = 402 / 874, island = true, corner = 0.073, rotateY = 0, rotateX = 0, rotateZ = 0, children, overlay}) => {
   const band = height * 0.0065;
   const bezel = height * 0.0125;
   const sh = height - 2 * (band + bezel);
   const sw = sh * aspect;
   const width = sw + 2 * (band + bezel);
-  const rOuter = height * 0.073;
+  const rOuter = height * corner;
   const rScreen = rOuter - band - bezel;
   const depth = height * 0.03;
   const button = (side: 'left' | 'right', top: number, len: number) => (
