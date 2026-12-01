@@ -39,6 +39,19 @@ Refused with `unsupportedOnDevice`: agent mode, `--input-mode selected` and the 
 
 The digitizer takes points normalized to the device-portrait frame: the display's current mode size, with its axes swapped when the native orientation is `rot90` or `rot270`, divided by the UI scale. The interface rotation is `(currentOrientation + nativeOrientation) mod 360`; on an iPhone (native `rot0`) that is `currentOrientation` alone. On panels whose native orientation is not `rot0`, such as the iPad Pro's `rot270`, every touch, point lookup and screenshot video first compares the device's reported orientation with the display and returns `displayOrientationMismatch` without input when they disagree, because an iPad can keep reporting its previous display orientation after a software rotation. `rotate` needs Orientation Lock off (otherwise `rotationLocked`) and succeeds only when the display reaches the orientation the device reports; it returns `rotationUnconfirmed` once the display has stood still for 2.5 seconds without reaching it, for example when an iPhone is asked to turn upside down.
 
+## iPhone Duo
+
+A Duo reports two built-in displays. `primary` stays on the outer one whichever is lit; `active` marks the one in use. AXe reads the display report before every touch, tree read, screenshot and video start, takes the active display and names it in the request: the digitizer `target` is its `displayId`, the screenshot's `displayUniqueID` is its `uniqueId`, and the native stream asks for its `displayId`. A device with one built-in display is still sent `target` 0 and no display ID.
+
+Measured on an iPhone Duo on iOS 27.3, open, with v2.2.0, which named no display: the screenshot was the outer display, black; a touch sent with the inner display's geometry and `target` 0 did nothing on the inner screen; the native stream, asked for the outer display, sent no frames. With the active display named, the screenshot is the inner screen (2853 × 2007 in landscape), the same touch lands, and the native stream carries the inner screen.
+
+- When the report has neither or both displays active, as a Duo simulator's has while it folds, commands fail with `screenChanged`. A display snapshot taken before a fold does not equal one taken after it, and a held contact, a tap from an earlier tree read and a recording all compare the two and stop with `screenChanged`. On the device, a recording of the inner screen stopped that way when the Duo was closed, and the next screenshot, tree read and `tap --label` used the outer screen. A recording that stops this way is not saved.
+- The inner display reports a mode size of 2007 × 2853 and a native size of 1878 × 2670. Screenshots, accessibility frames and the digitizer use the mode size: 669 × 951 points.
+- The accessibility tree's application frame is 669 × 951 in landscape as well; element frames are in the interface orientation.
+- In split view on the inner screen the device's tree holds one of the two apps, and a point lookup over the other finds nothing. Coordinate input reaches both.
+- A recording of the inner screen from screenshots reached 1.2 fps at full size. The native H.264 stream reached about 50 fps, scaled to 1408 × 2016 in the panel's native orientation.
+- `hinge` and `displays` stay simulator-only.
+
 ## Known limitations
 
 - The device sends one native display stream at a time. Native H.264 and Xcode Device Hub's screen view replace each other's stream, and AXe then exits with `deviceStreamReplaced`. Screenshots, screenshot streams, recording, reads and input work alongside Device Hub.

@@ -421,6 +421,78 @@ struct PhysicalDeviceDisplayTests {
         #expect(throws: (any Error).self) { try PhysicalDeviceDisplay(response: [:]) }
     }
 
+    /// An iPhone Duo reply, with the IDs and mode sizes a physical one reported on iOS 27.3: the outer
+    /// display stays `primary` whichever display is `active`.
+    private static func duo(outerActive: Bool?, innerActive: Bool?, innerCurrent: String = "rot0") -> [String: RemoteXPCValue] {
+        func row(id: UInt64, unique: String, primary: Bool, active: Bool?, current: String,
+                 mode: (Double, Double)) -> RemoteXPCValue {
+            var fields: [String: RemoteXPCValue] = [
+                "primary": .bool(primary), "external": .bool(false), "displayId": .uint64(id),
+                "uniqueId": .string(unique), "nativeOrientation": .string("rot0"),
+                "currentOrientation": .string(current),
+                "currentMode": .dictionary([
+                    "size": .array([.double(mode.0), .double(mode.1)]), "preferredUIScale": .uint64(3),
+                ]),
+            ]
+            if let active { fields["active"] = .bool(active) }
+            return .dictionary(fields)
+        }
+        let wireless: RemoteXPCValue = .dictionary([
+            "primary": .bool(false), "external": .bool(true), "displayId": .uint64(4), "active": .bool(false),
+            "nativeOrientation": .string("rot0"), "currentOrientation": .string("rot0"),
+            "currentMode": .dictionary(["size": .array([.double(0), .double(0)]), "preferredUIScale": .uint64(1)]),
+        ])
+        return ["CoreDevice.output": .dictionary(["current": .bool(true), "displays": .array([
+            row(id: 1, unique: "987-654-321", primary: true, active: outerActive, current: "rot0", mode: (1398, 2034)),
+            wireless,
+            row(id: 2, unique: "123-456-789", primary: false, active: innerActive, current: innerCurrent, mode: (2007, 2853)),
+        ])])]
+    }
+
+    @Test("An open iPhone Duo uses its active inner display, not the primary outer one")
+    func duoOpen() throws {
+        let display = try PhysicalDeviceDisplay(response: Self.duo(outerActive: false, innerActive: true))
+        #expect(try display.width == 669)
+        #expect(try display.height == 951)
+        #expect(display.displayID == 2)
+        #expect(display.hidTarget == 2)
+        #expect(display.screenshotDisplayUniqueID == "123-456-789")
+        let centre = try #require(Self.point(try display.normalized(CGPoint(x: 334.5, y: 475.5))))
+        #expect(centre == (0.5, 0.5))
+
+        let sideways = try PhysicalDeviceDisplay(response: Self.duo(outerActive: false, innerActive: true,
+                                                                    innerCurrent: "rot90"))
+        #expect(try sideways.width == 951)
+        #expect(try sideways.height == 669)
+    }
+
+    @Test("A closed iPhone Duo uses its outer display and still names it")
+    func duoClosed() throws {
+        let display = try PhysicalDeviceDisplay(response: Self.duo(outerActive: true, innerActive: false))
+        #expect(try display.width == 466)
+        #expect(try display.height == 678)
+        #expect(display.hidTarget == 1)
+        #expect(display.screenshotDisplayUniqueID == "987-654-321")
+        #expect(display != (try PhysicalDeviceDisplay(response: Self.duo(outerActive: false, innerActive: true))))
+    }
+
+    @Test("A folding iPhone Duo with no single active display is refused as a screen change", arguments: [
+        (true, true), (false, false), (nil, nil),
+    ] as [(Bool?, Bool?)])
+    func duoFolding(outer: Bool?, inner: Bool?) {
+        #expect(Self.failureCode {
+            _ = try PhysicalDeviceDisplay(response: Self.duo(outerActive: outer, innerActive: inner))
+        } == "screenChanged")
+    }
+
+    @Test("A device with one built-in display names no display to the digitizer or the screenshot service")
+    func singleDisplayDefaults() throws {
+        let phone = try Self.iPhone("rot0", "portrait")
+        #expect(phone.hidTarget == 0)
+        #expect(phone.screenshotDisplayUniqueID == nil)
+        #expect(phone.displayID == 1)
+    }
+
     @Test("Equality tracks the iPad sensor but ignores it on the iPhone")
     func equality() throws {
         #expect(try Self.iPad("rot0", "landscapeLeft") == Self.iPad("rot0", "landscapeLeft"))

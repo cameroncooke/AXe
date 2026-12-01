@@ -61,7 +61,8 @@ final class PhysicalDeviceMediaCapture {
         try before.requireResolvedOrientation()
         guard !owner.stopRequested else { return nil }
         if let initialDisplay, initialDisplay != before { throw Self.changedDisplay }
-        let png = try await directory.captureScreenshot(deviceIdentifier: deviceIdentifier,
+        let png = try await directory.captureScreenshot(displayUniqueID: before.screenshotDisplayUniqueID,
+            deviceIdentifier: deviceIdentifier,
             coreDeviceVersion: coreDeviceVersion, timeout: remaining())
         guard !owner.stopRequested else { return nil }
         let after = try await display(timeout: remaining())

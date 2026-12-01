@@ -139,14 +139,17 @@ final class DeviceServiceDirectory: @unchecked Sendable {
             coreDeviceVersion: coreDeviceVersion, timeout: timeout))
     }
 
-    func captureScreenshot(deviceIdentifier: String, coreDeviceVersion: String,
+    /// Captures the display with this `uniqueId` (see `PhysicalDeviceDisplay.screenshotDisplayUniqueID`), or
+    /// the device's default display when it is nil.
+    func captureScreenshot(displayUniqueID: String?, deviceIdentifier: String, coreDeviceVersion: String,
                            timeout: TimeInterval = 20) async throws -> Data {
         guard hasScreenshotService else { throw DeviceServiceError.screenshotServiceUnavailable }
         let response = try await requestCoreDevice(
             service: Self.screenshotService,
             feature: "capturescreenshot",
             action: "capturescreenshot",
-            input: ["displayUniqueID": .null, "requestedFormat": .string("png")],
+            input: ["displayUniqueID": displayUniqueID.map(RemoteXPCValue.string) ?? .null,
+                    "requestedFormat": .string("png")],
             deviceIdentifier: deviceIdentifier,
             coreDeviceVersion: coreDeviceVersion,
             timeout: timeout

@@ -115,8 +115,15 @@ The reply carries `CoreDevice.output`, or an error dictionary.
 
 | Feature | Action | Input | Output |
 | --- | --- | --- | --- |
-| `...feature.getdisplayinfo` | `...action.displayinfo` | `{}` | `displays[]` (`currentMode.size` pixels, `currentMode.preferredUIScale`, `nativeOrientation`, `currentOrientation` e.g. `rot0`), `orientation` (device orientation; see below) |
-| `...feature.capturescreenshot` | `...action.capturescreenshot` | `displayUniqueID: null`, `requestedFormat: "png"` | `image` (PNG data), `imageFormat` |
+| `...feature.getdisplayinfo` | `...action.displayinfo` | `{}` | `displays[]` (`displayId`, `uniqueId` string, `primary`, `external`, `active`, `currentMode.size` pixels, `currentMode.preferredUIScale`, `nativeOrientation`, `currentOrientation` e.g. `rot0`), `orientation` (device orientation; see below) |
+| `...feature.capturescreenshot` | `...action.capturescreenshot` | `displayUniqueID: null` or a display's `uniqueId` string, `requestedFormat: "png"` | `image` (PNG data), `imageFormat` |
+
+An iPhone Duo on iOS 27.3 reported two rows with `external` false: the outer display (`displayId` 1,
+`uniqueId` `987-654-321`, `primary` true, 1398 × 2034) and the inner one (`displayId` 2, `uniqueId`
+`123-456-789`, `primary` false, `currentMode.size` 2007 × 2853, `nativeSize` 1878 × 2670). `active` was
+true on the outer row closed and on the inner row open; `primary` never moved. With
+`displayUniqueID: null` the screenshot was the outer display, black while the device was open; with the
+inner display's `uniqueId` it was the inner screen.
 
 The interface rotation is `(currentOrientation + nativeOrientation) mod 360`; on an iPhone (native
 `rot0`) that is `currentOrientation` alone. `orientation.currentDeviceNonFlatOrientation` does not always
@@ -143,12 +150,14 @@ RemoteXPC requests without a reply, each a dictionary `messageType`, `featureIde
 
 | messageType | featureIdentifier | payload |
 | --- | --- | --- |
-| `IndigoDigitizerEvent` | `com.apple.coredevice.feature.remote.hid.digitizer` | `pointOne {x, y}` (0..1, portrait), optional `pointTwo`, `eventType` uint64 0 start / 1 move / 2 end, `edge` uint64, `target` uint64 0 |
+| `IndigoDigitizerEvent` | `com.apple.coredevice.feature.remote.hid.digitizer` | `pointOne {x, y}` (0..1, portrait), optional `pointTwo`, `eventType` uint64 0 start / 1 move / 2 end, `edge` uint64, `target` uint64: 0, or a display's `displayId` |
 | `IndigoKeyboardButtonEvent` | `com.apple.coredevice.feature.remote.hid.keyboard` | `usageCode` uint64 HID usage, `state` uint64 1 down / 2 up |
 | `IndigoButtonEvent` | `com.apple.coredevice.feature.remote.hid.button` | `usagePage`, `usageCode`, `state` |
 
 Edge values verified by effect: 1 = left (back), 3 = bottom (home); top swipes work with 0. Buttons:
 usage page `0x0C`, home `0x40`, lock `0x30`, siri `0xCF`, volume up `0xE9`, volume down `0xEA`.
+`target` 0 is the device's default display. On an open iPhone Duo a tap sent with `target` 0 did
+nothing on the inner screen, and the same tap with `target` 2, the inner display's `displayId`, landed.
 Input needed no screen stream on the test phone, including right after a restart. The phone answers
 an HTTP/2 PING on the HID connection. AXe waits for the matching ACK after sending the release events
 and before closing the connection. This checks receipt of the preceding transport frames. The app
@@ -194,8 +203,8 @@ generation, and requires the exact DTX acknowledgement and fresh Boolean readbac
 
 ## Video capture
 
-The screenshot route holds an RSD connection separate from the input broker. It reads the primary
-display before and after each PNG and accepts the frame only if the display and orientation agree.
+The screenshot route holds an RSD connection separate from the input broker. It reads the display
+in use before and after each PNG and accepts the frame only if the display and orientation agree.
 The stream emits the existing JPEG or BGRA formats. The recorder encodes the PNG frames to MP4 with
 host capture timestamps and publishes the file after it finishes.
 
@@ -203,7 +212,7 @@ host capture timestamps and publishes the file after it finishes.
 
 The native route requests feature `startmediastream` and action `mediastreamstart` over a retained
 RemoteXPC connection. The input carries the sender and receiver IPv6 endpoints, a client session
-UUID, the primary display ID and a binary property list offer. The offer embeds a zlib-compressed
+UUID, the ID of the display in use and a binary property list offer. The offer embeds a zlib-compressed
 protobuf capability record. The captured offer for payload type 100 selected HEVC. The AVC-only
 offer for payload type 123 selected H.264. The start reply reports both endpoints, payload type,
 cipher suites, frame size and frame rate.
@@ -227,6 +236,10 @@ The start reply and status results identify the session by its client UUID and r
 The tested reply did not include a numeric stop token. AXe closes its own control and UDP
 connections, keeps the verified directory and tunnel active, and checks that its session disappears.
 The live stream disappeared 19.38 seconds after SIGINT with the negotiated 20-second RTCP timeout.
+
+On an open iPhone Duo a stream asked for the outer display's ID negotiated 1408 × 2048 and sent no
+frames in 8 seconds, twice. Asked for the inner display's ID it negotiated the same size and sent 398
+access units in 8 seconds, twice: the inner screen, decoded at 1408 × 2016.
 
 The tested phone sends one display video stream at a time. A new `mediastreamstart` video
 session removes the existing one from status; another client's audio session can stay. Xcode

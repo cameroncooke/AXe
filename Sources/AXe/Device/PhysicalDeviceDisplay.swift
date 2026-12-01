@@ -1,7 +1,8 @@
 import AXeCore
 import Foundation
 
-/// A raw primary-display snapshot plus the point geometry AXe derives from it.
+/// A raw snapshot of the display in use plus the point geometry AXe derives from it: the one built-in
+/// primary display, or on a device with several built-in displays the active one.
 ///
 /// The digitizer uses a device-portrait frame: the mode size, with its axes swapped when the
 /// panel's native orientation is `rot90` or `rot270`. The interface rotation is
@@ -22,8 +23,14 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     /// The reported non-flat device orientation, recorded only on panels whose native orientation is not `rot0`.
     private let sensorOrientation: String?
     private let orientation: OrientationCoordinateMath.Orientation
-    /// The primary display's ID, which the native display stream requests; nil when the reply omits it.
+    /// The display's ID, which the native display stream requests; nil when the reply omits it.
     let displayID: Int64?
+    /// The digitizer `target`: the active display's ID on a device with several built-in displays (an
+    /// iPhone Duo), and 0, the device's default display, on every other device.
+    let hidTarget: UInt64
+    /// The active display's `uniqueId` on a device with several built-in displays, which a screenshot
+    /// request must name; nil on every other device, where the request names no display.
+    let screenshotDisplayUniqueID: String?
 
     var width: Double {
         get throws { try resolvedOrientation().isLandscape ? portraitHeight : portraitWidth }
@@ -40,11 +47,29 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     init(response: [String: RemoteXPCValue]) throws {
         let output = response["CoreDevice.output"]?.dictionaryValue
         let displays = output?["displays"]?.arrayValue ?? []
-        let primary = displays.compactMap(\.dictionaryValue).filter {
-            $0["primary"] == .bool(true) && $0["external"] == .bool(false)
+        let builtIn = displays.compactMap(\.dictionaryValue).filter { $0["external"] == .bool(false) }
+        let selected: [[String: RemoteXPCValue]]
+        if builtIn.count > 1 {
+            // An iPhone Duo. `primary` stays on the outer display whichever one is lit; `active` marks the
+            // display in use. Neither or both are active while the device folds.
+            selected = builtIn.filter { $0["active"] == .bool(true) }
+            guard output?["current"] == .bool(true), selected.count == 1,
+                  let id = selected[0]["displayId"]?.integer, id > 0,
+                  let unique = selected[0]["uniqueId"]?.stringValue ?? selected[0]["uniqueId"]?.uuidValue?.uuidString,
+                  !unique.isEmpty else {
+                throw CLIOutputFailure(code: "screenChanged",
+                    message: "The device did not report one active built-in display. It may be folding or "
+                        + "unfolding. Try again.")
+            }
+            hidTarget = UInt64(id)
+            screenshotDisplayUniqueID = unique
+        } else {
+            selected = builtIn.filter { $0["primary"] == .bool(true) }
+            hidTarget = 0
+            screenshotDisplayUniqueID = nil
         }
         guard output?["current"] == .bool(true),
-              primary.count == 1, let display = primary.first,
+              selected.count == 1, let display = selected.first,
               let native = display["nativeOrientation"]?.stringValue,
               let current = display["currentOrientation"]?.stringValue,
               let mode = display["currentMode"]?.dictionaryValue,
@@ -53,7 +78,7 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
               let scale = mode["preferredUIScale"]?.number,
               pixelWidth.isFinite, pixelHeight.isFinite, scale.isFinite,
               pixelWidth > 0, pixelHeight > 0, scale > 0 else {
-            throw DeviceServiceError.invalidProtocol("could not read the primary device display")
+            throw DeviceServiceError.invalidProtocol("could not read the device display")
         }
         guard let nativeDegrees = Self.displayDegrees[native], let currentDegrees = Self.displayDegrees[current] else {
             throw DeviceServiceError.invalidProtocol("the primary device display reported an unknown orientation")

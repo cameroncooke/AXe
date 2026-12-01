@@ -400,7 +400,8 @@ actor PhysicalDeviceInputOwner {
 
         func message(_ phase: PhysicalTouchPhase) -> [String: RemoteXPCValue] {
             var payload: [String: RemoteXPCValue] = [
-                "pointOne": points[0], "eventType": .uint64(phase.rawValue), "edge": .uint64(edge), "target": .uint64(0),
+                "pointOne": points[0], "eventType": .uint64(phase.rawValue), "edge": .uint64(edge),
+                "target": .uint64(display.hidTarget),
             ]
             if points.count == 2 { payload["pointTwo"] = points[1] }
             return hidMessage("IndigoDigitizerEvent", feature: "digitizer", payload: payload)

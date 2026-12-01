@@ -156,9 +156,27 @@ struct Screenshot: AsyncParsableCommand {
             throw CLIOutputFailure(code: "coreDeviceVersionUnavailable",
                 message: "Xcode did not report the CoreDevice version. Check the selected Xcode installation.")
         }
-        let screenshotData = try await directory.captureScreenshot(
+        // A device with several built-in displays (an iPhone Duo) must be asked for the active one by ID.
+        // Other devices are asked for their default display, as before, even if the display read fails.
+        func activeDisplay() async throws -> String? {
+            do {
+                return try await directory.readDisplay(deviceIdentifier: inspection.device.identifier,
+                    coreDeviceVersion: coreDeviceVersion, timeout: 8).screenshotDisplayUniqueID
+            } catch let failure as CLIOutputFailure {
+                throw failure
+            } catch {
+                try Task.checkCancellation()
+                return nil
+            }
+        }
+        let display = try await activeDisplay()
+        let screenshotData = try await directory.captureScreenshot(displayUniqueID: display,
             deviceIdentifier: inspection.device.identifier, coreDeviceVersion: coreDeviceVersion
         )
+        if let display, try await activeDisplay() != display {
+            throw CLIOutputFailure(code: "screenChanged",
+                message: "The device changed its active display during the screenshot. Take it again.")
+        }
         try Task.checkCancellation()
         let targetName = (inspection.device.name ?? "iOS Device")
             .components(separatedBy: CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/")))

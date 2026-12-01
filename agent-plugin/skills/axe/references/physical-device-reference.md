@@ -46,6 +46,13 @@ axe tap --udid "$DEVICE_UDID" --semantic-press --id "$CHECKBOX_ID"
 - `rotate` needs Orientation Lock off, else `rotationLocked`.
 - `rotationUnconfirmed` (rotate) or `displayOrientationMismatch` (touch): display state lagged the interface, or the app does not support that orientation. No input was sent. Rotate again, then read the screen before more input.
 
+## iPhone Duo
+
+- Every command follows the screen in use: the outer one closed, the inner one open. Points, screenshots and video are that screen's, so read the screen again after a fold. `screenChanged` means the fold happened mid-command: read again, then repeat.
+- `hinge` is simulator-only: a person folds the device.
+- Split view on the inner screen: `describe-ui`, `--point` and `tap --id`/`--label` see only one of the two apps. Reach the other by coordinates from a screenshot.
+- Recording the inner screen from screenshots reaches about 1 fps at full size. Native `h264` gives about 50 fps, scaled down to 1408 × 2016.
+
 ## Stream or record the screen
 
 ```bash
