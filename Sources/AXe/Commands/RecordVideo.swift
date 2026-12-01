@@ -47,10 +47,16 @@ struct RecordVideo: AsyncParsableCommand {
         help: ArgumentHelp("Selected or follow-active recording only: reject a different simulator boot identity.", visibility: .hidden))
     var expectedBoot: String?
 
+    @Flag(name: .customLong("native"), help: "Physical devices: record the device's own H.264 stream, about 50 frames a second, without encoding it again. --fps, --quality and --scale do not apply.")
+    var native = false
+
     @Flag(name: .customLong("verbose"), help: "Print the full recording receipt as JSON (physical devices, --screen-id or --follow-active-display).")
     var verbose = false
 
     func validate() throws {
+        if native, !AutomationTarget.isPhysicalInputUDID(simulatorUDID) {
+            throw ValidationError("--native requires a physical device UDID.")
+        }
         if !AutomationTarget.isPhysicalInputUDID(simulatorUDID) {
             if followActiveDisplay, screenID != nil || screenUUID != nil {
                 throw ValidationError("--follow-active-display cannot be combined with --screen-id or --screen-uuid.")
@@ -86,6 +92,10 @@ struct RecordVideo: AsyncParsableCommand {
             }
             guard let device = try await AutomationTarget.physicalDeviceRecord(udid: simulatorUDID) else {
                 throw CLIOutputFailure(code: "targetNotFound", message: "Run axe list-devices and choose a physical device UDID.")
+            }
+            if native {
+                try await PhysicalDeviceNativeRecording.run(device: device, output: output, verbose: verbose)
+                return
             }
             try await PhysicalDeviceMedia.record(device: device, output: output, fps: fps, quality: quality, scale: scale,
                 verbose: verbose)

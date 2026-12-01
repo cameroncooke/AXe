@@ -26,12 +26,12 @@ How AXe drives a connected iPhone or iPad, what it supports and where it stops. 
 | Touch, keyboard and buttons | `com.apple.coredevice.hid.indigo` |
 | `rotate` | `com.apple.coredevice.devicecontrol` |
 | Accessibility trees, point lookups, semantic press | `com.apple.accessibility.axAuditDaemon.remoteAXService` (DTX) |
-| Native H.264 (`stream-video --format h264`) | `com.apple.coredevice.displayservice` |
+| Native H.264 (`stream-video --format h264`, `record-video --native`) | `com.apple.coredevice.displayservice` |
 | `settings` | `xcrun devicectl` |
 
 ## Supported and refused
 
-Supported: `list-devices`, `doctor`, `screenshot`, `describe-ui` (including `--point`), `tap` by coordinates or `--id`/`--label`/`--value` with polling, `tap --semantic-press` on a native checkbox, `swipe`, `drag`, `draw`, `gesture` presets and coordinate gestures, `touch --down --up`, `type`, `key`, `key-sequence`, `key-combo`, `button home|lock|siri`, `batch` (which can hold a contact across steps and releases it on exit), `rotate`, `split-view` on an iPhone Duo, `stream-video` (`mjpeg`, `raw`, `ffmpeg`, `bgra`, `h264`), `record-video` and `settings` apart from the status bar.
+Supported: `list-devices`, `doctor`, `screenshot`, `describe-ui` (including `--point`), `tap` by coordinates or `--id`/`--label`/`--value` with polling, `tap --semantic-press` on a native checkbox, `swipe`, `drag`, `draw`, `gesture` presets and coordinate gestures, `touch --down --up`, `type`, `key`, `key-sequence`, `key-combo`, `button home|lock|siri`, `batch` (which can hold a contact across steps and releases it on exit), `rotate`, `split-view` on an iPhone Duo, `stream-video` (`mjpeg`, `raw`, `ffmpeg`, `bgra`, `h264`), `record-video` (from screenshots, or the device's own stream with `--native`) and `settings` apart from the status bar.
 
 Refused with `unsupportedOnDevice`: agent mode, `--input-mode selected` and the screen options, `displays`, `shutdown`, `hinge`, `clipboard`, `slider`, `button side-button` and `apple-pay`, the `swipe-from-right-edge` preset, and a standalone `touch` without both `--down` and `--up`. `settings status-bar` fails with `settingUnsupported`. The left-edge preset is unavailable upside down.
 
@@ -52,8 +52,12 @@ Measured on an iPhone Duo on iOS 27.3, open, with v2.2.0, which named no display
 - `split-view` reads the same handle. Its value is `Pinned` or `Not Pinned` and its custom actions arrange the halves: `Full Screen <app>` and `Dismiss <app>` for each app, left first, `Swap Positions`, `Pin Apps` or `Unpin Apps`, and `Switch Left` and `Switch Right`, which open an app switcher inside that half. `swap`, `full`, `home`, `pin` and `unpin` perform them: an action request for an element the pushed tree does not hold, admitted for that one command on a fresh tree. `left` and `right` are a touch stroke, the home gesture carried to one side, since there is no handle until the screen is split. With the home screen in one half iOS lists the handle's actions and ignores them, so `swap`, `full` and `home` are strokes then too. Each took 2 to 7 s on the device, most of it reading the handle before and after. The translator on the Mac keeps the first list of custom actions it read for an element, so AXe clears that before each read; without it the handle went on listing `Pin Apps` after it was pinned.
 - A stroke from the bottom edge needs the edge named in each touch, or iOS takes it as a touch on the app. In landscape with the camera on the right the bottom of the interface is the panel's right edge, value 4. It was unmapped before, and the bottom-edge preset was refused in that orientation.
 - The device's tree carries a link's address as an `NSURL`, which the Mac's decoder for these replies refuses, so a screen with a web link in it failed with "invalid accessibility tree archive" (Claude showing links, X showing a web page). AXe replaces each with its address as text before decoding.
-- A recording of the inner screen from screenshots reached 1.2 fps at full size. The native H.264 stream reached about 50 fps, scaled to 1408 × 2016 in the panel's native orientation.
+- A recording of the inner screen from screenshots reached 1.2 to 2.3 fps at full size (2852 × 2006). `record-video --native` reached 56 fps: the native H.264 stream, 1408 × 2016 in the panel's native orientation, saved with a transform that plays it upright at 2016 × 1408.
 - `hinge` and `displays` stay simulator-only.
+
+## Native recording
+
+`record-video --native` starts the same display stream as `stream-video --format h264` and writes its pictures into an MP4 as they arrive, without decoding or encoding them. The movie starts at the first keyframe that carries its parameter sets; each picture is stored with the time it arrived, and pictures between keyframes are marked as such. The stream keeps the panel's native orientation, so the movie carries a rotation that plays it upright for the interface orientation at the start. Measured on an iPhone Duo's inner screen in landscape: 393 pictures in 6.95 s, 56 a second, in a 177 KB file, against 16 pictures at 2.3 a second from screenshots. The file is finished and in place as soon as recording stops; the command then waits for the device to end the stream, 19.6 s in that run. Rotating or folding the device during a native recording is not handled: the stream follows the display it started on.
 
 ## Known limitations
 

@@ -51,18 +51,20 @@ axe tap --udid "$DEVICE_UDID" --semantic-press --id "$CHECKBOX_ID"
 - Every command follows the screen in use: the outer one closed, the inner one open. Points, screenshots and video are that screen's, so read the screen again after a fold. `screenChanged` means the fold happened mid-command: read again, then repeat.
 - `hinge` is simulator-only: a person folds the device.
 - Split view (inner screen, landscape): `axe split-view` arranges it, as on the simulator ([device-reference.md](device-reference.md#split-view)); each command takes 2 to 7 s. `describe-ui` lists both apps as two applications, left pane first, with positions as they are on screen. `--point` and `tap --id`/`--label`/`--value` work in either pane; `--semantic-press` in the left pane only. The second app adds about 50 ms an element to a read.
-- Recording the inner screen from screenshots reaches about 1 fps at full size. Native `h264` gives about 50 fps, scaled down to 1408 × 2016.
+- Recording the inner screen from screenshots reaches about 2 fps at full size. `record-video --native` gives about 56 fps at 2016 × 1408.
 
 ## Stream or record the screen
 
 ```bash
 axe stream-video --udid "$DEVICE_UDID" --format raw --fps 3 --scale 0.5 > frames.bin
 axe record-video --udid "$DEVICE_UDID" --fps 3 --scale 0.5 --output device.mp4
+axe record-video --udid "$DEVICE_UDID" --native --output device.mp4
 axe stream-video --udid "$DEVICE_UDID" --format h264 > device.h264
 ```
 
 - Screenshot stream: `mjpeg`, `raw`, `ffmpeg`, `bgra`. FPS is an upper limit.
 - Recording writes an H.264 MP4 after a clean stop and prints its path; JSON `{path, pixelWidth, pixelHeight, frames}`; `--verbose` prints the full receipt.
+- `record-video --native`: the device's own H.264 stream saved as it comes, about 56 fps where screenshots give about 2. Prefer it for motion. The device chooses the size; the movie plays upright. No `--fps`, `--quality`, `--scale`. The file is complete at Ctrl+C; the command returns up to 20 s later, when the device has ended its stream. Same one-stream rule as native `h264` below.
 - Native `h264`: Annex B to stdout, device's encoding settings. Omit `--fps`, `--quality`, `--scale`.
 - Native frames keep the display's native orientation. When they need turning (iPad in portrait), stderr names the clockwise rotation that shows the interface upright at stream start, or says it could not confirm it.
 - Ctrl+C stops. Native shutdown waits for AXe's session to leave device status: about 20 s on the tested iPhone.

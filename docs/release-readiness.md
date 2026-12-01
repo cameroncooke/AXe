@@ -835,7 +835,7 @@ How split view works, from the owner (1 December): landscape only on the Duo, al
 - [ ] S8. Every input command checked on the Duo simulator's outer screen, inner screen, and in split view in each pane: tap, touch, type, key, swipe, drag, draw, gesture
 - [ ] S9. End-to-end suites for split view and the Duo's screens
 - [ ] S10. Evidence document for S1 to S9
-- [ ] S11. Device recording speed: `record-video` on a device is built from screenshots (about 2.6 fps on a phone screen, 1.2 fps on the Duo's inner screen); the native stream gave about 50 fps
+- [x] S11. Device recording speed: `record-video` on a device is built from screenshots (2.3 fps measured on the Duo's inner screen in split view, 2852 x 2006). `record-video --native` saves the device's own H.264 stream without encoding it again: 393 pictures in 6.95 s, 56 fps, 2016 x 1408 upright, 177 KB, on the physical Duo on 1 December. Opt-in for now: the size is the device's choice and the command returns up to 20 s after the stop, when the device has ended its stream. Open: make it the default once it has been run on an ordinary iPhone and an iPad
 - [ ] S12. Re-check S7 on a physical iPad when one is connected and unlocked. S2 and S4 were checked on the physical Duo on 1 December
 - [x] S13. A physical device's screen with a web link in it could not be read ("invalid accessibility tree archive", in v2.2.0 too): the link's address arrives as an `NSURL`, which the Mac's decoder refuses. Found with X showing a web page in one half; fixed and checked on the Duo
 
