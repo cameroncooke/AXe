@@ -52,13 +52,135 @@ public enum FBPhysicalAXTreeProjection {
   public static func json(archive: Data, entries: [Entry],
                           forward: ((LiveRequest) throws -> Data)? = nil) throws -> Data {
     try withTree(archive: archive, entries: entries, forward: forward) { element, token in
-      let keys = FBAXKeys.defaultSet.union([.pid, .hidden, .enabled, .frameDict])
-      let descriptions = try FBSimulatorAccessibilitySerializer.recursiveDescription(
-        fromElement: element, token: token, nestedFormat: true, keys: keys,
-        collector: nil, coverageGrid: nil, seenPids: nil
-      )
-      return try JSONSerialization.data(withJSONObject: descriptions, options: [.sortedKeys])
+      try serialize(element, token: token)
     }
+  }
+
+  /// An element outside the pushed tree.
+  public struct LiveElement: Sendable {
+    public let pid: Int32
+    public let isApplication: Bool
+    /// Nil unless the element was read with its description.
+    public let identifier: String?
+    /// As the device reports it, and zero unless the element was read with its description. An app in a
+    /// split-view pane reports its own pane's coordinates; SpringBoard reports the display's upright ones.
+    public let frame: CGRect
+    fileprivate let index: Int
+  }
+
+  /// Asks the device about what the pushed tree does not hold. The pushed tree is one application; others
+  /// on screen are reached through a point lookup and SpringBoard. Every call is at least one round trip.
+  public final class LiveReader {
+    public let rootPID: Int32
+    private let translator: AXPTranslator
+    private let token: String
+    private let bridge: LiveBridge
+    private var objects: [AXPTranslationObject] = []
+
+    fileprivate init(rootPID: Int32, translator: AXPTranslator, token: String, bridge: LiveBridge) {
+      self.rootPID = rootPID
+      self.translator = translator
+      self.token = token
+      self.bridge = bridge
+    }
+
+    /// The element at a point in the display's own upright coordinates, with its description, or nil
+    /// when the device finds none.
+    public func hit(at point: CGPoint, displayID: UInt32) throws -> LiveElement? {
+      try Task.checkCancellation()
+      guard let object = try bridge.live({
+        translator.object(at: point, displayId: displayID, bridgeDelegateToken: token)
+      }) else { return nil }
+      return try element(object, described: true)
+    }
+
+    /// The application an element belongs to.
+    public func application(of element: LiveElement) throws -> LiveElement? {
+      let found = try objects(attribute: LiveBridge.applicationAttribute, parameter: nil, of: element)
+      guard let application = found.first, application.isApplicationElement, application.pid == element.pid else {
+        return nil
+      }
+      return try self.element(application, described: false)
+    }
+
+    /// The elements an element names under one of iOS's own accessibility attributes, by its number.
+    public func elements(iOSAttribute number: Int, of element: LiveElement, described: Bool) throws -> [LiveElement] {
+      try objects(attribute: LiveBridge.iOSAttribute, parameter: number, of: element)
+        .compactMap { try self.element($0, described: described) }
+    }
+
+    /// A whole application, serialized like the pushed tree, with frames as the device reports them.
+    public func applicationJSON(_ application: LiveElement) throws -> Data? {
+      try Task.checkCancellation()
+      guard application.isApplication, objects.indices.contains(application.index),
+            let element = translator.macPlatformElement(fromTranslation: objects[application.index]) as? FBAXPlatformElement else {
+        return nil
+      }
+      return try bridge.live {
+        try FBPhysicalAXTreeProjection.serialize(element, token: token)
+      }
+    }
+
+    private func objects(attribute: UInt64, parameter: Int?, of element: LiveElement) throws -> [AXPTranslationObject] {
+      try Task.checkCancellation()
+      guard objects.indices.contains(element.index),
+            let request = AXPTranslatorRequest.request(withTranslation: objects[element.index]) as? AXPTranslatorRequest else {
+        return []
+      }
+      request.requestType = 2
+      request.attributeType = attribute
+      request.clientType = 2
+      if let parameter { request.parameters = ["parameter": NSNumber(value: parameter)] }
+      let reply = try bridge.live { translator.sendRequest(request) as? AXPTranslatorResponse }
+      guard let reply, reply.error == 0 else { return [] }
+      if let many = reply.resultData as? [AXPTranslationObject] { return many }
+      return (reply.resultData as? AXPTranslationObject).map { [$0] } ?? []
+    }
+
+    private func element(_ object: AXPTranslationObject, described: Bool) throws -> LiveElement? {
+      guard object.pid > 0 else { return nil }
+      object.bridgeDelegateToken = token
+      var identifier: String?
+      var frame = CGRect.zero
+      if described {
+        guard let element = translator.macPlatformElement(fromTranslation: object) as? FBAXPlatformElement else {
+          return nil
+        }
+        element.axSetBridgeDelegateToken(token)
+        (identifier, frame) = try bridge.live { (element.axIdentifier(), element.axFrame()) }
+      }
+      objects.append(object)
+      return LiveElement(pid: object.pid, isApplication: object.isApplicationElement, identifier: identifier,
+                         frame: frame, index: objects.count - 1)
+    }
+  }
+
+  /// Runs `body` with the pushed tree's JSON and a reader for what lies outside it.
+  public static func read<T>(archive: Data, entries: [Entry], forward: @escaping (LiveRequest) throws -> Data,
+                             _ body: (Data, LiveReader) throws -> T) throws -> T {
+    try Task.checkCancellation()
+    let tree = try Tree(archive: archive, entries: entries)
+    let bridge = LiveBridge(tree: tree, forward: forward)
+    let dispatcher = FBSimulator.sharedAccessibilityTranslationDispatcher
+    return try dispatcher.withPhysicalTree(answer: bridge.response) { translator, token in
+      tree.root.bridgeDelegateToken = token
+      guard let element = translator.macPlatformElement(fromTranslation: tree.root) as? FBAXPlatformElement else {
+        throw ProjectionError.invalidArchive
+      }
+      let json = try serialize(element, token: token)
+      try bridge.check()
+      let reader = LiveReader(rootPID: tree.root.pid, translator: translator, token: token, bridge: bridge)
+      return try body(json, reader)
+    }
+  }
+
+  private static func serialize(_ element: FBAXPlatformElement, token: String) throws -> Data {
+    let keys = FBAXKeys.defaultSet.union([.pid, .hidden, .enabled, .frameDict])
+    let descriptions = try FBSimulatorAccessibilitySerializer.recursiveDescription(
+      fromElement: element, token: token, nestedFormat: true, keys: keys,
+      collector: nil, coverageGrid: nil, seenPids: nil
+    )
+    return try JSONSerialization.data(withJSONObject: descriptions, options: [.sortedKeys])
   }
 
   public static func preparePress(archive: Data, entries: [Entry], identifier: String,
@@ -141,6 +263,11 @@ public enum FBPhysicalAXTreeProjection {
   }
 
   private static func liveRequest(for request: AXPTranslatorRequest) throws -> LiveRequest {
+    // A hit test names a point, not an element.
+    if request.requestType == 6 {
+      let data = try NSKeyedArchiver.archivedData(withRootObject: request, requiringSecureCoding: true)
+      return LiveRequest(archive: data, requestType: 6, attribute: 0, pid: 0, objectID: 0)
+    }
     guard let target = request.translation, target.pid > 0, target.objectID > 0 else {
       throw ProjectionError.invalidPressTarget
     }
@@ -159,13 +286,34 @@ public enum FBPhysicalAXTreeProjection {
     return response
   }
 
-  private final class LiveBridge {
+  fileprivate final class LiveBridge {
     /// `AXPAttributeCustomActions`.
     private static let customActionsAttribute: UInt64 = 13
+    /// The attribute that names an element's application. Measured on an iPhone Duo on iOS 27.3: a hit
+    /// element in Settings answered it with the Settings application element.
+    static let applicationAttribute: UInt64 = 41
+    /// The attribute that passes one of iOS's own accessibility attributes through, numbered in the
+    /// request's `parameter`. `FBAXPlatformElement.axDisplayID` reads the display ID the same way.
+    static let iOSAttribute: UInt64 = 63
     private let tree: Tree
     private let forward: ((LiveRequest) throws -> Data)?
     private let lock = NSLock()
     private var error: Error?
+    /// Set while a `LiveReader` call runs. Outside it, only single attributes the pushed tree lacks go
+    /// to the device, as before.
+    private var readingOutsideTree = false
+    /// Attributes the device sent for elements outside the pushed tree, by element.
+    private var liveAttributes: [Identity: NSDictionary] = [:]
+    /// The attributes asked for in those reads. One that was asked for and not sent has no value.
+    private var liveRequested: [Identity: Set<UInt64>] = [:]
+    /// Single answers from the device for elements outside the pushed tree.
+    private var liveSingles: [SingleKey: AXPTranslatorResponse] = [:]
+
+    private struct SingleKey: Hashable {
+      let identity: Identity
+      let requestType: UInt64
+      let attribute: UInt64
+    }
 
     init(tree: Tree, forward: ((LiveRequest) throws -> Data)?) {
       self.tree = tree
@@ -176,18 +324,68 @@ public enum FBPhysicalAXTreeProjection {
       if let error = lock.withLock({ self.error }) { throw error }
     }
 
+    /// Runs one reader call with hit tests and whole-element reads allowed, and fails if any round trip did.
+    func live<T>(_ body: () throws -> T) throws -> T {
+      try check()
+      lock.withLock { readingOutsideTree = true }
+      defer { lock.withLock { readingOutsideTree = false } }
+      let value = try body()
+      try check()
+      return value
+    }
+
     func response(to request: AXPTranslatorRequest?) -> AXPTranslatorResponse? {
       if let cached = tree.response(to: request) { return cached }
       let empty = AXPTranslatorResponse.empty() as? AXPTranslatorResponse
-      guard let request, let forward, request.translation != nil,
-            request.requestType == 2 || request.requestType == 3 else { return empty }
-      // Custom actions missing from the pushed tree are treated as none. With the iPad software keyboard
-      // up, each key asked for them live, about 45 ms apiece, and the read exceeded its time bound.
-      if request.requestType == 2, request.attributeType == Self.customActionsAttribute { return empty }
+      guard let request, let forward else { return empty }
+      let outside = lock.withLock { readingOutsideTree }
+      let identity = Identity(pid: request.translation?.pid, objectID: request.translation?.objectID)
+      switch request.requestType {
+      case 6:
+        guard outside else { return empty }
+      case 5:
+        guard outside, identity != nil else { return empty }
+      case 2:
+        guard identity != nil else { return empty }
+        // Custom actions missing from the pushed tree are treated as none. With the iPad software keyboard
+        // up, each key asked for them live, about 45 ms apiece, and the read exceeded its time bound.
+        if request.attributeType == Self.customActionsAttribute { return empty }
+        // One whole-element read answers the single attributes asked after it.
+        if let identity, request.parameters == nil,
+           let (values, requested) = lock.withLock({ liveAttributes[identity].map { ($0, liveRequested[identity] ?? []) } }) {
+          if let value = values[NSNumber(value: request.attributeType)] as? (NSObjectProtocol & NSCopying & NSSecureCoding) {
+            let response = AXPTranslatorResponse()
+            response.attribute = request.attributeType
+            response.resultData = value
+            return response
+          }
+          if requested.contains(request.attributeType) { return empty }
+        }
+      case 3:
+        guard identity != nil else { return empty }
+      default:
+        return empty
+      }
+      // The same question about the same element outside the tree is asked of the device once.
+      let single = identity.flatMap { identity -> SingleKey? in
+        request.parameters == nil && (request.requestType == 2 || request.requestType == 3)
+          ? SingleKey(identity: identity, requestType: request.requestType, attribute: request.attributeType) : nil
+      }
+      if outside, let single, let known = lock.withLock({ liveSingles[single] }) { return known }
       do {
         try check()
         let live = try FBPhysicalAXTreeProjection.liveRequest(for: request)
-        return try FBPhysicalAXTreeProjection.decodeResponse(forward(live))
+        let response = try FBPhysicalAXTreeProjection.decodeResponse(forward(live))
+        if request.requestType == 5, let identity, response.error == 0,
+           let values = response.resultData as? NSDictionary {
+          let asked = (request.parameters?["attributes"] as? [NSNumber])?.map(\.uint64Value) ?? []
+          lock.withLock {
+            liveAttributes[identity] = values
+            liveRequested[identity] = Set(asked)
+          }
+        }
+        if outside, let single { lock.withLock { liveSingles[single] = response } }
+        return response
       } catch {
         lock.withLock { self.error = error }
         return empty
@@ -195,7 +393,7 @@ public enum FBPhysicalAXTreeProjection {
     }
   }
 
-  private enum ProjectionError: LocalizedError {
+  fileprivate enum ProjectionError: LocalizedError {
     case invalidArchive
     case invalidPressTarget
 
@@ -209,7 +407,7 @@ public enum FBPhysicalAXTreeProjection {
     }
   }
 
-  private struct Identity: Hashable {
+  fileprivate struct Identity: Hashable {
     let pid: Int32
     let objectID: UInt64
 
@@ -220,7 +418,7 @@ public enum FBPhysicalAXTreeProjection {
     }
   }
 
-  private struct Tree {
+  fileprivate struct Tree {
     private typealias Value = NSObjectProtocol & NSCopying & NSSecureCoding
 
     let root: AXPTranslationObject

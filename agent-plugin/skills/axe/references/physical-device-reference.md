@@ -50,7 +50,7 @@ axe tap --udid "$DEVICE_UDID" --semantic-press --id "$CHECKBOX_ID"
 
 - Every command follows the screen in use: the outer one closed, the inner one open. Points, screenshots and video are that screen's, so read the screen again after a fold. `screenChanged` means the fold happened mid-command: read again, then repeat.
 - `hinge` is simulator-only: a person folds the device.
-- Split view on the inner screen: `describe-ui`, `--point` and `tap --id`/`--label` see only one of the two apps. Reach the other by coordinates from a screenshot.
+- Split view (inner screen, landscape): `describe-ui` lists both apps as two applications, left pane first, with positions as they are on screen. `--point` and `tap --id`/`--label`/`--value` work in either pane; `--semantic-press` in the left pane only. The second app adds about 50 ms an element to a read.
 - Recording the inner screen from screenshots reaches about 1 fps at full size. Native `h264` gives about 50 fps, scaled down to 1408 × 2016.
 
 ## Stream or record the screen

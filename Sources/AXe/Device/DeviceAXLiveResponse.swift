@@ -29,6 +29,11 @@ final class DeviceAXLiveResponse: NSObject, NSSecureCoding {
             return pinnedToFreshTree && request.attribute == 0 && requestType == 7
                 && attribute == 0 && target == nil
         }
+        if request.requestType == 5 || request.requestType == 6 {
+            // The phone's replies to a hit test and to a read of several attributes carry the request type
+            // and no target (iPhone Duo, iOS 27.3). As above, the sole pending request owns the channel.
+            return requestType == request.requestType && attribute == 0 && target == nil
+        }
         return identity == request
     }
 

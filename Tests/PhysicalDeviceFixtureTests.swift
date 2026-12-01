@@ -485,6 +485,72 @@ struct PhysicalDeviceDisplayTests {
         } == "screenChanged")
     }
 
+    @Test("Only an iPhone Duo's inner display is treated as able to show two apps")
+    func secondaryBuiltIn() throws {
+        #expect(try PhysicalDeviceDisplay(response: Self.duo(outerActive: false, innerActive: true)).isSecondaryBuiltIn)
+        #expect(try !PhysicalDeviceDisplay(response: Self.duo(outerActive: true, innerActive: false)).isSecondaryBuiltIn)
+        #expect(try !Self.iPhone("rot0", "portrait").isSecondaryBuiltIn)
+    }
+
+    /// Measured on the open Duo in landscape: the hit test that found Settings in the right pane took the
+    /// upright point (200, 300), and SpringBoard reported its divider at {{0.17, 470.33}, {669, 10}}.
+    @Test("A landscape Duo converts between interface points and the display's upright points")
+    func duoNativeCoordinates() throws {
+        let display = try PhysicalDeviceDisplay(response: Self.duo(outerActive: false, innerActive: true,
+                                                                   innerCurrent: "rot90"))
+        #expect(try display.nativePoint(CGPoint(x: 651, y: 200)) == CGPoint(x: 200, y: 300))
+        let handle = try display.interfaceRect(fromNative: CGRect(x: 0, y: 470 + 1.0 / 3, width: 669, height: 10))
+        #expect(abs(handle.minX - (470 + 2.0 / 3)) < 0.001)
+        #expect(abs(handle.maxX - (480 + 2.0 / 3)) < 0.001)
+        #expect(handle.minY == 0)
+        #expect(handle.height == 669)
+        // SpringBoard's card for Settings in the left pane, and the pane measured across the handle.
+        let card = try display.interfaceRect(fromNative: CGRect(x: 0, y: 482, width: 669, height: 469))
+        #expect(card == CGRect(x: 0, y: 0, width: 469, height: 669))
+        let bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
+        let panes = PhysicalSplitView.panes(card: card, handle: handle, bounds: bounds)
+        #expect(panes.card == card)
+        let other = try #require(panes.other)
+        // Settings' rows measured 482 points from the left edge when it was in the right pane.
+        #expect(abs(other.minX - 482) < 0.5)
+        #expect(other.maxX == 951)
+        #expect(other.minY == 0)
+        #expect(other.height == 669)
+        // The frontmost app alone in the right pane: the other pane is the left one.
+        let right = PhysicalSplitView.panes(card: CGRect(x: 482, y: 0, width: 469, height: 669), handle: handle, bounds: bounds)
+        let left = try #require(right.other)
+        #expect(left.minX == 0)
+        #expect(abs(left.maxX - 469) < 0.5)
+
+        let upright = try PhysicalDeviceDisplay(response: Self.duo(outerActive: false, innerActive: true))
+        #expect(try upright.nativePoint(CGPoint(x: 10, y: 20)) == CGPoint(x: 10, y: 20))
+        #expect(try upright.interfaceRect(fromNative: CGRect(x: 1, y: 2, width: 3, height: 4)) == CGRect(x: 1, y: 2, width: 3, height: 4))
+    }
+
+    @Test("A right-pane app's frames move to where they are on screen, children included")
+    func splitViewShift() throws {
+        let app: [String: Any] = [
+            "AXFrame": "{{0, 0}, {669, 951}}", "frame": ["x": 0, "y": 0, "width": 669, "height": 951],
+            "children": [[
+                "AXFrame": "{{20, 312}, {365, 52}}", "AXLabel": "Airplane Mode",
+                "frame": ["x": 20, "y": 312, "width": 365, "height": 52], "children": [[String: Any]](),
+            ] as [String: Any]],
+        ]
+        let moved = PhysicalSplitView.shifted(app, by: CGPoint(x: 482, y: 0))
+        let child = try #require((moved["children"] as? [[String: Any]])?.first)
+        let frame = try #require(child["frame"] as? [String: Any])
+        #expect((frame["x"] as? NSNumber)?.doubleValue == 502)
+        #expect((frame["y"] as? NSNumber)?.doubleValue == 312)
+        #expect((frame["width"] as? NSNumber)?.doubleValue == 365)
+        #expect(child["AXFrame"] as? String == "{{502, 312}, {365, 52}}")
+        #expect(child["AXLabel"] as? String == "Airplane Mode")
+        // The application's own frame is the whole display and stays.
+        #expect(moved["AXFrame"] as? String == "{{0, 0}, {669, 951}}")
+
+        let same = PhysicalSplitView.shifted(app, by: .zero)
+        #expect(((same["children"] as? [[String: Any]])?.first?["AXFrame"]) as? String == "{{20, 312}, {365, 52}}")
+    }
+
     @Test("A device with one built-in display names no display to the digitizer or the screenshot service")
     func singleDisplayDefaults() throws {
         let phone = try Self.iPhone("rot0", "portrait")

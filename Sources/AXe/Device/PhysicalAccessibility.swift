@@ -34,8 +34,16 @@ enum PhysicalAccessibility {
         let json: Data
         let roots: [AccessibilityElement]
         do {
-            json = try FBPhysicalAXTreeProjection.json(archive: archive.data, entries: projectionEntries(archive),
-                                                         forward: forward)
+            if let forward, display.isSecondaryBuiltIn {
+                // An iPhone Duo's inner screen can show a second app the pushed tree does not hold.
+                json = try FBPhysicalAXTreeProjection.read(archive: archive.data, entries: projectionEntries(archive),
+                                                           forward: forward) { root, reader in
+                    try PhysicalSplitView.merged(root: root, reader: reader, display: display)
+                }
+            } else {
+                json = try FBPhysicalAXTreeProjection.json(archive: archive.data, entries: projectionEntries(archive),
+                                                             forward: forward)
+            }
             roots = try JSONDecoder().decode([AccessibilityElement].self, from: json)
         } catch let failure as CLIOutputFailure {
             // A live lookup that timed out or did not match keeps its own code and message.
@@ -44,8 +52,9 @@ enum PhysicalAccessibility {
             try Task.checkCancellation()
             throw Self.unavailable
         }
-        guard roots.count == 1, roots[0].pid == archive.rootIdentity?.pid,
-              roots[0].children?.isEmpty == false else {
+        // The pushed application comes first; a second one in split view follows it.
+        guard let root = roots.first, root.pid == archive.rootIdentity?.pid,
+              root.children?.isEmpty == false else {
             throw unavailable
         }
         return PhysicalAccessibilitySnapshot(json: json, roots: roots, display: display)

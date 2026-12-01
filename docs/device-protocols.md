@@ -196,6 +196,29 @@ PID and object ID. The push has its own DTX identifier. The client sends one req
 A second YES on the same raw connection replayed the previous archive. NO closed that connection.
 For fresh reads, the broker replaces the raw DTX channel while keeping its RSD and HID connections.
 
+Other live requests, measured on an iPhone Duo on iOS 27.3, each answered in 30 to 80 ms:
+
+| Request | Type | Carries | Reply |
+| --- | --- | --- | --- |
+| Hit test | 6 | `parameters`: `point` (in the display's own upright points) and `displayId` | The element there; error 8 for a point outside the upright frame. Without `displayId` it tests the outer display |
+| Several attributes | 5 | An element and `parameters.attributes`, a list of attribute numbers | A dictionary keyed by attribute number; empty without the list |
+| An element's application | 2, attribute 41 | An element | Its application element |
+| An iOS attribute | 2, attribute 63 | An element and `parameters.parameter`, the iOS accessibility attribute's number | That attribute's value. Some numbers, 2042 among them, are never answered |
+
+The replies to types 5 and 6 carry the request type and no associated element, so AXe matches them
+as it does an AXPress reply: the one pending request on the channel, with the DTX acknowledgement
+of its identifier. A type 11 request sent this way made the device close the connection.
+
+SpringBoard's application element is reached by a hit test on something SpringBoard draws, then
+attribute 41. Through attribute 63 it answered 1102 with the application elements on screen (1109
+their process IDs, 1108 their bundle IDs), 1101 with the frontmost one, and 1521 with a card element
+for one application's scene: identifier `card:<bundle ID>:sceneID:<scene>`, frame the scene's
+rectangle in the display's upright points. With Settings left and Claude right the card was
+Settings'; with Claude left and X right, X having been used last, it was X's, while the pushed
+tree and 1101 stayed with the left app. A sweep of 1000 to 1700 and 3000 to 3090 found
+no card for a second application. An application answered 3052 with its windows, each the size of
+its pane at the origin.
+
 A physical AXPress uses request type 7, action 5 and client type 2. Its separate push reports
 associated request type 7, attribute 0 and a native Boolean, with a null associated translation.
 The broker permits this reply only for its single pending action on the exact admitted tree

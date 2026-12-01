@@ -819,6 +819,25 @@ Verification:
 
 Known limits: Safari sheet Close and page menu are reached by coordinates; text that only has a click handler has no row; a selection does not survive to the next key command; a web page in landscape is not read (`unsupportedRotation`); two web views sharing one WebContent process list only the first; physical devices are not supported.
 
+## Phase 16: iPhone Duo on a device, split view and `axe split-view` (1 December)
+
+Started from a report that AXe failed on a physical iPhone Duo with its inner screen open. The owner then asked for full Duo support on device and simulator: split view read on both, a command that arranges split view, iPad as well, every input command checked on the inner and outer screens and in split view, end-to-end suites for it, an evidence document, and a look at device recording speed. Facts measured on the device are in `docs/device-support.md` and `docs/device-protocols.md`.
+
+How split view works, from the owner (1 December): landscape only on the Duo, always split down the middle. Enter it with the home gesture from the bottom edge: up to the centre, hold, then across to the left or right edge and release; the other pane shows the home screen and takes the next app launched. Swipe up from the bottom centre of a pane to send that pane home. Drag a pane across to swap the two. Drag the centre bar all the way to one side to make the other app full screen again. Hold the centre bar to join the two apps: they then go home together and come back together. The iPad does the same with more split positions.
+
+- [x] S1. A physical Duo's inner screen: screenshots, video, reads and input follow the active display (`0eaec07c3`). Checked on the device open and closed
+- [x] S2. Split view read on a physical Duo: both apps in the tree, each at its on-screen position. Checked on the device with Settings and Claude, either way round, and with Claude beside X showing a web page: `describe-ui` lists both, `tap --label` worked in each pane, `describe-ui --point` found the right-pane element. v2.2.0 on the same screens listed the left app only. Two wrong assumptions were found by changing the layout and fixed: the pane card is not always the left app's, and an app's web content is another process
+- [ ] S3. Split view read on the Duo simulator: the same two gaps exist there (only the left app in the tree; a point lookup over the right pane returns pane-relative frames)
+- [ ] S4. `axe split-view left|right`, `home left|right`, `swap` and a way back to one app, on the Duo simulator, with the device route sending the same strokes
+- [ ] S5. Joined panes (centre bar held): reads and input checked
+- [ ] S6. `gesture swipe-from-bottom-edge` in landscape on the Duo: it did not go home on the simulator's inner screen, and the device route refuses it in that orientation
+- [ ] S7. iPad: split view read and `axe split-view` on the iPad simulator
+- [ ] S8. Every input command checked on the Duo simulator's outer screen, inner screen, and in split view in each pane: tap, touch, type, key, swipe, drag, draw, gesture
+- [ ] S9. End-to-end suites for split view and the Duo's screens
+- [ ] S10. Evidence document for S1 to S9
+- [ ] S11. Device recording speed: `record-video` on a device is built from screenshots (about 2.6 fps on a phone screen, 1.2 fps on the Duo's inner screen); the native stream gave about 50 fps
+- [ ] S12. Re-check S2 and S4 on the physical Duo, and S7 on a physical iPad, when one is connected and unlocked
+
 ## Open items for the owner
 
 - Whether to report the Reminders defect to Apple; the log extracts in `e2e-results/benchmark-reminders/root-cause/` are enough for a report. The benchmark now works around it (Phase 13).

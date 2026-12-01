@@ -68,7 +68,9 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
     func request(_ secureArchive: Data, matching identity: DeviceAXRequestIdentity,
                  timeout: TimeInterval, expectedSequence: UInt64? = nil) throws -> Data {
         try Self.validateTimeout(timeout)
-        guard identity.pid > 0, identity.objectID != 0, [2, 3, 5, 7].contains(identity.requestType),
+        // A hit test names a point and no element; every other request names its element.
+        guard identity.requestType == 6 ? identity.pid == 0 && identity.objectID == 0
+                  : identity.pid > 0 && identity.objectID != 0 && [2, 3, 5, 7].contains(identity.requestType),
               identity.requestType != 7 || expectedSequence != nil,
               secureArchive.count <= 32 * 1024, secureArchive.starts(with: "bplist00".utf8) else {
             throw CLIOutputFailure(code: "invalidAccessibilityRequest", message: "The live accessibility request has no supported target or archive.")

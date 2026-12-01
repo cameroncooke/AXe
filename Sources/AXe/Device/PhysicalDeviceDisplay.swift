@@ -31,6 +31,9 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     /// The active display's `uniqueId` on a device with several built-in displays, which a screenshot
     /// request must name; nil on every other device, where the request names no display.
     let screenshotDisplayUniqueID: String?
+    /// True when this is the active display of a device with several built-in displays and not its primary
+    /// one: an iPhone Duo's inner screen, the only one that shows two apps side by side.
+    let isSecondaryBuiltIn: Bool
 
     var width: Double {
         get throws { try resolvedOrientation().isLandscape ? portraitHeight : portraitWidth }
@@ -63,10 +66,12 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
             }
             hidTarget = UInt64(id)
             screenshotDisplayUniqueID = unique
+            isSecondaryBuiltIn = selected[0]["primary"] != .bool(true)
         } else {
             selected = builtIn.filter { $0["primary"] == .bool(true) }
             hidTarget = 0
             screenshotDisplayUniqueID = nil
+            isSecondaryBuiltIn = false
         }
         guard output?["current"] == .bool(true),
               selected.count == 1, let display = selected.first,
@@ -118,6 +123,31 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
         let portrait = OrientationCoordinateMath.translateToPhysical(x: x, y: y, orientation: orientation,
             portraitWidth: portraitWidth, portraitHeight: portraitHeight)
         return .dictionary(["x": .double(portrait.x / portraitWidth), "y": .double(portrait.y / portraitHeight)])
+    }
+
+    /// A point of the current interface in the display's own upright points, which a device hit test takes.
+    func nativePoint(_ point: CGPoint) throws -> CGPoint {
+        let native = OrientationCoordinateMath.translateToPhysical(x: Double(point.x), y: Double(point.y),
+            orientation: try resolvedOrientation(), portraitWidth: portraitWidth, portraitHeight: portraitHeight)
+        return CGPoint(x: native.x, y: native.y)
+    }
+
+    /// A frame in the display's own upright points, as SpringBoard reports its own elements, in the
+    /// current interface's coordinates.
+    func interfaceRect(fromNative rect: CGRect) throws -> CGRect {
+        let orientation = try resolvedOrientation()
+        func interface(_ x: Double, _ y: Double) -> CGPoint {
+            switch orientation {
+            case .portrait: CGPoint(x: x, y: y)
+            case .portraitUpsideDown: CGPoint(x: portraitWidth - x, y: portraitHeight - y)
+            case .landscape: CGPoint(x: portraitHeight - y, y: x)
+            case .landscapeFlipped: CGPoint(x: y, y: portraitWidth - x)
+            }
+        }
+        let first = interface(Double(rect.minX), Double(rect.minY))
+        let second = interface(Double(rect.maxX), Double(rect.maxY))
+        return CGRect(x: min(first.x, second.x), y: min(first.y, second.y),
+                      width: abs(first.x - second.x), height: abs(first.y - second.y))
     }
 
     func wireEdge(_ edge: PhysicalTouchEdge) throws -> UInt64 {
