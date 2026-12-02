@@ -159,7 +159,8 @@ enum PlaygroundMediaAssertions {
         let tracks = try await asset.loadTracks(withMediaType: .video)
         let track = try #require(tracks.first)
         try #require(tracks.count == 1)
-        let compressedTimes = try compressedPresentationTimes(asset: asset, track: track, expectedFrames: expectedFrames)
+        let compressedTimes = try compressedPresentationTimes(asset: asset, track: track, expectedFrames: expectedFrames,
+                                                              edits: try await track.load(.segments))
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track,
             outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
@@ -240,8 +241,16 @@ enum PlaygroundMediaAssertions {
         }
     }
 
-    private static func compressedPresentationTimes(asset: AVAsset, track: AVAssetTrack,
-                                                    expectedFrames: Int) throws -> [CMTime] {
+    /// When each compressed sample is shown, on the track's own clock, in the order shown.
+    ///
+    /// A sample read as stored carries the time it was stored at, and a decoded frame the time the
+    /// track shows it at. The two differ in a movie whose encoder reordered frames: the writer stores
+    /// every sample later by the reorder delay and gives the track an edit that takes the delay off
+    /// again. Measured on a 10 FPS recording: samples stored from 135/600, an edit from 135/600 to 0,
+    /// frames decoded from 0. With the recorder's settings the encoder reorders at 3 FPS and above, and
+    /// not at 2 FPS.
+    private static func compressedPresentationTimes(asset: AVAsset, track: AVAssetTrack, expectedFrames: Int,
+                                                    edits: [AVAssetTrackSegment]) throws -> [CMTime] {
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
         output.alwaysCopiesSampleData = false
@@ -254,7 +263,13 @@ enum PlaygroundMediaAssertions {
             try #require(CMSampleBufferIsValid(sample) && CMSampleBufferDataIsReady(sample))
             let count = CMSampleBufferGetNumSamples(sample)
             try #require(count >= 0 && count <= expectedFrames - times.count)
-            for index in 0..<count { times.append(try presentationTime(sample, at: index)) }
+            for index in 0..<count {
+                let stored = try presentationTime(sample, at: index)
+                let edit = try #require(edits.first { !$0.isEmpty && $0.timeMapping.source.containsTime(stored) }?.timeMapping,
+                    "A compressed sample stored at \(stored.value)/\(stored.timescale) is in no edit of its track.")
+                try #require(CMTimeCompare(edit.source.duration, edit.target.duration) == 0, "An edit changes the movie's speed.")
+                times.append(CMTimeAdd(edit.target.start, CMTimeSubtract(stored, edit.source.start)))
+            }
         }
         try #require(reader.status == .completed, "Compressed sample read failed: \(reader.error?.localizedDescription ?? "unknown")")
         try #require(times.count == expectedFrames && times.count >= 2)
