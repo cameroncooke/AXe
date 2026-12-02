@@ -33,7 +33,7 @@ struct PlaygroundDuoHardwareTests {
         }
     }
 
-    @Test("Selected Lock shows the clock and changes the backlight state")
+    @Test("Selected Lock shows the locked screen and changes the backlight state")
     func selectedLock() async throws {
         try await hardwareScreen {
             let check = try await HardwareAcceptanceSession()
@@ -42,7 +42,7 @@ struct PlaygroundDuoHardwareTests {
                 "--expected-boot", check.controls.catalogue.bootIdentity])
             try receipt.requireComplete(kind: "lock", events: 2, controls: check.controls)
             _ = try await check.waitForBacklight("inactiveOn")
-            _ = try await check.waitForClock()
+            _ = try await check.waitForLockScreen(.dimmed)
             try await check.returnToSameApp()
             try await check.controls.freshTap()
         }
@@ -56,13 +56,13 @@ struct PlaygroundDuoHardwareTests {
                 "--expected-boot", check.controls.catalogue.bootIdentity])
             try lock.requireComplete(kind: "side-button", events: 2, controls: check.controls)
             _ = try await check.waitForBacklight("inactiveOn")
-            let dimClock = try await check.waitForClock()
-            let clockOwner = try #require(dimClock.pid)
+            let locked = try await check.waitForLockScreen(.dimmed)
+            let clockOwner = try #require(locked.pid)
             let wake = try await check.selected(["button", "side-button", "--duration", "0.2",
                 "--expected-boot", check.controls.catalogue.bootIdentity])
             try wake.requireComplete(kind: "side-button", events: 2, controls: check.controls)
             _ = try await check.waitForBacklight("activeOn")
-            _ = try await check.waitForClock(expectedOwner: clockOwner, requireOpenPrompt: false)
+            _ = try await check.waitForLockScreen(.lit, expectedOwner: clockOwner)
             try await check.returnToSameApp()
             try await check.controls.freshTap()
         }
@@ -84,6 +84,12 @@ struct PlaygroundDuoHardwareTests {
                 receipt = try await check.selected(["button", "apple-pay", "--expected-boot", check.controls.catalogue.bootIdentity])
             }
             try receipt.requireComplete(kind: "apple-pay", events: 4, controls: check.controls)
+            // With no payment UI the double press locks the simulator about 0.6 s after the command
+            // returns. Returning to the app reads the display once, and a read during that change sent
+            // its wake press into it, which stopped the press. Let the lock finish first, as the Lock
+            // check does; a runtime that does not lock here goes on after the waits.
+            _ = try? await check.waitForBacklight("inactiveOn")
+            _ = try? await check.waitForLockScreen(.dimmed)
             try await check.returnToSameApp()
             try await check.controls.freshTap()
         }
@@ -214,7 +220,8 @@ struct HardwareAcceptanceSession {
                 if node.identifier == "SBCoverSheetWindow" {
                     covers.append("pid=\(node.pid.map(String.init) ?? "nil") enabled=\(node.enabled.map(String.init) ?? "nil") "
                         + "frame=\(node.frame.map { "\($0.x),\($0.y),\($0.width)x\($0.height)" } ?? "nil") "
-                        + "date=\(node.find { $0.identifier == "lockscreen-date-view" } != nil)")
+                        + "date=\(node.find { $0.identifier == "lockscreen-date-view" } != nil) "
+                        + "prompt=\(lockPrompt(in: roots, cover: node) != nil)")
                 }
                 return false
             }
@@ -254,35 +261,61 @@ struct HardwareAcceptanceSession {
         throw TestError.unexpectedState("The display backlight did not become " + expected + ".")
     }
 
-    fileprivate func waitForClock(expectedOwner: Int32? = nil,
-                                  requireOpenPrompt: Bool = true) async throws -> HardwareSystemNode {
+    /// What a read of the lock screen must hold. iOS 27.3 leaves the date view out of the tree while
+    /// the display is dimmed, though the clock stays on screen, and leaves the unlock prompt out once
+    /// the display is lit; iOS 27.2 gave both in both states. A cover sheet pulled down over an
+    /// unlocked device has the date view and no prompt, so the prompt is what says the device is locked.
+    fileprivate enum LockScreenProof: String {
+        /// Locked with the display dimmed: the cover window and the unlock prompt.
+        case dimmed
+        /// The display lit again: the cover window and its date view.
+        case lit
+    }
+
+    /// A read that starts just before the deadline still gets this long, so a failure reports what
+    /// the read held and not a command that was cut short.
+    private static let lastReadSeconds: TimeInterval = 5
+
+    /// The enabled "Swipe up to open" or "Swipe up to unlock" element of the cover's owner, inside the cover.
+    fileprivate func lockPrompt(in roots: [HardwareSystemNode], cover: HardwareSystemNode) -> HardwareSystemNode? {
+        guard let owner = cover.pid, let coverFrame = cover.frame else { return nil }
+        let application = roots.first { root in root.type == "Application" && root.pid == owner }
+        return application?.find { node in
+            guard node.enabled == true && node.pid == owner,
+                  ["Swipe up to open", "Swipe up to unlock"].contains(node.AXLabel ?? ""),
+                  let frame = node.frame else { return false }
+            let finite = [frame.x, frame.y, frame.width, frame.height].allSatisfy(\.isFinite)
+            return finite && frame.width > 0 && frame.height > 0
+                && frame.x >= coverFrame.x && frame.y >= coverFrame.y
+                && frame.x + frame.width <= coverFrame.x + coverFrame.width
+                && frame.y + frame.height <= coverFrame.y + coverFrame.height
+        }
+    }
+
+    fileprivate func waitForLockScreen(_ proof: LockScreenProof,
+                                       expectedOwner: Int32? = nil) async throws -> HardwareSystemNode {
         let deadline = ProcessInfo.processInfo.systemUptime + 10
         var lastObserved = "No system tree was read."
         while ProcessInfo.processInfo.systemUptime < deadline {
             let readStarted = ProcessInfo.processInfo.systemUptime
-            let roots = try await systemTree(timeout: deadline - ProcessInfo.processInfo.systemUptime)
+            let roots = try await systemTree(timeout: max(Self.lastReadSeconds, deadline - readStarted))
             lastObserved = coverSummary(roots, readSeconds: ProcessInfo.processInfo.systemUptime - readStarted)
+            // A read that ends after the deadline is reported and never accepted.
             if ProcessInfo.processInfo.systemUptime < deadline,
                let cover = try systemWindow("SBCoverSheetWindow", in: roots),
                let owner = cover.pid, owner != controls.pid,
                expectedOwner == nil || owner == expectedOwner {
-                let date = cover.find { $0.identifier == "lockscreen-date-view" && $0.enabled == true && $0.pid == owner }
-                let application = roots.first { root in root.type == "Application" && root.pid == owner }
-                let prompt = application?.find { node in
-                    guard node.enabled == true && node.pid == owner,
-                          ["Swipe up to open", "Swipe up to unlock"].contains(node.AXLabel ?? ""),
-                          let frame = node.frame, let coverFrame = cover.frame else { return false }
-                    let finite = [frame.x, frame.y, frame.width, frame.height].allSatisfy(\.isFinite)
-                    return finite && frame.width > 0 && frame.height > 0
-                        && frame.x >= coverFrame.x && frame.y >= coverFrame.y
-                        && frame.x + frame.width <= coverFrame.x + coverFrame.width
-                        && frame.y + frame.height <= coverFrame.y + coverFrame.height
+                switch proof {
+                case .dimmed:
+                    if lockPrompt(in: roots, cover: cover) != nil { return cover }
+                case .lit:
+                    let date = cover.find { $0.identifier == "lockscreen-date-view" && $0.enabled == true && $0.pid == owner }
+                    if date != nil { return cover }
                 }
-                if date != nil && (!requireOpenPrompt || prompt != nil) { return cover }
             }
             try await pause(until: deadline)
         }
-        throw TestError.unexpectedState("No matching real cover window and date were observed. Last read: \(lastObserved)")
+        throw TestError.unexpectedState("The \(proof.rawValue) lock screen was not observed. Last read: \(lastObserved)")
     }
 
     func returnToSameApp() async throws {
