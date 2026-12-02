@@ -477,10 +477,13 @@ struct Tap: PhysicalDeviceCommand {
                 // frontmost one and was refused for a control in the right half of split view.
                 let logger = AxeLogger()
                 try await performGlobalSetup(logger: logger)
-                if let elementID, let match = try? await AccessibilityPoller.resolveElementWithPolling(
-                    query: .id(elementID), simulatorUDID: simulatorUDID, waitTimeout: 0, pollInterval: 0.25,
-                    elementType: nil, logger: logger), let pid = match.applicationPID, pid > 0 {
-                    owned.selectedAX.expectedPID = pid
+                // A selector that matches nothing, or matches in both halves, fails here as it does for a
+                // plain tap; it is not left for the frontmost app to answer.
+                if let elementID {
+                    let match = try await AccessibilityPoller.resolveElementWithPolling(
+                        query: .id(elementID), simulatorUDID: simulatorUDID, waitTimeout: 0, pollInterval: 0.25,
+                        elementType: nil, logger: logger)
+                    if let pid = match.applicationPID, pid > 0 { owned.selectedAX.expectedPID = pid }
                 }
             }
             try SelectedHIDBroker.printResponse(SelectedHIDBroker.send(owned.selectedRequest(), simulatorUDID: simulatorUDID),

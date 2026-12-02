@@ -185,13 +185,10 @@ struct PhysicalSlider {
         let tree = try await device.agentTree(pid: application.pid, everyApplication: false)
         guard tree.display == display else { throw Failure("The display changed while the slider was held") }
         let roots = try PhysicalAgentTree.roots(json: tree.json)
-        guard let identity = slider.nativeIdentity, let root = roots.first(where: { $0.pid == application.pid }) else { return nil }
-        func find(_ node: FBSimulatorAXNode) -> FBSimulatorAXNode? {
-            if node.nativeIdentity == identity { return node }
-            for child in node.children { if let found = find(child) { return found } }
-            return nil
-        }
-        guard let now = find(root), now.type == slider.type, now.frame == slider.frame,
+        guard let root = roots.first(where: { $0.pid == application.pid }) else { return nil }
+        // By its identity, or by what it says of itself at its place: a label beside the slider that
+        // shows its value changes with the drag, and with it the name the identity is made from.
+        guard let now = PhysicalAgentTree.again(slider, in: root), now.type == slider.type, now.frame == slider.frame,
               now.enabled != false, now.hidden != true else {
             throw Failure("The slider moved, was disabled or left the screen during the drag")
         }
@@ -211,10 +208,21 @@ struct PhysicalSlider {
     /// from a new read: it is the one reported.
     private func settled(after previous: Double?, final: Bool) async throws -> Double? {
         if readsWhole.value || final {
-            let whole = try await fresh()
-            // The read above left a tree to ask; the place is checked on it.
-            if case .notTheSlider = try await place() { throw Failure("Another element came over the slider during the drag") }
-            return whole
+            var whole = try await fresh()
+            // The read above left a tree to ask; the place is checked on it. A device that has
+            // withdrawn that tree already is read and asked once more. With the finger still down, no
+            // answer is no permission: more input would follow an unchecked place. Once it has lifted
+            // nothing follows, and the value from the read stands.
+            var place = try await place()
+            if place == nil {
+                whole = try await fresh()
+                place = try await self.place()
+            }
+            switch place {
+            case .notTheSlider: throw Failure("Another element came over the slider during the drag")
+            case nil where !final: throw Failure("The device could not say what is at the slider during the drag")
+            default: return whole
+            }
         }
         var seen: Double?? = nil
         for attempt in 1...3 {

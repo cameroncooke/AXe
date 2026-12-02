@@ -186,17 +186,29 @@ final class SliderFrameDragOperation {
     /// Whether the element a lookup at the press point answered with is where the slider's contact may
     /// go down: the slider itself, or a part of it such as its knob. A part lies on the slider: its
     /// frame holds the point and stays within the slider's frame, widened by half the slider's
-    /// thickness for a knob that is larger than its track. Anything else at the point, a sheet or
-    /// another control over the slider, is not the slider.
-    nonisolated static func pressLandsOnSlider(hitFrame: CGRect, hitIsSlider: Bool, slider: CGRect, point: CGPoint) -> Bool {
+    /// thickness, or by 22 points when that is more, for a knob that is larger than its track (a 28
+    /// point knob on a 4 point track). A part is also nothing a touch would work by itself: a button,
+    /// a link, a switch or a field that sits on the slider is another control, however small, and gets
+    /// no touch meant for the knob. Anything else at the point, a sheet or another control over the
+    /// slider, is not the slider.
+    nonisolated static func pressLandsOnSlider(hitFrame: CGRect, hitIsSlider: Bool, hitType: String? = nil,
+                                               slider: CGRect, point: CGPoint) -> Bool {
         guard [hitFrame.minX, hitFrame.minY, hitFrame.width, hitFrame.height].allSatisfy(\.isFinite),
               hitFrame.width > 0, hitFrame.height > 0, slider.width > 0, slider.height > 0,
               hitFrame.insetBy(dx: -0.5, dy: -0.5).contains(point), slider.contains(point) else { return false }
         if hitIsSlider { return abs(hitFrame.minX - slider.minX) < 0.5 && abs(hitFrame.minY - slider.minY) < 0.5
             && abs(hitFrame.width - slider.width) < 0.5 && abs(hitFrame.height - slider.height) < 0.5 }
-        let margin = min(slider.width, slider.height) / 2
+        if let hitType, controlsOfTheirOwn.contains(hitType) { return false }
+        let margin = max(min(slider.width, slider.height) / 2, 22)
         return slider.insetBy(dx: -margin, dy: -margin).contains(hitFrame)
     }
+
+    /// Element types that take a touch for themselves.
+    nonisolated static let controlsOfTheirOwn: Set<String> = [
+        "Button", "Link", "CheckBox", "Switch", "Toggle", "RadioButton", "TextField", "SecureTextField", "SearchField",
+        "TextArea", "TextView", "PopUpButton", "MenuButton", "MenuItem", "ComboBox", "Stepper", "Incrementor",
+        "SegmentedControl", "Tab", "Key", "Cell", "Picker", "PickerWheel", "DatePicker", "ColorWell",
+    ]
 
     /// A live lookup at the press point, in the slider's own app. The tree read says the slider is
     /// enabled and visible in its app; it does not say what is on top of it. Another window over the
@@ -222,7 +234,7 @@ final class SliderFrameDragOperation {
                 : "Something else is over the slider: what answers at its knob is not the slider's app, so no touch was sent")
         }
         guard hit.pid == target.expectedPID, let hitFrame = hit.frame,
-              Self.pressLandsOnSlider(hitFrame: hitFrame, hitIsSlider: matches(hit), slider: frame, point: point) else {
+              Self.pressLandsOnSlider(hitFrame: hitFrame, hitIsSlider: matches(hit), hitType: hit.type, slider: frame, point: point) else {
             throw refuse("Something else is over the slider: the element at its knob is not the slider or a part of it, so no touch was sent")
         }
         try check()

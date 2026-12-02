@@ -16,12 +16,18 @@ import Foundation
 /// the next row's "Delete" button at the same place with the same label, and the visible fingerprint,
 /// which leaves ordinary text out, does not change: named by its label alone, the old ref would act on
 /// the new row. Named with its row's title, the old ref's button is found where its row went, or not
-/// at all. Controls that still share a name are told apart by their place on screen, so such a ref
-/// holds only for the screen it was captured on.
+/// at all. Controls that still share a name are told apart by their place on screen, and their names
+/// take in every piece of text the app shows: cards whose titles sit further from their buttons than
+/// a row would scroll to the same places with the same labels, and only the titles say so. Such a ref
+/// holds for the screen it was captured on and ends when any of its text changes.
 ///
 /// This is a judgement from geometry, since a device's tree does not say which text belongs to which
-/// control. A control whose only telling text is neither in its row nor above it is not protected by
-/// it; nor is a simulator's ref against a list that reuses its cells.
+/// control. A control that is the only one of its name on screen, with no text in its row or directly
+/// above it, is not protected by it; nor is a simulator's ref against a list that reuses its cells.
+///
+/// An identity is for finding a ref's element in a later read. Within one action the element is also
+/// known by what it says of itself and where it is (`same`): a slider beside a label that shows its
+/// value has a new name after its own drag, and is still the slider at that place.
 enum PhysicalAgentTree {
     /// The applications of a device read, each element with its identity.
     /// `scrollAreas` is false for a plain read, which keeps the tree's own shape.
@@ -36,7 +42,9 @@ enum PhysicalAgentTree {
             var names: [String: Int] = [:]
             count(whole, texts: texts, into: &names)
             var seen: [String: Int] = [:]
-            return withIdentity(whole, pid: (application["pid"] as? NSNumber)?.int32Value ?? 0, texts: texts, counts: names, seen: &seen)
+            let everyText = texts.map(\.label).joined(separator: "\u{1f}")
+            return withIdentity(whole, pid: (application["pid"] as? NSNumber)?.int32Value ?? 0, texts: texts, everyText: everyText,
+                                counts: names, seen: &seen)
         }
         return try JSONDecoder().decode([FBSimulatorAXNode].self, from: JSONSerialization.data(withJSONObject: named))
     }
@@ -90,13 +98,15 @@ enum PhysicalAgentTree {
     }
 
     private static func withIdentity(_ element: [String: Any], pid inherited: Int32, texts: [(label: String, frame: CGRect)],
-                                     counts: [String: Int], seen: inout [String: Int]) -> [String: Any] {
+                                     everyText: String, counts: [String: Int], seen: inout [String: Int]) -> [String: Any] {
         var element = element
         let pid = (element["pid"] as? NSNumber)?.int32Value ?? inherited
         var name = name(element, texts: texts)
         if counts[name, default: 0] > 1, let frame = frame(element) {
-            // Still one of several: its place on screen tells it from the others, for this screen only.
+            // Still one of several: its place on screen tells it from the others, for this screen only,
+            // and "this screen" is every piece of text on it.
             name += "\u{1e}at\u{1e}" + [frame.minX, frame.minY, frame.width, frame.height].map { String(format: "%.1f", $0) }.joined(separator: ",")
+            if element["type"] as? String != "StaticText" { name += "\u{1e}among\u{1e}" + everyText }
         }
         let occurrence = seen[name, default: 0]
         seen[name] = occurrence + 1
@@ -105,10 +115,30 @@ enum PhysicalAgentTree {
         }
         if let children = element["children"] as? [[String: Any]] {
             var named: [[String: Any]] = []
-            for child in children { named.append(withIdentity(child, pid: pid, texts: texts, counts: counts, seen: &seen)) }
+            for child in children {
+                named.append(withIdentity(child, pid: pid, texts: texts, everyText: everyText, counts: counts, seen: &seen))
+            }
             element["children"] = named
         }
         return element
+    }
+
+    /// Whether two elements of two reads are one element by what each says of itself: its type, process,
+    /// identifier, label and place. For the reads of a single action, where the text beside a control
+    /// may be changed by the action itself.
+    static func same(_ one: FBSimulatorAXNode, _ other: FBSimulatorAXNode) -> Bool {
+        one.type == other.type && one.pid == other.pid && one.identifier == other.identifier
+            && one.label == other.label && one.frame != nil && one.frame == other.frame
+    }
+
+    /// The element of a later read of the same action: the one with its identity, or failing that the
+    /// only one that is the `same`.
+    static func again(_ element: FBSimulatorAXNode, in root: FBSimulatorAXNode) -> FBSimulatorAXNode? {
+        func all(_ node: FBSimulatorAXNode) -> [FBSimulatorAXNode] { [node] + node.children.flatMap(all) }
+        let nodes = all(root)
+        if let identity = element.nativeIdentity, let found = nodes.first(where: { $0.nativeIdentity == identity }) { return found }
+        let alike = nodes.filter { same($0, element) }
+        return alike.count == 1 ? alike[0] : nil
     }
 
     /// A positive number for an element's name and which of the elements with that name it is: FNV-1a.

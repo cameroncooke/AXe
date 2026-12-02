@@ -31,5 +31,17 @@ struct SliderFrameDragPressTests {
         #expect(!lands(knob, at: CGPoint(x: 214.5, y: 960)))
         #expect(!lands(CGRect(x: 198, y: 985.5, width: 0, height: 32.5)))
         #expect(!lands(CGRect(x: CGFloat.nan, y: 985.5, width: 32.5, height: 32.5)))
+        // A small button that sits on the knob is a control of its own, not a part of the slider.
+        let button = CGRect(x: 202, y: 989, width: 24, height: 24)
+        #expect(SliderFrameDragOperation.pressLandsOnSlider(hitFrame: button, hitIsSlider: false, hitType: "GenericElement",
+                                                            slider: slider, point: press))
+        for type in ["Button", "Link", "CheckBox", "TextField"] {
+            #expect(!SliderFrameDragOperation.pressLandsOnSlider(hitFrame: button, hitIsSlider: false, hitType: type,
+                                                                 slider: slider, point: press))
+        }
+        // A 28 point knob on a track reported 4 points thick.
+        let track = CGRect(x: 100, y: 300, width: 200, height: 4)
+        #expect(SliderFrameDragOperation.pressLandsOnSlider(hitFrame: CGRect(x: 136, y: 288, width: 28, height: 28), hitIsSlider: false,
+                                                            hitType: "Image", slider: track, point: CGPoint(x: 150, y: 302)))
     }
 }

@@ -75,6 +75,50 @@ struct PhysicalAgentTreeTests {
         #expect(try Self.deletes(Self.list(["A", "B"], buttonFirst: buttonFirst)).map(\.nativeIdentity) == before.map(\.nativeIdentity))
     }
 
+    @Test("Cards whose titles are further off than a row scroll without handing on a button's identity")
+    func scrolledCards() throws {
+        // Each card: a title, a gap of 20 points, then an unlabelled Delete button. No text is in the
+        // button's row or directly above it, so the buttons are told apart by place, on this screen only.
+        func cards(_ titles: [String]) throws -> [FBSimulatorAXNode] {
+            var elements: [String] = []
+            for (index, title) in titles.enumerated() {
+                let y = 100 + index * 200
+                elements.append(#"{"type":"StaticText","AXLabel":"\#(title)","pid":7,"frame":{"x":20,"y":\#(y),"width":200,"height":20},"children":[]}"#)
+                elements.append(#"{"type":"Button","AXLabel":"Delete","pid":7,"enabled":true,"frame":{"x":20,"y":\#(y + 40),"width":80,"height":44},"children":[]}"#)
+            }
+            return try Self.deletes(#"[{"type":"Application","AXLabel":"Cards","pid":7,"frame":{"x":0,"y":0,"width":402,"height":874},"children":[\#(elements.joined(separator: ","))]}]"#)
+        }
+        let before = try cards(["A", "B"]), after = try cards(["B", "C"])
+        #expect(before[0].frame == after[0].frame)
+        #expect(Set(before.map(\.nativeIdentity)).isDisjoint(with: Set(after.map(\.nativeIdentity))))
+        #expect(try cards(["A", "B"]).map(\.nativeIdentity) == before.map(\.nativeIdentity))
+    }
+
+    @Test("Within an action an element is found again after the text beside it changed")
+    func sameElement() throws {
+        func screen(_ percent: String) throws -> FBSimulatorAXNode {
+            try PhysicalAgentTree.roots(json: Data(#"""
+            [{"type":"Application","AXLabel":"Volume","pid":7,"frame":{"x":0,"y":0,"width":402,"height":874},"children":[
+              {"type":"StaticText","AXLabel":"\#(percent)","pid":7,"frame":{"x":320,"y":110,"width":60,"height":20},"children":[]},
+              {"type":"Slider","AXUniqueId":"volume","AXLabel":"Volume","pid":7,"frame":{"x":20,"y":100,"width":280,"height":40},"children":[]}]}]
+            """#.utf8))[0]
+        }
+        func slider(_ root: FBSimulatorAXNode) -> FBSimulatorAXNode {
+            func all(_ node: FBSimulatorAXNode) -> [FBSimulatorAXNode] { [node] + node.children.flatMap(all) }
+            return all(root).first { $0.type == "Slider" }!
+        }
+        let before = try screen("25%"), after = try screen("75%")
+        // The drag changed the label beside the slider, and with it the slider's identity.
+        #expect(slider(before).nativeIdentity != slider(after).nativeIdentity)
+        #expect(PhysicalAgentTree.again(slider(before), in: after)?.label == "Volume")
+        // Moved, it is not the same element; nor is one of two that are alike.
+        let moved = try PhysicalAgentTree.roots(json: Data(#"""
+        [{"type":"Application","AXLabel":"Volume","pid":7,"frame":{"x":0,"y":0,"width":402,"height":874},"children":[
+          {"type":"Slider","AXUniqueId":"volume","AXLabel":"Volume","pid":7,"frame":{"x":20,"y":300,"width":280,"height":40},"children":[]}]}]
+        """#.utf8))[0]
+        #expect(PhysicalAgentTree.again(slider(before), in: moved) == nil)
+    }
+
     @Test("Controls with nothing to tell them apart are named by their place")
     func twins() throws {
         let twins = try PhysicalAgentTree.roots(json: Data(#"""

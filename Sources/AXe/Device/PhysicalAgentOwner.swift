@@ -278,8 +278,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             let after = try? await read(pid: screen.pid, context: &ignored)
             let now = after.flatMap { try? $0.snapshot().match(target: .semantic(kind: .id, value: identifier, elementType: nil)) }
             // The same control (type, process, place) with the other of its two values, and nothing less.
-            guard let now, now.type == node.type, now.pid == node.pid, now.frame == node.frame,
-                  after?.context == screen.context,
+            guard let now, PhysicalAgentTree.same(now, node), after?.context == screen.context,
                   let before = Self.boolean(node.value), let value = Self.boolean(now.value), before != value else {
                 return pressed(request, failure, node: node, screen: screen)
             }
@@ -444,7 +443,8 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             guard node.focused == true, node.enabled != false, node.hidden != true, node.pid == pid, let frame = node.frame else {
                 throw AgentModeFailure("fieldNotFocused", "The text field no longer has the keyboard's focus, so no key was sent. Tap the field, then type from the capture in that reply.")
             }
-            field = Field(frame: frame, identifier: node.identifier, type: node.type, identity: node.nativeIdentity, display: screen.display)
+            field = Field(frame: frame, identifier: node.identifier, type: node.type, identity: node.nativeIdentity, display: screen.display,
+                          label: .some(node.label))
             measured = screen.context
             result.initialTarget = node
             result.lastValidatedTarget = node
@@ -480,6 +480,8 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         let type: String?
         let identity: FBSimulatorAXNativeIdentity?
         let display: PhysicalDeviceDisplay
+        /// The field's label when it was admitted, when that is known.
+        var label: String?? = nil
     }
 
     /// The admitted field, when the device finds it at its place with the keyboard's focus, on the
@@ -584,14 +586,17 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         let again = try await read(pid: pid, context: &ignored)
         guard again.context == expected else { throw lost }
         let current: FBSimulatorAXNode?
-        if let identity = field.identity {
-            current = Self.find(identity, in: again.application)
+        if let identity = field.identity, let found = Self.find(identity, in: again.application) {
+            current = found
         } else {
-            // A field chosen by its ID or label carries no identity: the one focused field of its type
-            // and identifier, at a frame of its size, is it.
-            let fields = Self.all(in: again.application).filter {
-                $0.type == field.type && $0.identifier == field.identifier && $0.focused == true
-                    && abs(($0.frame?.width ?? 0) - field.frame.width) < 1
+            // A field chosen by its ID or label carries no identity, and a field beside a counter of
+            // its characters has a new one after every key: the one focused field of its type and
+            // identifier, at a frame of its size, is it.
+            let fields = Self.all(in: again.application).filter { node in
+                guard node.type == field.type, node.identifier == field.identifier, node.focused == true,
+                      abs((node.frame?.width ?? 0) - field.frame.width) < 1 else { return false }
+                if case let .some(label) = field.label { return node.label == label }
+                return true
             }
             current = fields.count == 1 ? fields[0] : nil
         }

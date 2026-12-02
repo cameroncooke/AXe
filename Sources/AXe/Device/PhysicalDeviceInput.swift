@@ -146,6 +146,7 @@ struct PhysicalDeviceInput: Sendable {
                 guard let again = try? await readAccessibility(), again.display == snapshot.display else { throw unconfirmed }
                 let after = find(again.roots)
                 guard after.count == 1, let now = after.first, now.type == "CheckBox", now.pid == match.pid,
+                      now.AXLabel == match.AXLabel,
                       let place = now.frame, place.x == frame.x, place.y == frame.y,
                       place.width == frame.width, place.height == frame.height,
                       let before = match.normalizedValue, let value = now.normalizedValue, value != before,
