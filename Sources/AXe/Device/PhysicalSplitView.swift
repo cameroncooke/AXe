@@ -9,8 +9,13 @@ enum PhysicalSplitView {
 
     /// The pushed tree with the other pane's app added and each app's frames moved to where its pane is
     /// on screen. Returns the pushed tree unchanged when the display shows no split view.
+    ///
+    /// `whole` names the one application a read wants in full, an agent's, or the frontmost when its
+    /// process is nil. Any other is then listed by name alone: reading an application the device did not
+    /// push costs two round trips an element, 3.8 s for Settings' first screen beside the Playground,
+    /// which an agent action bound to the other half paid twice.
     static func merged(root: Data, reader: FBPhysicalAXTreeProjection.LiveReader,
-                       display: PhysicalDeviceDisplay) throws -> Data {
+                       display: PhysicalDeviceDisplay, whole: PhysicalAccessibility.Bound? = nil) throws -> Data {
         guard let displayID = displayID(display) else { return root }
         let bounds = try CGRect(x: 0, y: 0, width: display.width, height: display.height)
         func hit(_ point: CGPoint) throws -> Element? {
@@ -30,8 +35,14 @@ enum PhysicalSplitView {
             onScreen: applications.map(\.pid), springBoard: springBoard.pid, panes: (panes.leading, panes.trailing),
             hit: { try hit($0)?.pid },
             read: { pid in
-                guard let application = applications.first(where: { $0.pid == pid }),
-                      let json = try reader.applicationJSON(application) else { return nil }
+                guard let application = applications.first(where: { $0.pid == pid }) else { return nil }
+                if let whole, pid != (whole.pid ?? reader.rootPID) {
+                    var named: [String: Any] = ["type": "Application", "pid": NSNumber(value: pid), "children": [[String: Any]]()]
+                    if let label = try reader.labelAndRole(of: application).label { named["AXLabel"] = label }
+                    if let frame = try elements(root).first?["frame"] { named["frame"] = frame }
+                    return [named]
+                }
+                guard let json = try reader.applicationJSON(application) else { return nil }
                 return try elements(json)
             })
         return try JSONSerialization.data(withJSONObject: apps, options: [.sortedKeys])

@@ -5,14 +5,16 @@ import Foundation
 protocol PhysicalAgentDevice: Sendable {
     /// The display in use now.
     func agentDisplay() async throws -> PhysicalDeviceDisplay
-    /// A fresh read of every application on screen, with each element's focus state.
-    func agentTree() async throws -> (json: Data, display: PhysicalDeviceDisplay)
+    /// A fresh read of the screen with each element's focus state: the application with this process,
+    /// or the frontmost, in full, and any other on screen by name.
+    func agentTree(pid: Int32?, everyApplication: Bool) async throws -> (json: Data, display: PhysicalDeviceDisplay)
     /// What the device finds at a point of the interface, asked of the tree last read.
     func agentHit(at point: CGPoint, on display: PhysicalDeviceDisplay, detail: PhysicalAgentHit.Detail) async throws -> PhysicalAgentHit?
     /// A native press on the checkbox at a point, with no touch, in whichever app is there.
     func agentPress(at point: CGPoint, on display: PhysicalDeviceDisplay, identifier: String) async throws -> PhysicalSemanticPressReceipt
-    /// Sends the touch, refused when the display is no longer `display`.
-    func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay) async throws
+    /// Sends the touch, refused when the display is no longer `display`. `partial` lets the steps end
+    /// with the finger still down, for the next call to move or lift.
+    func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay, partial: Bool) async throws
     func agentKeys(_ steps: [PhysicalKeyStep]) async throws
 }
 
@@ -74,7 +76,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
                 case .semanticPress:
                     return try await press(request, ax: ax, context: &context)
                 case .sliderEndpoint, .sliderPercentage:
-                    throw AgentModeFailure("unsupportedOnDevice", "Slider input is not available on a physical device yet, so nothing was sent. Drag the slider's knob with drag --agent instead.")
+                    return try await slider(request, ax: ax, context: &context, sent: &sent)
                 case .describePoint, .webTap, .webType:
                     throw AgentModeFailure("unsupportedOnDevice", "Web content is read on simulators only, so nothing was sent. Act on the app's own controls, or tap a point with -x and -y.")
                 }
@@ -125,7 +127,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
 
     private func read(pid: Int32?, context: inout SelectedHIDContext?) async throws -> Screen {
         let started = currentTime
-        let tree = try await PhaseTimer.measure("device.tree") { try await device.agentTree() }
+        let tree = try await PhaseTimer.measure("device.tree") { try await device.agentTree(pid: pid, everyApplication: false) }
         let measured = try PhysicalAgentTree.context(udid: udid, display: tree.display)
         context = measured
         let roots = try PhysicalAgentTree.roots(json: tree.json)
@@ -266,6 +268,101 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         return response
     }
 
+    // MARK: - Sliders
+
+    /// A slider set to a percentage of its range, or to an end of it, by dragging its knob; see
+    /// `PhysicalSlider`. The slider is found on a fresh read and the device must find it at its middle
+    /// before the finger goes down.
+    private func slider(_ request: SelectedHIDRequest, ax: SelectedAXRequest,
+                        context: inout SelectedHIDContext?, sent: inout Sent) async throws -> SelectedHIDResponse {
+        guard let kind = ax.selectorKind, let value = ax.selectorValue else {
+            throw SelectedHIDFailure.invalid("Missing selected slider selector")
+        }
+        let percent: Double
+        if ax.kind == .sliderEndpoint {
+            guard let endpoint = ax.endpoint else { throw SelectedHIDFailure.invalid("Missing selected slider endpoint") }
+            percent = endpoint == .maximum ? 100 : 0
+        } else {
+            guard let wanted = ax.percentage else { throw SelectedHIDFailure.invalid("Missing selected slider percentage") }
+            percent = wanted
+        }
+        let screen = try await read(request, pid: ax.expectedPID, context: &context)
+        let snapshot = try screen.snapshot()
+        try request.agentAdmission?.validateScreen(snapshot)
+        let node = try snapshot.match(target: .semantic(kind: kind, value: value, elementType: ax.elementType))
+        try request.agentAdmission?.target?.validate(node)
+        return try await setSlider(node, percent: percent, on: screen, request: request, kind: ax.kind, sent: &sent)
+    }
+
+    private func setSlider(_ node: FBSimulatorAXNode, percent: Double, on screen: Screen, request: SelectedHIDRequest,
+                           kind: SelectedAXRequest.Kind, sent: inout Sent) async throws -> SelectedHIDResponse {
+        guard node.type == "Slider", let frame = node.frame, frame.width > 0, frame.height > 0,
+              node.enabled != false, node.hidden != true else {
+            throw AgentModeFailure("missingSliderTarget", "The slider is hidden, disabled or has no place on screen, so nothing was sent. \(AgentModeFailure.actFromCapture)")
+        }
+        try await requireClear(node, at: CGPoint(x: frame.midX, y: frame.midY), on: screen)
+        let outcome = await PhysicalSlider(device: device, display: screen.display, slider: node,
+                                           application: screen.application).set(percent: percent)
+        sent.count += outcome.events
+        var result = SelectedAXResult(kind: kind, expectedPID: screen.pid)
+        result.target = node
+        result.sliderValue = SelectedSliderValueResult(phase: "frameDrag", outcome: outcome.reached ? "valueReached" : "failed",
+            reason: outcome.failure.map { String($0.prefix(1024)) },
+            delivery: outcome.events == 0 ? "notStarted" : (outcome.reached ? "enqueuedAndDrained" : "sent"),
+            requestedPercent: percent, initialValue: outcome.initial.map { $0 * 100 }, finalValue: outcome.final.map { $0 * 100 },
+            nativeTarget: percent, domainMinimum: 0, domainMaximum: 100, tolerance: outcome.tolerance.map { $0 * 100 },
+            moves: outcome.moves, pickupReadPhases: 0, elapsedSeconds: outcome.seconds, nativeReadDiagnostic: nil)
+        if let failure = outcome.failure {
+            result.failure = .sliderFailed
+            var response = failed(request, AgentModeFailure(outcome.events == 0 ? "sliderUnavailable" : "sliderFailed",
+                    outcome.events == 0 ? failure + ", so nothing was sent." : failure + ". The slider was moved; read its value before acting again."),
+                outcome: outcome.events == 0 ? "failedBeforeInput" : "failedNoReplay", count: sent.count, context: screen.context)
+            response.ax = result
+            return response
+        }
+        var response = succeeded(request, outcome: "valueReached", count: sent.count, context: screen.context)
+        response.ax = result
+        response.splitView = Self.halves(screen)
+        return response
+    }
+
+    /// A plain `slider` command: the slider by its ID or label in whichever app on screen holds it.
+    func setSlider(selector: SelectedAXRequest.SelectorKind, value: String, elementType: String?,
+                   percent: Double) async -> SelectedHIDResponse {
+        let request = SelectedHIDRequest(version: SelectedHIDRequest.version, requestID: UUID(), screenID: nil,
+            screenUUID: nil, operation: .complete, token: nil, payload: .keepAlive)
+        guard !inFlight else { return rejectBusy(request) }
+        inFlight = true
+        defer { inFlight = false }
+        var sent = Sent()
+        var context: SelectedHIDContext?
+        do {
+            // A plain command names no application: every one on screen is read, and the selector must
+            // match in exactly one.
+            let tree = try await device.agentTree(pid: nil, everyApplication: true)
+            let measured = try PhysicalAgentTree.context(udid: udid, display: tree.display)
+            context = measured
+            let roots = try PhysicalAgentTree.roots(json: tree.json)
+            var matches: [(application: FBSimulatorAXNode, node: FBSimulatorAXNode)] = []
+            for application in roots where (application.pid ?? 0) > 0 {
+                let snapshot = try AgentModeSnapshot(roots: [application], nativeIdentityMetadata: Screen.metadata, context: measured)
+                if let node = try? snapshot.match(target: .semantic(kind: selector, value: value, elementType: elementType)) {
+                    matches.append((application, node))
+                }
+            }
+            guard matches.count == 1, let match = matches.first, let pid = match.application.pid else {
+                throw AgentModeFailure(matches.isEmpty ? "elementNotFound" : "ambiguousElement",
+                    matches.isEmpty ? "No one slider matches this selector on the device's screen." : "The selector matches a slider in more than one app on screen.")
+            }
+            let screen = Screen(display: tree.display, context: measured, roots: roots, application: match.application,
+                                pid: pid, started: currentTime, finished: currentTime)
+            return try await setSlider(match.node, percent: percent, on: screen, request: request, kind: .sliderPercentage, sent: &sent)
+        } catch {
+            return failed(request, Self.typed(error), outcome: sent.count == 0 ? "failedBeforeInput" : "failedNoReplay",
+                          count: sent.count, context: context, kind: .sliderPercentage, pid: nil)
+        }
+    }
+
     // MARK: - Keys
 
     private func keys(_ request: SelectedHIDRequest, keyboard: SelectedKeyboardRequest,
@@ -273,24 +370,35 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         guard let pid = keyboard.expectedPID, pid > 0 else {
             throw AgentModeFailure("processEvidenceMissing", "The keys name no application, so nothing was sent. \(AgentModeFailure.actFromCapture)")
         }
-        // Keys go to whatever has the keyboard's focus, so the field is read again before the first key
-        // and must be the chosen one, focused, in the expected app.
-        let screen = try await read(request, pid: pid, context: &context)
-        let snapshot = try screen.snapshot()
-        let field = try snapshot.match(target: keyboard.fieldTarget)
-        try request.agentAdmission?.target?.validate(field, allowingValueChange: false,
-                                                    allowingMove: request.agentAdmission?.fieldMayMove == true)
-        guard field.focused == true, field.enabled != false, field.hidden != true, field.pid == pid else {
-            throw AgentModeFailure("fieldNotFocused", "The text field no longer has the keyboard's focus, so no key was sent. Tap the field, then type from the capture in that reply.")
-        }
+        // Keys go to whatever has the keyboard's focus, so the field must be the chosen one, focused, in
+        // the expected app, before the first key. The controller read the screen a moment ago and holds
+        // this request to that read's fingerprint, so one live lookup at the field settles it; a field
+        // the lookup cannot vouch for (the keyboard is over its middle, or no read is held) is read whole.
+        let field: Field
+        let measured: SelectedHIDContext
         var result = SelectedKeyboardResult(expectedPID: pid, focusID: keyboard.focusID)
-        result.initialTarget = field
-        result.lastValidatedTarget = field
+        if let known = try await lookedUpField(request, pid: pid) {
+            (field, measured) = known
+            context = measured
+        } else {
+            let screen = try await read(request, pid: pid, context: &context)
+            let snapshot = try screen.snapshot()
+            let node = try snapshot.match(target: keyboard.fieldTarget)
+            try request.agentAdmission?.target?.validate(node, allowingValueChange: false,
+                                                        allowingMove: request.agentAdmission?.fieldMayMove == true)
+            guard node.focused == true, node.enabled != false, node.hidden != true, node.pid == pid, let frame = node.frame else {
+                throw AgentModeFailure("fieldNotFocused", "The text field no longer has the keyboard's focus, so no key was sent. Tap the field, then type from the capture in that reply.")
+            }
+            field = Field(frame: frame, identifier: node.identifier, type: node.type, identity: node.nativeIdentity, display: screen.display)
+            measured = screen.context
+            result.initialTarget = node
+            result.lastValidatedTarget = node
+        }
         // Sent in parts, each starting with every key up, with the field asked again before each part
         // after the first: a key that can move focus (Return, Tab, a shortcut) or a wait ends a part.
         for (index, part) in Self.parts(keyboard.events).enumerated() {
             if index > 0 {
-                try await requireFocus(field, pid: pid, on: screen)
+                try await requireFocus(field, pid: pid, context: measured)
                 result.focusCheckedKeyDownCount = (result.focusCheckedKeyDownCount ?? 1) + 1
             }
             if part.delayBefore > 0 { try await Task.sleep(for: .seconds(part.delayBefore)) }
@@ -305,9 +413,38 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             result.validatedKeyDownCount += part.steps.filter(\.pressed).count
         }
         result.focusCheckedKeyDownCount = result.focusCheckedKeyDownCount ?? 1
-        var response = succeeded(request, outcome: "enqueuedAndDrained", count: sent.count, context: screen.context)
+        var response = succeeded(request, outcome: "enqueuedAndDrained", count: sent.count, context: measured)
         response.keyboard = result
         return response
+    }
+
+    /// What the focus checks need to know about the field.
+    private struct Field {
+        let frame: CGRect
+        let identifier: String?
+        let type: String?
+        let identity: FBSimulatorAXNativeIdentity?
+        let display: PhysicalDeviceDisplay
+    }
+
+    /// The admitted field, when the device finds it at its place with the keyboard's focus, on the
+    /// display the capture was made on. Nil when a live lookup cannot say so.
+    private func lookedUpField(_ request: SelectedHIDRequest, pid: Int32) async throws -> (Field, SelectedHIDContext)? {
+        guard let admission = request.agentAdmission, admission.expectedPID == pid, let target = admission.target,
+              admission.fieldMayMove != true else { return nil }
+        let display = try await device.agentDisplay()
+        let measured = try PhysicalAgentTree.context(udid: udid, display: display)
+        try admission.validateContext(measured)
+        let frame = CGRect(x: target.frame.x, y: target.frame.y, width: target.frame.width, height: target.frame.height)
+        let field = Field(frame: frame, identifier: target.identifier, type: target.type, identity: target.nativeIdentity, display: display)
+        guard let hit = try? await device.agentHit(at: CGPoint(x: frame.midX, y: frame.midY), on: display, detail: .focus),
+              Self.isField(hit, field, pid: pid), hit.focused == true else { return nil }
+        return (field, measured)
+    }
+
+    private static func isField(_ hit: PhysicalAgentHit, _ field: Field, pid: Int32) -> Bool {
+        hit.pid == pid && abs(hit.frame.width - field.frame.width) < 1 && abs(hit.frame.height - field.frame.height) < 1
+            && (hit.identifier ?? "") == (field.identifier ?? "")
     }
 
     struct KeyPart {
@@ -349,20 +486,16 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
 
     /// One live lookup at the field: it must still be the field, in its app, with the focus. A field
     /// the lookup cannot reach (the keyboard is over its middle) is read whole instead.
-    private func requireFocus(_ field: FBSimulatorAXNode, pid: Int32, on screen: Screen) async throws {
+    private func requireFocus(_ field: Field, pid: Int32, context expected: SelectedHIDContext) async throws {
         let lost = AgentModeFailure("fieldNotFocused", "The keyboard's focus left the text field while typing, so the remaining keys were not sent. Read the screen to see what was typed; do not send the text again.")
-        if let frame = field.frame {
-            let point = CGPoint(x: frame.midX, y: frame.midY)
-            if let hit = try? await device.agentHit(at: point, on: screen.display, detail: .focus), hit.pid == pid,
-               abs(hit.frame.width - frame.width) < 1, abs(hit.frame.height - frame.height) < 1,
-               (hit.identifier ?? "") == (field.identifier ?? ""), let focused = hit.focused {
-                guard focused else { throw lost }
-                return
-            }
+        if let hit = try? await device.agentHit(at: CGPoint(x: field.frame.midX, y: field.frame.midY), on: field.display, detail: .focus),
+           Self.isField(hit, field, pid: pid), let focused = hit.focused {
+            guard focused else { throw lost }
+            return
         }
         var ignored: SelectedHIDContext?
         let again = try await read(pid: pid, context: &ignored)
-        guard again.context == screen.context, let identity = field.nativeIdentity,
+        guard again.context == expected, let identity = field.identity,
               let current = Self.find(identity, in: again.application), current.focused == true,
               current.type == field.type, current.identifier == field.identifier else { throw lost }
     }
@@ -450,7 +583,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
 
     private func send(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay, sent: inout Sent) async throws {
         do {
-            try await PhaseTimer.measure("device.touch") { try await device.agentTouch(steps, on: display) }
+            try await PhaseTimer.measure("device.touch") { try await device.agentTouch(steps, on: display, partial: false) }
         } catch let failure as CLIOutputFailure where Self.refusedBeforeInput.contains(failure.code) {
             throw failure
         } catch {

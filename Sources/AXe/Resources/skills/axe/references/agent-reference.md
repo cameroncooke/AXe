@@ -137,7 +137,7 @@ Branch on `error.code`. A refusal that sent no input (`enqueuedEventCount` 0, no
 | `inputIncomplete` | Input started but did not finish. | Do not repeat it. Read the screen and check `enqueuedEventCount`. |
 | `cleanupUncertain` | AXe could not confirm the touch or key was released. | Send no input until you have followed the quarantine recovery steps. |
 | `responseTooLarge` | The reply was too large; input may have been sent. | Read the screen; do not repeat the input. |
-| `notBooted`, `targetNotFound` | The simulator is shut down, or no simulator has the UDID. | Boot it or fix the UDID. Agent mode does not run on physical devices. |
+| `notBooted`, `targetNotFound` | The simulator is shut down, or no simulator has the UDID. | Boot it or fix the UDID. A physical device takes its hardware UDID from `axe list-devices`. |
 | `invalidExpectedPID` | `--expected-pid` was zero or negative. | Omit it, or pass the positive PID from a capture. |
 | `nativeActionFailed` | Any other, untyped native failure. | Check the action receipt; do not repeat input that reports sent events. |
 

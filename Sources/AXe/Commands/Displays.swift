@@ -5,7 +5,7 @@ import FBSimulatorControl
 
 struct Displays: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Show a simulator's screens, their sizes in points, the active one and the hinge angle.",
+        abstract: "Show a simulator's or device's screens, their sizes in points, the active one and the hinge angle.",
         discussion: """
         Waits for a fold or rotation to finish before reading. Sizes are in points, the units of every AXe coordinate. Pass the active screen's id and uuid as --screen-id and --screen-uuid when a command must refuse to act on any other screen.
 
@@ -14,7 +14,7 @@ struct Displays: AsyncParsableCommand {
         """
     )
 
-    @Option(name: .customLong("udid"), help: "UDID of the simulator.")
+    @Option(name: .customLong("udid"), help: "UDID of the simulator or physical device.")
     var simulatorUDID: String
 
     @OptionGroup var deviceSet: SimulatorDeviceSetOptions
@@ -30,7 +30,10 @@ struct Displays: AsyncParsableCommand {
     }
 
     func run() async throws {
-        try AutomationTarget.refuseOnDevice(simulatorUDID, "Displays are available on simulators only.")
+        if let device = try await AutomationTarget.physicalInputDevice(udid: simulatorUDID) {
+            try await runOnDevice(device)
+            return
+        }
         let logger = AxeLogger()
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
         let discovery = try await DeviceState.settledDiscovery(for: simulator)
@@ -44,6 +47,32 @@ struct Displays: AsyncParsableCommand {
             return
         }
         let (_, output) = try await DeviceState.displays(for: simulator, discovery: discovery)
+        try DeviceState.emit(output, text: output.textLines)
+    }
+}
+
+extension Displays {
+    /// A physical device's screen in use. Its display report names the active display's geometry and
+    /// orientation; AXe reads no other display from it, so an iPhone Duo's unlit screen is not listed,
+    /// and a device has no hinge reading. The id and uuid are the ones an agent capture's context
+    /// carries for this screen.
+    @MainActor
+    private func runOnDevice(_ device: CoreDevice) async throws {
+        let display = try await PhysicalDeviceInput.withSession(for: device) { input in try await input.display() }
+        let context = try PhysicalAgentTree.context(udid: simulatorUDID, display: display)
+        let role = display.hidTarget == 0 ? "main" : (display.isSecondaryBuiltIn ? "inner" : "outer")
+        let screen = ScreenStateOutput(id: context.screenID, uuid: context.screenUUID, role: role,
+            width: context.logicalWidth, height: context.logicalHeight, scale: Int(context.scale.rounded()),
+            rotation: context.rotationDegrees,
+            orientation: context.logicalWidth > context.logicalHeight ? "landscape" : "portrait", state: .on)
+        let name = (try? await AutomationTarget.physicalDeviceRecord(udid: simulatorUDID))?.name ?? "Physical device"
+        let output = DisplaysOutput(udid: simulatorUDID, name: name, hinge: nil, activeScreen: screen, otherScreens: [])
+        if verbose {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try CLIOutput.writeJSONText(String(decoding: try encoder.encode(output), as: UTF8.self))
+            return
+        }
         try DeviceState.emit(output, text: output.textLines)
     }
 }

@@ -174,20 +174,22 @@ actor PhysicalDeviceBrokerOwner {
                 await closeAccessibility()
                 throw error
             }
+        case let .slider(selector, value, elementType, percent):
+            return .agent(try await agentSession().setSlider(selector: selector, value: value, elementType: elementType, percent: percent))
         case let .pressAt(x, y, identifier, display):
             return .semanticPress(try await agentPress(at: CGPoint(x: x, y: y), on: display, identifier: identifier))
         case let .hit(x, y, display):
             return .hit(try await agentHit(at: CGPoint(x: x, y: y), on: display, detail: .none))
         case let .agent(request, _):
-            let session: PhysicalAgentSession
-            if let agent {
-                session = agent
-            } else {
-                session = await PhysicalAgentSession(udid: udid, device: self)
-                agent = session
-            }
-            return .agent(try await session.perform(request))
+            return .agent(try await agentSession().perform(request))
         }
+    }
+
+    private func agentSession() async -> PhysicalAgentSession {
+        if let agent { return agent }
+        let session = await PhysicalAgentSession(udid: udid, device: self)
+        agent = session
+        return session
     }
 
     func end() async throws {
@@ -241,7 +243,8 @@ actor PhysicalDeviceBrokerOwner {
     }
 
     private func readTree(on input: PhysicalDeviceInputOwner, budget: ReadBudget,
-                          additionalKeys: Set<FBAXKeys> = []) async throws -> PhysicalAccessibilitySnapshot {
+                          additionalKeys: Set<FBAXKeys> = [],
+                          whole: PhysicalAccessibility.Bound? = nil) async throws -> PhysicalAccessibilitySnapshot {
         let before = try await input.display(timeout: budget.remaining())
         let (session, connected) = try await accessibilitySession(on: input, budget: budget)
         let archive = try await PhysicalDeviceTrace.measure("tree.archive") {
@@ -259,7 +262,7 @@ actor PhysicalDeviceBrokerOwner {
         let windowed = device?.model?.contains("iPad") == true
         let snapshot = try await PhysicalDeviceTrace.measure("tree.project") {
             try await Self.offPool(session) {
-                try PhysicalAccessibility.project(archive, display: before, windowed: windowed, additionalKeys: additionalKeys) { request in
+                try PhysicalAccessibility.project(archive, display: before, windowed: windowed, additionalKeys: additionalKeys, whole: whole) { request in
                     // An iPad's window lookup is optional: a slow answer must not use up the read's time.
                     try PhysicalDeviceTrace.forwarded(request) {
                         try Self.forward(request, to: session, timeout: min(windowed ? 0.6 : 1.5, budget.remaining()))
@@ -416,10 +419,11 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
         try await agentInput().display()
     }
 
-    func agentTree() async throws -> (json: Data, display: PhysicalDeviceDisplay) {
+    func agentTree(pid: Int32?, everyApplication: Bool) async throws -> (json: Data, display: PhysicalDeviceDisplay) {
         do {
             let snapshot = try await readTree(on: agentInput(), budget: ReadBudget(timeout: PhysicalAccessibility.readBudget),
-                                              additionalKeys: [.focused])
+                                              additionalKeys: [.focused],
+                                              whole: everyApplication ? nil : PhysicalAccessibility.Bound(pid: pid))
             return (snapshot.json, snapshot.display)
         } catch {
             await closeAccessibility()
@@ -446,8 +450,10 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
             guard try reader.perform(.press, on: found.element) else {
                 throw CLIOutputFailure(code: "semanticPressUnconfirmed", message: "The device did not accept AXPress.")
             }
-            for count in 1...6 {
-                Thread.sleep(forTimeInterval: 0.12)
+            // A switch's new value reached a lookup within 0.3 s on an iPhone Duo and took over a second
+            // on an iPad Pro (iPadOS 27.2), where six looks 0.12 s apart all saw the old one.
+            for count in 1...10 {
+                Thread.sleep(forTimeInterval: count <= 3 ? 0.12 : 0.3)
                 // The control at the point is asked afresh each time: an answer is otherwise kept.
                 reader.forgetAnswers()
                 let value = try Self.lookUp(native, displayID: displayID, detail: .value, reader: reader)?.hit.value
@@ -524,12 +530,15 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
         }
     }
 
-    func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay) async throws {
+    func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay, partial: Bool) async throws {
         let input = try agentInput()
-        guard try await input.display() == display else {
-            throw CLIOutputFailure(code: "screenChanged", message: "The physical display changed before the touch.")
+        // A held finger's later moves are checked against the display by the input owner itself.
+        if steps.first?.phase == .down {
+            guard try await input.display() == display else {
+                throw CLIOutputFailure(code: "screenChanged", message: "The physical display changed before the touch.")
+            }
         }
-        try await input.perform(steps, on: display, allowPartial: false, admissionDeadline: nil)
+        try await input.perform(steps, on: display, allowPartial: partial, admissionDeadline: nil)
         lockRecheck.inputSent(at: .now, lockButton: false)
     }
 
@@ -559,6 +568,15 @@ final class PhysicalAgentSession {
     }
 
     func invalidate() { controller.invalidate() }
+
+    /// A plain `slider` command, which uses the agent executor's slider without a capture.
+    func setSlider(selector: String, value: String, elementType: String?, percent: Double) async throws -> Data {
+        guard let kind = SelectedAXRequest.SelectorKind(rawValue: selector) else {
+            throw CLIOutputFailure(code: "invalidArguments", message: "A device slider is named by its ID or label.")
+        }
+        controller.invalidate()
+        return try JSONEncoder().encode(await owner.setSlider(selector: kind, value: value, elementType: elementType, percent: percent))
+    }
 
     func perform(_ data: Data) async throws -> Data {
         let request = try JSONDecoder().decode(SelectedHIDRequest.self, from: data)

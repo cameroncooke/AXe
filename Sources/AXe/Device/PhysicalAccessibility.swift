@@ -30,8 +30,13 @@ enum PhysicalAccessibility {
         }
     }
 
+    /// The one application a read wants in full: the process named, or the frontmost when none is.
+    struct Bound: Sendable {
+        let pid: Int32?
+    }
+
     static func project(_ archive: PhysicalAXTreeArchive, display: PhysicalDeviceDisplay, windowed: Bool = false,
-                        additionalKeys: Set<FBAXKeys> = [],
+                        additionalKeys: Set<FBAXKeys> = [], whole: Bound? = nil,
                         forward: ((FBPhysicalAXTreeProjection.LiveRequest) throws -> Data)? = nil) throws -> PhysicalAccessibilitySnapshot {
         let json: Data
         let roots: [AccessibilityElement]
@@ -40,7 +45,7 @@ enum PhysicalAccessibility {
                 // An iPhone Duo's inner screen can show a second app the pushed tree does not hold.
                 json = try FBPhysicalAXTreeProjection.read(archive: archive.data, entries: projectionEntries(archive),
                                                            forward: forward, additionalKeys: additionalKeys) { root, reader in
-                    try PhysicalSplitView.merged(root: root, reader: reader, display: display)
+                    try PhysicalSplitView.merged(root: root, reader: reader, display: display, whole: whole)
                 }
             } else if let forward, windowed {
                 // An iPad's app is a window that can be anywhere on screen.

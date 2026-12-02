@@ -21,10 +21,13 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
     /// A native press on the checkbox with this ID that the device finds at a point: the route to a
     /// control in the half of split view the pushed tree does not hold.
     case pressAt(x: Double, y: Double, identifier: String, display: PhysicalDeviceDisplay)
+    /// A plain `slider` command: the slider with this ID or label, set to a percentage of its range.
+    /// The reply is a `SelectedHIDResponse`, as an agent action's is.
+    case slider(selector: String, value: String, elementType: String?, percent: Double)
 
     var sendsInput: Bool {
         switch self {
-        case .pressAt: true
+        case .pressAt, .slider: true
         case .hit: false
         case let .agent(_, sendsInput): sendsInput
         case .display, .tree, .keepAlive: false
@@ -33,11 +36,16 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
         }
     }
 
-    var isAgent: Bool { if case .agent = self { return true }; return false }
+    var isAgent: Bool {
+        switch self {
+        case .agent, .slider: true
+        default: false
+        }
+    }
 
     var timeoutMilliseconds: Int {
         // An agent action reads the screen before and after its input, and re-reads when the screen moved.
-        if case .agent = self { return PhysicalDeviceBrokerProtocol.agentTimeoutMilliseconds }
+        if isAgent { return PhysicalDeviceBrokerProtocol.agentTimeoutMilliseconds }
         guard case let .keys(steps) = self else { return PhysicalDeviceBrokerProtocol.operationTimeoutMilliseconds }
         let delay = steps.reduce(0) { $0 + $1.delayAfter }
         guard delay.isFinite, delay >= 0, delay <= 600 else {
@@ -80,6 +88,12 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
             duration = 0
         case let .agent(request, _):
             guard !request.isEmpty, request.count <= 4 * 1024 * 1024 else { throw Self.invalidOperation }
+            duration = 0
+        case let .slider(selector, value, elementType, percent):
+            guard ["id", "label"].contains(selector), !value.isEmpty, value.utf8.count <= 4_096,
+                  (elementType ?? "x").utf8.count <= 256, percent.isFinite, (0...100).contains(percent) else {
+                throw Self.invalidOperation
+            }
             duration = 0
         }
         guard duration.isFinite, (0...60).contains(duration) else { throw Self.invalidOperation }

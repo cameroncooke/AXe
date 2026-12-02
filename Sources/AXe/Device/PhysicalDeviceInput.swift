@@ -153,6 +153,15 @@ struct PhysicalDeviceInput: Sendable {
         return try JSONDecoder().decode(SelectedHIDResponse.self, from: reply)
     }
 
+    /// A plain `slider` command on a device: the slider with this ID or label, dragged to a percentage.
+    func setSlider(selector: SelectedAXRequest.SelectorKind, value: String, elementType: String?,
+                   percent: Double) async throws -> SelectedHIDResponse {
+        let operation = PhysicalDeviceBrokerOperation.slider(selector: selector.rawValue, value: value,
+            elementType: elementType, percent: percent)
+        guard case let .agent(reply) = try await client.exchange(operation) else { throw Self.badReply }
+        return try JSONDecoder().decode(SelectedHIDResponse.self, from: reply)
+    }
+
     /// What the device finds at a point of the interface, asked of the tree this session last read.
     func hit(at point: CGPoint, on display: PhysicalDeviceDisplay) async throws -> PhysicalAgentHit? {
         guard case let .hit(found) = try await client.exchange(.hit(x: point.x, y: point.y, display: display)) else {

@@ -123,7 +123,10 @@ struct Slider: AsyncParsableCommand {
             try await AgentModeCommandAdapter.send(AgentModeCommandAdapter.request(mode, input: selectedInput), simulatorUDID: simulatorUDID)
             return
         }
-        try AutomationTarget.refuseOnDevice(simulatorUDID, "Slider is available on simulators only.")
+        if let device = try await AutomationTarget.physicalInputDevice(udid: simulatorUDID) {
+            try await runOnDevice(device)
+            return
+        }
         if selectedInput.mode == .selected {
             let request = try selectedRequest()
             try SelectedHIDBroker.printResponse(SelectedHIDBroker.send(request, simulatorUDID: simulatorUDID),
@@ -156,6 +159,32 @@ struct Slider: AsyncParsableCommand {
 
         logger.info().log("Slider set completed successfully")
         CLIOutput.message("✓ Slider set to \(formatPercent(value)) successfully (AXValue: \(observedValue))")
+    }
+
+    /// A physical device's slider: found by its ID or label in whichever app on screen holds it, and
+    /// dragged by one held finger until its own value says it is there (`PhysicalSlider`).
+    @MainActor
+    private func runOnDevice(_ device: CoreDevice) async throws {
+        guard selectedInput.mode == .legacy, selectedInput.screenID == nil, selectedInput.screenUUID == nil,
+              selectedAX.expectedPID == nil, waitTimeout == 0 else {
+            throw AutomationTarget.unsupportedOnDevice("A physical device's slider takes --id or --label and --value or --endpoint, without selected display, process or wait options.")
+        }
+        let percent: Double
+        if let value { percent = value }
+        else if let endpoint { percent = endpoint.libraryValue == .maximum ? 100 : 0 }
+        else { throw ValidationError("Supply --value or --endpoint.") }
+        guard let selector = elementID ?? elementLabel else { throw ValidationError("Supply --id or --label.") }
+        let kind: SelectedAXRequest.SelectorKind = elementID != nil ? .id : .label
+        let type = elementType
+        let response = try await PhysicalDeviceInput.withSession(for: device) { input in
+            try await input.setSlider(selector: kind, value: selector, elementType: type, percent: percent)
+        }
+        if let message = response.error {
+            throw CLIOutputFailure(code: response.agent?.error?.code ?? response.errorCode ?? "sliderFailed", message: message)
+        }
+        let reached = response.ax?.sliderValue?.finalValue
+        CLIOutput.message("✓ Slider set to \(formatPercent(percent)) successfully"
+            + (reached.map { " (value read back: \(formatPercent($0)))" } ?? ""))
     }
 
     private func accessibilityQuery() throws -> AccessibilityQuery {

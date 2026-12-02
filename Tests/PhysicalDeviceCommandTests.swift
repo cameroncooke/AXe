@@ -44,7 +44,6 @@ struct PhysicalDeviceCommandTests {
                             "--udid", Self.device, "--input-mode", "selected"]),
             try Draw.parse(["1,1", "9,9", "--udid", Self.device, "--input-mode", "selected"]),
             try Touch.parse(["-x", "1", "-y", "1", "--down", "--udid", Self.device]),
-            try Gesture.parse(["swipe-from-right-edge", "--udid", Self.device]),
             try Button.parse(["side-button", "--udid", Self.device]),
             try Rotate.parse(["left", "--udid", Self.device, "--verbose"]),
             try DescribeUI.parse(["--udid", Self.device, "--input-mode", "selected"]),
@@ -58,6 +57,12 @@ struct PhysicalDeviceCommandTests {
                 #expect(failure.code == "unsupportedOnDevice", "\(Swift.type(of: command)): \(failure.message)")
             }
         }
+    }
+
+    /// What a device used to refuse and now takes: the right-edge preset and a preset inside an element.
+    @Test func edgeAndInsidePresetsAreNotRefused() throws {
+        #expect(refusal { try Gesture.parse(["swipe-from-right-edge", "--udid", Self.device]).validateOnDevice(inBatch: false) } == nil)
+        #expect(refusal { try Gesture.parse(["scroll-up", "--inside-id", "list", "--udid", Self.device]).validateOnDevice(inBatch: false) } == nil)
     }
 
     @Test func keyAndTextChecksComeBeforeTheLease() async throws {
