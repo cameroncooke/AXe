@@ -43,24 +43,54 @@ struct PhysicalAgentTreeTests {
             of: #"{"type":"Button","AXUniqueId":"feature.tap","AXLabel":"Tap counter","pid":101,"enabled":true,"focused":false,"#,
             with: #"{"type":"Image","pid":101,"#).utf8))[0]
         #expect(scrolled.children[1].nativeIdentity == playground.children[1].nativeIdentity)
-        // Elements with the same name are told apart by their order.
+    }
+
+    /// A list as a device reports it: flat, each row a title and a Delete button, in either order.
+    static func list(_ rows: [String], buttonFirst: Bool) -> String {
+        var elements = [#"{"type":"StaticText","AXLabel":"Inbox","pid":7,"frame":{"x":20,"y":40,"width":200,"height":30},"children":[]}"#]
+        for (index, title) in rows.enumerated() {
+            let y = 100 + index * 60
+            let text = #"{"type":"StaticText","AXLabel":"\#(title)","pid":7,"frame":{"x":20,"y":\#(y + 10),"width":200,"height":20},"children":[]}"#
+            let button = #"{"type":"Button","AXLabel":"Delete","pid":7,"enabled":true,"frame":{"x":300,"y":\#(y),"width":80,"height":44},"children":[]}"#
+            elements += buttonFirst ? [button, text] : [text, button]
+        }
+        return #"[{"type":"Application","AXLabel":"Mail","pid":7,"frame":{"x":0,"y":0,"width":402,"height":874},"children":[\#(elements.joined(separator: ","))]}]"#
+    }
+
+    static func deletes(_ json: String) throws -> [FBSimulatorAXNode] {
+        func all(_ node: FBSimulatorAXNode) -> [FBSimulatorAXNode] { [node] + node.children.flatMap(all) }
+        return all(try PhysicalAgentTree.roots(json: Data(json.utf8))[0]).filter { $0.label == "Delete" }
+    }
+
+    @Test("A list that scrolls by one row does not hand a button's identity to the next row's button", arguments: [true, false])
+    func scrolledList(buttonFirst: Bool) throws {
+        let before = try Self.deletes(Self.list(["A", "B"], buttonFirst: buttonFirst))
+        let after = try Self.deletes(Self.list(["B", "C"], buttonFirst: buttonFirst))
+        // The same places hold other rows now: same label, same frame, another identity.
+        #expect(before[0].frame == after[0].frame && before[0].nativeIdentity != after[0].nativeIdentity)
+        #expect(before[1].nativeIdentity != after[1].nativeIdentity)
+        // Row B's button is the same button wherever its row went.
+        #expect(before[1].nativeIdentity == after[0].nativeIdentity)
+        // And a read of the same screen gives the same identities again.
+        #expect(try Self.deletes(Self.list(["A", "B"], buttonFirst: buttonFirst)).map(\.nativeIdentity) == before.map(\.nativeIdentity))
+    }
+
+    @Test("Controls with nothing to tell them apart are named by their place")
+    func twins() throws {
         let twins = try PhysicalAgentTree.roots(json: Data(#"""
         [{"type":"Application","AXLabel":"Twins","pid":7,"frame":{"x":0,"y":0,"width":100,"height":100},"children":[
-          {"type":"Button","AXLabel":"Delete","pid":7,"frame":{"x":0,"y":0,"width":10,"height":10},"children":[
-            {"type":"Button","AXLabel":"Delete","pid":7,"frame":{"x":0,"y":0,"width":5,"height":5},"children":[]}]},
+          {"type":"Button","AXLabel":"Delete","pid":7,"frame":{"x":0,"y":0,"width":10,"height":10},"children":[]},
           {"type":"Button","AXLabel":"Delete","pid":7,"frame":{"x":0,"y":20,"width":10,"height":10},"children":[]}]}]
-        """#.utf8))[0]
-        let ids = [twins.children[0], twins.children[0].children[0], twins.children[1]].compactMap { $0.nativeIdentity?.objectID }
-        #expect(Set(ids).count == 3 && ids.allSatisfy { $0 > 0 })
-        // One of them scrolling away must not hand its identity to the next: each is named with its place.
-        let scrolledTwins = try PhysicalAgentTree.roots(json: Data(#"""
-        [{"type":"Application","AXLabel":"Twins","pid":7,"frame":{"x":0,"y":0,"width":100,"height":100},"children":[
-          {"type":"Group","pid":7,"frame":{"x":0,"y":0,"width":100,"height":100},"children":[
-            {"type":"Button","AXLabel":"Delete","pid":7,"frame":{"x":0,"y":0,"width":10,"height":10},"children":[]},
-            {"type":"Button","AXLabel":"Delete","pid":7,"frame":{"x":0,"y":20,"width":10,"height":10},"children":[]}]}]}]
         """#.utf8))[0].children[0]
-        #expect(scrolledTwins.children[1].nativeIdentity == twins.children[1].nativeIdentity)
-        #expect(scrolledTwins.children[0].nativeIdentity != twins.children[0].children[0].nativeIdentity)
+        let ids = twins.children.compactMap { $0.nativeIdentity?.objectID }
+        #expect(ids.count == 2 && Set(ids).count == 2 && ids.allSatisfy { $0 > 0 })
+        // The place is part of the name, so a twin that takes another's place takes its identity: the
+        // ref holds for the screen it was captured on, which the fingerprint and frame checks keep it to.
+        let one = try PhysicalAgentTree.roots(json: Data(#"""
+        [{"type":"Application","AXLabel":"Twins","pid":7,"frame":{"x":0,"y":0,"width":100,"height":100},"children":[
+          {"type":"Button","AXLabel":"Delete","pid":7,"frame":{"x":0,"y":20,"width":10,"height":10},"children":[]}]}]
+        """#.utf8))[0].children[0]
+        #expect(one.children[0].nativeIdentity != twins.children[1].nativeIdentity)
     }
 
     @Test("A flat application, as a device reports one, gets one scroll area around its elements")
@@ -104,6 +134,29 @@ struct PhysicalAgentTreeTests {
         #expect(PhysicalAgentTree.cover(of: button, at: point, hit: hit(55, nil, CGSize(width: 270, height: 140)), in: playground) == .otherProcess(55))
         // An element of the same app that the tree does not put at the point.
         #expect(PhysicalAgentTree.cover(of: button, at: point, hit: hit(101, nil, CGSize(width: 60, height: 42)), in: playground) == .otherElement)
+        // A flat tree lists a button's own title beside it: text inside the button that says what its
+        // label says is the button's. A picture there, or other text, may be a control of its own.
+        func flat(_ inner: String) throws -> FBSimulatorAXNode {
+            try PhysicalAgentTree.roots(json: Data(#"""
+            [{"type":"Application","AXLabel":"Flat","pid":9,"frame":{"x":0,"y":0,"width":400,"height":800},"children":[
+              {"type":"Button","AXLabel":"Play, 3 minutes","pid":9,"frame":{"x":20,"y":100,"width":300,"height":60},"children":[]},
+              \#(inner)]}]
+            """#.utf8))[0].children[0]
+        }
+        let title = try flat(#"{"type":"StaticText","AXLabel":"Play","pid":9,"frame":{"x":120,"y":120,"width":80,"height":20},"children":[]}"#)
+        let middle = CGPoint(x: 170, y: 130)
+        #expect(PhysicalAgentTree.cover(of: title.children[0], at: middle,
+            hit: PhysicalAgentHit(pid: 9, identifier: nil, frame: CGRect(x: 0, y: 0, width: 80, height: 20)), in: title) == .clear)
+        let picture = try flat(#"{"type":"Image","AXLabel":"Play","pid":9,"frame":{"x":120,"y":120,"width":80,"height":20},"children":[]}"#)
+        #expect(PhysicalAgentTree.cover(of: picture.children[0], at: middle,
+            hit: PhysicalAgentHit(pid: 9, identifier: nil, frame: CGRect(x: 0, y: 0, width: 80, height: 20)), in: picture) == .otherElement)
+        let other = try flat(#"{"type":"StaticText","AXLabel":"Delete","pid":9,"frame":{"x":120,"y":120,"width":80,"height":20},"children":[]}"#)
+        #expect(PhysicalAgentTree.cover(of: other.children[0], at: middle,
+            hit: PhysicalAgentHit(pid: 9, identifier: nil, frame: CGRect(x: 0, y: 0, width: 80, height: 20)), in: other) == .otherElement)
+        // Two buttons of one size at one place cannot be told apart: refused.
+        let stacked = try flat(#"{"type":"Button","AXLabel":"Other","pid":9,"frame":{"x":20,"y":100,"width":300,"height":60},"children":[]}"#)
+        #expect(PhysicalAgentTree.cover(of: stacked.children[0], at: middle,
+            hit: PhysicalAgentHit(pid: 9, identifier: nil, frame: CGRect(x: 0, y: 0, width: 300, height: 60)), in: stacked) == .otherElement)
         // A key over a control: the key is in the tree at the point, and is neither in nor around the control.
         let key = playground.children[2].children[0]
         let covered = try PhysicalAgentTree.roots(json: Data(Self.tree.replacingOccurrences(
@@ -168,6 +221,16 @@ struct PhysicalAgentKeyTests {
         let split = PhysicalAgentOwner.parts(shortcut)
         #expect(split.count == 2)
         #expect(split[0].steps.count == 4 && split[1].steps.map(\.code) == [27, 27])
+        // The field is asked again every `interval` keys, as --focus-check-interval asks.
+        let letters: [SelectedKeyboardPrimitive] = [.down(4), .up(4), .down(5), .up(5), .down(6), .up(6)]
+        #expect(PhysicalAgentOwner.parts(letters, interval: 1).count == 3)
+        #expect(PhysicalAgentOwner.parts(letters, interval: 2).map { $0.steps.count } == [4, 2])
+        // Shift held across the letters is let go for the check and pressed again after it.
+        let shifted: [SelectedKeyboardPrimitive] = [.down(225), .down(4), .up(4), .down(5), .up(5), .up(225)]
+        let checked = PhysicalAgentOwner.parts(shifted, interval: 1)
+        #expect(checked.count == 2)
+        #expect(checked[0].steps.map(\.code) == [225, 4, 4, 225] && checked[0].steps.last?.pressed == false)
+        #expect(checked[1].steps.map(\.code) == [225, 5, 5, 225] && checked[1].steps.first?.pressed == true)
         // A wait before the first key belongs to the first part.
         let waiting = PhysicalAgentOwner.parts([.delay(0.2), .down(4), .up(4)])
         #expect(waiting.count == 1 && waiting[0].delayBefore == 0.2)

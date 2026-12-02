@@ -142,8 +142,12 @@ struct PhysicalDeviceInput: Sendable {
             } catch let unconfirmed as CLIOutputFailure where unconfirmed.code == "semanticPressUnconfirmed" {
                 // The press went and a look at the control did not show its new value; a device can go on
                 // answering with the old one. One fresh read settles it; the press is not sent again.
-                let after = find(try await readAccessibility().roots)
-                guard after.count == 1, let now = after.first, now.type == "CheckBox",
+                // A read that fails leaves the press unconfirmed; it does not replace that with its own error.
+                guard let again = try? await readAccessibility(), again.display == snapshot.display else { throw unconfirmed }
+                let after = find(again.roots)
+                guard after.count == 1, let now = after.first, now.type == "CheckBox", now.pid == match.pid,
+                      let place = now.frame, place.x == frame.x, place.y == frame.y,
+                      place.width == frame.width, place.height == frame.height,
                       let before = match.normalizedValue, let value = now.normalizedValue, value != before,
                       ["0", "1"].contains(before), ["0", "1"].contains(value) else { throw unconfirmed }
                 return PhysicalSemanticPressReceipt(identifier: identifier, stateBefore: before == "1", stateAfter: value == "1",

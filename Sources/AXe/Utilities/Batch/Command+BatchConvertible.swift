@@ -95,6 +95,11 @@ extension Tap: BatchConvertible {
     }
 
     func toBatchPrimitives(context: BatchContext, logger: AxeLogger) async throws -> [BatchPrimitive] {
+        // A semantic press sends no touch and confirms a value: converted to a tap here it would be
+        // neither. It runs as its own command.
+        guard !semanticPress else {
+            throw CLIError(errorDescription: "tap --semantic-press is not a batch step. Run it as its own command.", code: .invalidArguments)
+        }
         let resolution: TapResolution
         let resolvedRoots: [AccessibilityElement]?
 

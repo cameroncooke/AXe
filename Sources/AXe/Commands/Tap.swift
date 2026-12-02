@@ -471,6 +471,18 @@ struct Tap: PhysicalDeviceCommand {
             // The broker confirms a semantic press's value change before it reports success.
             var owned = self
             owned.selectedInput.mode = .selected
+            if semanticPress, selectedInput.mode != .selected, owned.selectedAX.expectedPID == nil {
+                // A plain press names no app. The control is found in whichever app on screen holds it, as
+                // a plain tap by ID is, and the press is bound to that app: without this it went to the
+                // frontmost one and was refused for a control in the right half of split view.
+                let logger = AxeLogger()
+                try await performGlobalSetup(logger: logger)
+                if let elementID, let match = try? await AccessibilityPoller.resolveElementWithPolling(
+                    query: .id(elementID), simulatorUDID: simulatorUDID, waitTimeout: 0, pollInterval: 0.25,
+                    elementType: nil, logger: logger), let pid = match.applicationPID, pid > 0 {
+                    owned.selectedAX.expectedPID = pid
+                }
+            }
             try SelectedHIDBroker.printResponse(SelectedHIDBroker.send(owned.selectedRequest(), simulatorUDID: simulatorUDID),
                 verbose: selectedOutput.verbose)
             return

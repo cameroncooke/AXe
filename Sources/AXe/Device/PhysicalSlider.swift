@@ -67,6 +67,16 @@ struct PhysicalSlider {
                 width: Double(frame.width), height: Double(frame.height)), current: current, target: percent / 100, options: options)
             result.tolerance = plan.tolerance
             var step = plan.start()
+            if case .done = step {
+                // Already there, by a lookup: confirmed by the read the command began with, or a new one.
+                let confirmed = Self.fraction(of: slider.value).flatMap { abs($0 - current) <= plan.tolerance ? current : nil }
+                let already: Double?
+                if let confirmed { already = confirmed } else { already = try await fresh() }
+                guard let value = already, abs(value - percent / 100) <= plan.tolerance else {
+                    throw Failure("The slider's value changed as the command began")
+                }
+                step = .done(fraction: value)
+            }
             var last: Double? = current
             var lifted = false
             planned: while true {
@@ -181,26 +191,44 @@ struct PhysicalSlider {
             for child in node.children { if let found = find(child) { return found } }
             return nil
         }
-        guard let now = find(root), now.type == slider.type, now.frame == slider.frame else {
-            throw Failure("The slider moved or left the screen during the drag")
+        guard let now = find(root), now.type == slider.type, now.frame == slider.frame,
+              now.enabled != false, now.hidden != true else {
+            throw Failure("The slider moved, was disabled or left the screen during the drag")
         }
         return Self.fraction(of: now.value)
     }
 
     /// The value once it has stopped changing.
     ///
-    /// A lookup is asked first: two in a row that agree, or the third. A lookup that still shows the
-    /// value from before the move may be telling the truth, or may be old: an iPad Pro on iPadOS 27.2
-    /// went on answering with the value the slider had when its tree was read, while its knob followed
-    /// the finger to the end of the track. So an unchanged value is checked against a whole new read,
-    /// and once the two have disagreed every later value of this command comes from a new read. The
-    /// value after the finger lifts is always from a new read: it is the one reported.
+    /// Two different things are asked of the device, and only one of them can go out of date. What is at
+    /// the slider's middle (which process, what size, which identifier) is always asked: something else
+    /// there ends the drag, whatever the value. The value itself is asked of a lookup first: two in a
+    /// row that agree, or the third. A lookup that still shows the value from before the move may be
+    /// telling the truth, or may be old: an iPad Pro on iPadOS 27.2 went on answering with the value the
+    /// slider had when its tree was read, while its knob followed the finger to the end of the track. So
+    /// an unchanged value is checked against a whole new read, and once the two have disagreed every
+    /// later value of this command comes from a new read. The value after the finger lifts is always
+    /// from a new read: it is the one reported.
     private func settled(after previous: Double?, final: Bool) async throws -> Double? {
-        if readsWhole.value || final { return try await fresh() }
+        if readsWhole.value || final {
+            let whole = try await fresh()
+            // The read above left a tree to ask; the place is checked on it.
+            if case .notTheSlider = try await place() { throw Failure("Another element came over the slider during the drag") }
+            return whole
+        }
         var seen: Double?? = nil
         for attempt in 1...3 {
             let value: Double?
-            if case .value(let fraction) = try await look() { value = fraction } else { value = nil }
+            switch try await place() {
+            case .value(let fraction): value = fraction
+            case .notANumber: value = nil
+            case .notTheSlider: throw Failure("Another element came over the slider during the drag")
+            case nil:
+                // The device withdrew the tree a lookup is asked of, as it does after input on some
+                // devices: a whole read answers instead.
+                readsWhole.value = true
+                return try await settled(after: previous, final: final)
+            }
             if case let .some(last) = seen, last == value { break }
             seen = .some(value)
             if attempt < 3 { try await Task.sleep(for: .milliseconds(200)) }
@@ -210,6 +238,15 @@ struct PhysicalSlider {
         let whole = try await fresh()
         if whole != looked { readsWhole.value = true }
         return whole
+    }
+
+    /// `look()`, or nil when the device has no tree to ask at the moment.
+    private func place() async throws -> Look? {
+        do {
+            return try await look()
+        } catch let failure as CLIOutputFailure where failure.code == "treeUnavailable" {
+            return nil
+        }
     }
 
     /// Set once a lookup has been caught answering with an old value.

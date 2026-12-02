@@ -49,12 +49,21 @@ enum PhysicalSplitView {
         // One app beside the home screen: an agent's read names that half too, by SpringBoard's process,
         // so a capture says the screen is split. The home screen's own elements are not read.
         if whole != nil, apps.count == 1 {
-            var home: [String: Any] = ["type": "Application", "pid": NSNumber(value: springBoard.pid),
-                                       "role_description": homeScreenRole, "children": [[String: Any]]()]
-            if let frame = apps[0]["frame"] { home["frame"] = frame }
             let trailing = !FBAXSplitView.elements(in: apps, within: panes.trailing, limit: 1).isEmpty
                 && FBAXSplitView.elements(in: apps, within: panes.leading, limit: 1).isEmpty
-            return try JSONSerialization.data(withJSONObject: trailing ? [home] + apps : apps + [home], options: [.sortedKeys])
+            // Only when SpringBoard itself answers in the other half: an app that could not be read or
+            // placed is not the home screen. A home screen's widgets are other processes, so several
+            // places are asked.
+            let other = trailing ? panes.leading : panes.trailing
+            let places = [(0.5, 0.5), (0.25, 0.3), (0.75, 0.3), (0.25, 0.75), (0.75, 0.75), (0.5, 0.92)].map {
+                CGPoint(x: other.minX + other.width * $0.0, y: other.minY + other.height * $0.1)
+            }
+            if try places.contains(where: { try hit($0)?.pid == springBoard.pid }) {
+                var home: [String: Any] = ["type": "Application", "pid": NSNumber(value: springBoard.pid),
+                                           "role_description": homeScreenRole, "children": [[String: Any]]()]
+                if let frame = apps[0]["frame"] { home["frame"] = frame }
+                return try JSONSerialization.data(withJSONObject: trailing ? [home] + apps : apps + [home], options: [.sortedKeys])
+            }
         }
         return try JSONSerialization.data(withJSONObject: apps, options: [.sortedKeys])
     }

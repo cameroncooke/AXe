@@ -277,7 +277,10 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             var ignored: SelectedHIDContext?
             let after = try? await read(pid: screen.pid, context: &ignored)
             let now = after.flatMap { try? $0.snapshot().match(target: .semantic(kind: .id, value: identifier, elementType: nil)) }
-            guard let now, now.type == node.type, now.value != node.value else {
+            // The same control (type, process, place) with the other of its two values, and nothing less.
+            guard let now, now.type == node.type, now.pid == node.pid, now.frame == node.frame,
+                  after?.context == screen.context,
+                  let before = Self.boolean(node.value), let value = Self.boolean(now.value), before != value else {
                 return pressed(request, failure, node: node, screen: screen)
             }
         } catch let failure as CLIOutputFailure where failure.code == "semanticTargetUnavailable" {
@@ -292,6 +295,15 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         response.ax = result
         response.splitView = Self.halves(screen)
         return response
+    }
+
+    private static func boolean(_ value: FBSimulatorAXValue?) -> Bool? {
+        switch value {
+        case .boolean(let flag): return flag
+        case .number(let number): return number == 1 ? true : (number == 0 ? false : nil)
+        case .string(let text): return text == "1" ? true : (text == "0" ? false : nil)
+        default: return nil
+        }
     }
 
     /// A press that may have reached the control and was not confirmed: never "nothing was sent".
@@ -532,12 +544,28 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
                 shortcutHeld.remove(code)
                 parts[parts.count - 1].steps.append(PhysicalKeyStep(code: UInt64(code), pressed: false))
             case .down(let code):
-                if mayHaveMoved || downsSinceCheck >= max(1, interval), held.isEmpty, !parts[parts.count - 1].steps.isEmpty {
+                let due = mayHaveMoved || downsSinceCheck >= max(1, interval)
+                var checked = false
+                if due, held.isEmpty, !parts[parts.count - 1].steps.isEmpty {
                     parts.append(KeyPart())
                     downsSinceCheck = 0
+                    checked = true
+                } else if due, !mayHaveMoved, held.isSubset(of: [225, 229]), !parts[parts.count - 1].steps.isEmpty {
+                    // Only Shift is held, across more letters than the interval allows unchecked: it is
+                    // let go, the field is asked, and it is pressed again for the letters that follow.
+                    let shifts = held.sorted()
+                    parts[parts.count - 1].steps += shifts.reversed().map { PhysicalKeyStep(code: UInt64($0), pressed: false) }
+                    parts.append(KeyPart(steps: shifts.map { PhysicalKeyStep(code: UInt64($0), pressed: true) }))
+                    downsSinceCheck = 0
                 }
-                downsSinceCheck += 1
-                mayHaveMoved = !SelectedKeyboardFocusGuard.onlyAddsText(code) || !shortcutHeld.isEmpty
+                if code == 225 || code == 229 {
+                    // Shift by itself types nothing and moves nothing: it neither counts towards the
+                    // interval nor makes the next key a place to ask.
+                    if checked { mayHaveMoved = false }
+                } else {
+                    downsSinceCheck += 1
+                    mayHaveMoved = !SelectedKeyboardFocusGuard.onlyAddsText(code) || !shortcutHeld.isEmpty
+                }
                 if shortcutModifiers.contains(code) { shortcutHeld.insert(code) }
                 held.insert(code)
                 parts[parts.count - 1].steps.append(PhysicalKeyStep(code: UInt64(code), pressed: true))
@@ -546,15 +574,12 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         return parts
     }
 
-    /// One live lookup at the field: it must still be the field, in its app, with the focus. A field
-    /// the lookup cannot reach (the keyboard is over its middle) is read whole instead.
+    /// The field must still be the field, in its app, with the focus, by a whole new read. A lookup is
+    /// not asked here: after keys have gone, what a device says of a control on the subscription it
+    /// already had can be from before them (an iPad Pro on iPadOS 27.2 answered a switch's old value for
+    /// seconds), and a focus that had moved would look as if it had stayed.
     private func requireFocus(_ field: Field, pid: Int32, context expected: SelectedHIDContext) async throws {
         let lost = AgentModeFailure("fieldNotFocused", "The keyboard's focus left the text field while typing, so the remaining keys were not sent. Read the screen to see what was typed; do not send the text again.")
-        if let hit = try? await device.agentHit(at: CGPoint(x: field.frame.midX, y: field.frame.midY), on: field.display, detail: .focus),
-           Self.isField(hit, field, pid: pid), let focused = hit.focused {
-            guard focused else { throw lost }
-            return
-        }
         var ignored: SelectedHIDContext?
         let again = try await read(pid: pid, context: &ignored)
         guard again.context == expected else { throw lost }

@@ -11,13 +11,17 @@ import Foundation
 /// comes up, where a position in the tree would not: a device lists only what is on screen, so every
 /// position shifts.
 ///
-/// Elements that share all three, such as the "Delete" buttons of a list, are named as well by the
-/// nearest element before them that has a name of its own, which in a list is the row's title, and
-/// then by their order after it. A list that scrolls by exactly one row puts another row's button at
-/// the same place with the same label, and the visible fingerprint, which leaves ordinary text out,
-/// does not change: without the row's title in its name, the old ref would act on the new row. With
-/// it, the old ref's button is found where its row went, or not at all. A button with no named
-/// element before it is named by its place on screen and holds only for the screen it was captured on.
+/// A control is named as well by the text beside it: the labels of the text elements in its row, or,
+/// when its row has none, of the nearest text above it. A list that scrolls by exactly one row puts
+/// the next row's "Delete" button at the same place with the same label, and the visible fingerprint,
+/// which leaves ordinary text out, does not change: named by its label alone, the old ref would act on
+/// the new row. Named with its row's title, the old ref's button is found where its row went, or not
+/// at all. Controls that still share a name are told apart by their place on screen, so such a ref
+/// holds only for the screen it was captured on.
+///
+/// This is a judgement from geometry, since a device's tree does not say which text belongs to which
+/// control. A control whose only telling text is neither in its row nor above it is not protected by
+/// it; nor is a simulator's ref against a list that reuses its cells.
 enum PhysicalAgentTree {
     /// The applications of a device read, each element with its identity.
     /// `scrollAreas` is false for a plain read, which keeps the tree's own shape.
@@ -27,56 +31,81 @@ enum PhysicalAgentTree {
         }
         let named = applications.map { application -> [String: Any] in
             let whole = scrollAreas ? withScrollArea(application) : application
-            var counts: [String: Int] = [:]
-            count(whole, into: &counts)
-            var naming = Naming(counts: counts)
-            return withIdentity(whole, pid: (application["pid"] as? NSNumber)?.int32Value ?? 0, naming: &naming)
+            var texts: [(label: String, frame: CGRect)] = []
+            collectTexts(whole, into: &texts)
+            var names: [String: Int] = [:]
+            count(whole, texts: texts, into: &names)
+            var seen: [String: Int] = [:]
+            return withIdentity(whole, pid: (application["pid"] as? NSNumber)?.int32Value ?? 0, texts: texts, counts: names, seen: &seen)
         }
         return try JSONDecoder().decode([FBSimulatorAXNode].self, from: JSONSerialization.data(withJSONObject: named))
     }
 
-    private static func name(_ element: [String: Any]) -> String {
-        [element["type"] as? String ?? "", element["AXUniqueId"] as? String ?? "", element["AXLabel"] as? String ?? ""]
-            .joined(separator: "\u{1f}")
+    private static func frame(_ element: [String: Any]) -> CGRect? {
+        guard let frame = element["frame"] as? [String: Any],
+              let x = (frame["x"] as? NSNumber)?.doubleValue, let y = (frame["y"] as? NSNumber)?.doubleValue,
+              let width = (frame["width"] as? NSNumber)?.doubleValue, let height = (frame["height"] as? NSNumber)?.doubleValue,
+              width > 0, height > 0 else { return nil }
+        return CGRect(x: x, y: y, width: width, height: height)
     }
 
-    private static func count(_ element: [String: Any], into counts: inout [String: Int]) {
-        counts[name(element), default: 0] += 1
-        for child in element["children"] as? [[String: Any]] ?? [] { count(child, into: &counts) }
+    private static func collectTexts(_ element: [String: Any], into texts: inout [(label: String, frame: CGRect)]) {
+        if element["type"] as? String == "StaticText", let label = element["AXLabel"] as? String, !label.isEmpty,
+           let frame = frame(element) {
+            texts.append((label, frame))
+        }
+        for child in element["children"] as? [[String: Any]] ?? [] { collectTexts(child, into: &texts) }
     }
 
-    /// What the walk in tree order has seen so far.
-    private struct Naming {
-        let counts: [String: Int]
-        var seen: [String: Int] = [:]
-        /// The last element with a label or identifier that no other element of the app shares.
-        var anchor: String?
+    /// An element's name: its type, identifier and label, and for a control the text beside it.
+    private static func name(_ element: [String: Any], texts: [(label: String, frame: CGRect)]) -> String {
+        let type = element["type"] as? String ?? ""
+        var name = [type, element["AXUniqueId"] as? String ?? "", element["AXLabel"] as? String ?? ""].joined(separator: "\u{1f}")
+        // Text names itself, and a container's frame takes in every row.
+        guard !["StaticText", "Application", "ScrollView"].contains(type),
+              (element["children"] as? [[String: Any]] ?? []).isEmpty, let frame = frame(element) else { return name }
+        var beside = texts.filter { text in
+            let shared = min(frame.maxY, text.frame.maxY) - max(frame.minY, text.frame.minY)
+            return shared >= 0.5 * min(frame.height, text.frame.height)
+        }
+        if beside.isEmpty {
+            // No text in its row: the text it sits directly under, as a card's buttons sit under its
+            // title. Only text that close: a paragraph further up the page says nothing about the control,
+            // and taking it in would end the control's ref whenever that paragraph changed.
+            let above = texts.filter { $0.frame.maxY <= frame.minY + 1 && $0.frame.maxX > frame.minX && $0.frame.minX < frame.maxX }
+            if let nearest = above.max(by: { $0.frame.maxY < $1.frame.maxY }), frame.minY - nearest.frame.maxY <= 12 {
+                beside = [nearest]
+            }
+        }
+        if !beside.isEmpty {
+            let ordered = beside.sorted { ($0.frame.minX, $0.frame.minY) < ($1.frame.minX, $1.frame.minY) }
+            name += "\u{1e}beside\u{1e}" + ordered.map(\.label).joined(separator: "\u{1f}")
+        }
+        return name
     }
 
-    private static func withIdentity(_ element: [String: Any], pid inherited: Int32, naming: inout Naming) -> [String: Any] {
+    private static func count(_ element: [String: Any], texts: [(label: String, frame: CGRect)], into counts: inout [String: Int]) {
+        counts[name(element, texts: texts), default: 0] += 1
+        for child in element["children"] as? [[String: Any]] ?? [] { count(child, texts: texts, into: &counts) }
+    }
+
+    private static func withIdentity(_ element: [String: Any], pid inherited: Int32, texts: [(label: String, frame: CGRect)],
+                                     counts: [String: Int], seen: inout [String: Int]) -> [String: Any] {
         var element = element
         let pid = (element["pid"] as? NSNumber)?.int32Value ?? inherited
-        let own = name(element)
-        var name = own
-        if naming.counts[own, default: 0] > 1 {
-            if let anchor = naming.anchor {
-                name += "\u{1e}after\u{1e}" + anchor
-            } else if let frame = element["frame"] as? [String: Any] {
-                let place = ["x", "y", "width", "height"].map { String(format: "%.1f", (frame[$0] as? NSNumber)?.doubleValue ?? 0) }
-                name += "\u{1e}at\u{1e}" + place.joined(separator: ",")
-            }
-        } else if !(element["AXUniqueId"] as? String ?? "").isEmpty || !(element["AXLabel"] as? String ?? "").isEmpty,
-                  element["type"] as? String != "Application" {
-            naming.anchor = own
+        var name = name(element, texts: texts)
+        if counts[name, default: 0] > 1, let frame = frame(element) {
+            // Still one of several: its place on screen tells it from the others, for this screen only.
+            name += "\u{1e}at\u{1e}" + [frame.minX, frame.minY, frame.width, frame.height].map { String(format: "%.1f", $0) }.joined(separator: ",")
         }
-        let occurrence = naming.seen[name, default: 0]
-        naming.seen[name] = occurrence + 1
+        let occurrence = seen[name, default: 0]
+        seen[name] = occurrence + 1
         if pid > 0 {
             element["nativeIdentity"] = ["pid": NSNumber(value: pid), "objectID": String(identity(name: name, occurrence: occurrence))] as [String: Any]
         }
         if let children = element["children"] as? [[String: Any]] {
             var named: [[String: Any]] = []
-            for child in children { named.append(withIdentity(child, pid: pid, naming: &naming)) }
+            for child in children { named.append(withIdentity(child, pid: pid, texts: texts, counts: counts, seen: &seen)) }
             element["children"] = named
         }
         return element
@@ -189,9 +218,9 @@ enum PhysicalAgentTree {
     /// Judges a live lookup against the tree. The device reports a looked-up element's frame from its
     /// app's own pane or window, so the element is found in the tree by its size and identifier among
     /// the elements that contain the point, and the judgement is made there. The target itself, an
-    /// element inside it or one around it is the target's. So is a piece of text or a picture that lies
-    /// wholly inside the target's frame: a device's tree is flat, and a button's own label is often its
-    /// sibling there. Anything else covers it. When several elements of the tree could be the one the
+    /// element inside it or one around it is the target's. So is text that lies wholly inside the
+    /// target's frame and says what the target's label says: a device's tree is flat, and a button's
+    /// own title is often its sibling there. Anything else covers it. When several elements of the tree could be the one the
     /// device found, every one of them must be the target's: two buttons of one size at one place
     /// cannot be told apart, and the tap is refused. A lookup that finds nothing is clear: nothing
     /// accessible is over the point.
@@ -220,9 +249,12 @@ enum PhysicalAgentTree {
             if chain.contains(where: { $0.nativeIdentity == targetIdentity }) { return true }
             guard let element = chain.last else { return false }
             if contains(element, targetIdentity) { return true }
+            // The target's own title, listed beside it: text wholly inside the target that says what the
+            // target's label says. A picture, or other text, may be a control of its own.
             guard let frame = element.frame, let whole = target.frame, whole.insetBy(dx: -0.5, dy: -0.5).contains(frame),
-                  element.children.isEmpty else { return false }
-            return element.type == "StaticText" || element.type == "Image"
+                  element.children.isEmpty, element.type == "StaticText",
+                  let text = element.label, !text.isEmpty, let label = target.label else { return false }
+            return label == text || label.contains(text)
         }
         return matches.allSatisfy(related) ? .clear : .otherElement
     }
