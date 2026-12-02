@@ -9,11 +9,12 @@ struct RecordVideo: AsyncParsableCommand {
         commandName: "record-video",
         abstract: "Record the screen to an H.264 MP4 file.",
         discussion: """
-        Stop with Ctrl+C or SIGTERM; AXe then finishes the file and prints its path. On a simulator, --follow-active-display follows folds and rotations in one movie, and --screen-id with --screen-uuid records one screen and fails if it stops being active.
+        Stop with Ctrl+C or SIGTERM; AXe then finishes the file and prints its path. A physical device records its own H.264 stream, 50 to 60 frames a second at the size the device chooses; with --fps, --quality or --scale it records from screenshots instead, about 2 frames a second at full size. On a simulator, --follow-active-display follows folds and rotations in one movie, and --screen-id with --screen-uuid records one screen and fails if it stops being active.
 
         Examples:
           axe record-video --udid <UDID> --fps 15 --output recording.mp4
-          axe record-video --udid <UDID> --fps 3 --scale 0.5 --output device.mp4
+          axe record-video --udid <DEVICE_UDID> --output device.mp4
+          axe record-video --udid <DEVICE_UDID> --fps 3 --scale 0.5 --output device-screenshots.mp4
         """
     )
 
@@ -22,14 +23,20 @@ struct RecordVideo: AsyncParsableCommand {
 
     @OptionGroup var deviceSet: SimulatorDeviceSetOptions
 
-    @Option(help: "Frames per second, 1 to 30.")
-    var fps: Int = 10
+    @Option(name: .customLong("fps"), help: "Frames per second, 1 to 30 (default 10). Physical devices: record from screenshots at this rate.")
+    var requestedFPS: Int?
 
-    @Option(help: "Encoding quality, 1 to 100; higher uses a higher bitrate.")
-    var quality: Int = 80
+    @Option(name: .customLong("quality"), help: "Encoding quality, 1 to 100 (default 80); higher uses a higher bitrate. Physical devices: record from screenshots.")
+    var requestedQuality: Int?
 
-    @Option(help: "Frame scale factor, 0.1 to 1.")
-    var scale: Double = 1.0
+    @Option(name: .customLong("scale"), help: "Frame scale factor, 0.1 to 1 (default 1). Physical devices: record from screenshots.")
+    var requestedScale: Double?
+
+    var fps: Int { requestedFPS ?? 10 }
+    var quality: Int { requestedQuality ?? 80 }
+    var scale: Double { requestedScale ?? 1.0 }
+    /// A physical device records its own stream unless an option that only screenshots take is given.
+    var recordsFromScreenshots: Bool { requestedFPS != nil || requestedQuality != nil || requestedScale != nil }
 
     @Option(help: "MP4 file path or existing directory (default: axe-video-<timestamp>.mp4 in the current directory).")
     var output: String?
@@ -47,7 +54,8 @@ struct RecordVideo: AsyncParsableCommand {
         help: ArgumentHelp("Selected or follow-active recording only: reject a different simulator boot identity.", visibility: .hidden))
     var expectedBoot: String?
 
-    @Flag(name: .customLong("native"), help: "Physical devices: record the device's own H.264 stream, about 50 frames a second, without encoding it again. --fps, --quality and --scale do not apply.")
+    @Flag(name: .customLong("native"),
+          help: ArgumentHelp("Physical devices: record the device's own H.264 stream. This is what a device does without it.", visibility: .hidden))
     var native = false
 
     @Flag(name: .customLong("verbose"), help: "Print the full recording receipt as JSON (physical devices, --screen-id or --follow-active-display).")
@@ -56,6 +64,9 @@ struct RecordVideo: AsyncParsableCommand {
     func validate() throws {
         if native, !AutomationTarget.isPhysicalInputUDID(simulatorUDID) {
             throw ValidationError("--native requires a physical device UDID.")
+        }
+        if native, recordsFromScreenshots {
+            throw ValidationError("--native records the device's own stream; --fps, --quality and --scale record from screenshots. Pass one or the other.")
         }
         if !AutomationTarget.isPhysicalInputUDID(simulatorUDID) {
             if followActiveDisplay, screenID != nil || screenUUID != nil {
@@ -93,8 +104,13 @@ struct RecordVideo: AsyncParsableCommand {
             guard let device = try await AutomationTarget.physicalDeviceRecord(udid: simulatorUDID) else {
                 throw CLIOutputFailure(code: "targetNotFound", message: "Run axe list-devices and choose a physical device UDID.")
             }
-            if native {
-                try await PhysicalDeviceNativeRecording.run(device: device, output: output, verbose: verbose)
+            if !recordsFromScreenshots {
+                do {
+                    try await PhysicalDeviceNativeRecording.run(device: device, output: output, verbose: verbose)
+                } catch let failure as CLIOutputFailure where ["deviceStreamUnavailable", "deviceStreamReplaced"].contains(failure.code) {
+                    throw CLIOutputFailure(code: failure.code,
+                        message: failure.message + " To record from screenshots instead, about 2 frames a second, pass --fps.")
+                }
                 return
             }
             try await PhysicalDeviceMedia.record(device: device, output: output, fps: fps, quality: quality, scale: scale,

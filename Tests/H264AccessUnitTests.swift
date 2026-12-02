@@ -49,13 +49,19 @@ struct H264AccessUnitTests {
         #expect(unit.sampleData.isEmpty)
     }
 
-    @Test("--native is for physical devices only")
-    func nativeFlag() {
+    @Test("A physical device records its own stream unless a screenshot option is given")
+    func route() throws {
+        let device = "00008160-001844641E280036"
+        #expect(try !RecordVideo.parse(["--udid", device]).recordsFromScreenshots)
+        #expect(try !RecordVideo.parse(["--udid", device, "--native"]).recordsFromScreenshots)
+        for option in [["--fps", "3"], ["--quality", "60"], ["--scale", "0.5"]] {
+            #expect(try RecordVideo.parse(["--udid", device] + option).recordsFromScreenshots)
+            // The flag from before the stream was the default names the other route.
+            #expect(throws: (any Error).self) { try RecordVideo.parse(["--udid", device, "--native"] + option) }
+        }
+        // A simulator has no such stream.
         #expect(throws: (any Error).self) {
             try RecordVideo.parse(["--udid", "48FD3C41-2F4F-4A47-AFF1-FCB6A966B154", "--native"])
-        }
-        #expect(throws: Never.self) {
-            try RecordVideo.parse(["--udid", "00008160-001844641E280036", "--native"])
         }
     }
 }
