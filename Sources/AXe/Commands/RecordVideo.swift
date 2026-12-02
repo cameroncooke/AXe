@@ -163,7 +163,11 @@ struct RecordVideo: AsyncParsableCommand {
         defer { signalObserver.invalidate() }
 
         do {
-            let recorded = try await recordVideo(
+            // A simulator with two screens is recorded from the lit one, upright.
+            let recorded = LitScreenVideoRecording.applies(to: targetSimulator)
+                ? try await LitScreenVideoRecording.record(simulator: targetSimulator, outputURL: outputURL, fps: fps,
+                    quality: quality, scale: scale, cancellationFlag: cancellationFlag)
+                : try await recordVideo(
                 simulator: targetSimulator,
                 outputURL: outputURL,
                 fps: fps,
@@ -175,7 +179,8 @@ struct RecordVideo: AsyncParsableCommand {
             try MediaOutput(path: outputURL.path, pixelWidth: recorded.width, pixelHeight: recorded.height,
                 frames: recorded.frames).emit()
         } catch {
-            throw CLIError(errorDescription: "Failed to record video: \(error.localizedDescription)", code: .captureFailed)
+            // A CLIError's own text is not its `localizedDescription`.
+            throw CLIError(errorDescription: "Failed to record video: \(CLIErrorMapping.failure(for: error).message)", code: .captureFailed)
         }
     }
 

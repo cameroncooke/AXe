@@ -32,7 +32,7 @@ axe record-video --udid <UDID> --follow-active-display --output active.mp4
 - Every later frame must keep the first accepted frame's boot. Test suites can also pin it with hidden `--expected-boot`: [device-reference.md](device-reference.md#automation-and-testing).
 - Each frame discovers the measured active ID/UUID under the common lease, with unchanged before/after context checks.
 - Only complete validated frames enter the movie. A new panel or orientation can be accepted between frames.
-- Low-rate capture: no smooth animation; does not cover every pose or rate. Fixed-screen recording and streaming keep their existing scope.
+- Low-rate capture, about 1.5 fps on a Duo: no smooth animation; does not cover every pose or rate. Input sent while it runs is mostly refused as `busy`. Fixed-screen recording and streaming keep their existing scope.
 
 ## Video canvas
 
@@ -69,4 +69,5 @@ axe record-video --udid <UDID> --follow-active-display --output active.mp4
 - No successful output after a stop before the first accepted frame, task cancellation or uncertain cleanup.
 - Late signals can arrive after publication. Parent termination and SIGKILL cleanup are not guaranteed.
 - Input between frames is possible.
-- Without a selected pair or `--follow-active-display`, legacy recording and path-only output are unchanged.
+- Without a selected pair or `--follow-active-display`, an ordinary simulator's recording and path-only output are unchanged.
+- iPhone Duo, with neither: the lit screen, upright, read from that screen's own surface. It follows a fold or a turn within a quarter of a second, fits a screen of another shape inside the first frame's size, reached about 25 fps at `--fps 30`, and holds no input lock. Use it to film a run of commands; use the two measured modes when every frame's context must be proved.

@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Darwin
 import Foundation
@@ -138,6 +139,50 @@ struct PlaygroundDuoMediaTests {
             let receipt: MovieReceipt = try process.receipt(MovieReceipt.self)
             try #require(receipt.output == file.path && receipt.acceptedFrames >= 2)
             try await PlaygroundMediaAssertions.movie(file, width: receipt.width, height: receipt.height, expectedFrames: receipt.acceptedFrames)
+            try await session.requireUnchanged(before)
+        } catch { await process.finish(); throw error }
+        await process.finish()
+    }
+
+    @Test("A plain recording is the lit screen, upright, and input goes through meanwhile", arguments: [false, true])
+    func plainRecording(inner: Bool) async throws {
+        let session = try MediaPlaygroundSession(name: "plain-movie")
+        let before = try await session.open(inner: inner, rotation: 90)
+        let file = session.directory.appendingPathComponent("plain.mp4")
+        let process = try session.start(["record-video", "--output", file.path, "--fps", "10", "--scale", "0.25"], name: "record")
+        do {
+            // Plain progress: "Captured 10 frames (9.8 FPS actual)".
+            let deadline = ProcessInfo.processInfo.systemUptime + 30
+            var progress = try session.stderr("record")
+            while !progress.contains("Captured ") {
+                try #require(process.isRunning, "Recording ended early: \(progress)")
+                try #require(ProcessInfo.processInfo.systemUptime < deadline, "No recorded frames: \(progress)")
+                try await Task.sleep(nanoseconds: 50_000_000)
+                progress = try session.stderr("record")
+            }
+            // The recording holds no input lease: a key that changes nothing on this page is accepted.
+            try await session.command(["key", "225"])
+            try process.signal(SIGINT)
+            try await process.wait(timeout: 20)
+            let stopDiagnostics = try session.stderr("record")
+            try #require(process.exitCode == 0, "Recording stop failed: \(stopDiagnostics)")
+
+            // The movie is the active screen's shape, a quarter of its size, with every frame upright.
+            let asset = AVURLAsset(url: file)
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            let size = try await track.load(.naturalSize)
+            let panel = before.catalogue.activePanel
+            let upright = (width: panel.nativePixelHeight, height: panel.nativePixelWidth)
+            #expect(abs(size.width - upright.width / 4) <= 2 && abs(size.height - upright.height / 4) <= 2,
+                "The movie is \(size), not a quarter of the \(inner ? "inner" : "outer") screen turned upright.")
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            reader.add(output)
+            try #require(reader.startReading())
+            var frames = 0
+            while let sample = output.copyNextSampleBuffer() { frames += CMSampleBufferGetNumSamples(sample) }
+            try #require(frames >= 10)
+            try await PlaygroundMediaAssertions.movie(file, width: Int(size.width), height: Int(size.height), expectedFrames: frames)
             try await session.requireUnchanged(before)
         } catch { await process.finish(); throw error }
         await process.finish()
