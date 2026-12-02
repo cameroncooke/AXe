@@ -52,9 +52,10 @@ struct SliderFrameDrag: Sendable {
     enum Axis: String, Equatable, Sendable { case horizontal, vertical }
 
     struct Options: Equatable, Sendable {
-        /// How far from the wanted fraction still counts as there. Never less than a point and a
-        /// half of the track; `SliderFrameDrag.tolerance` is the figure in use.
-        var tolerance = 0.01
+        /// How far from the wanted fraction still counts as there: half a percent, which for a slider
+        /// that reports whole percentages is the nearest one. Never less than a move and a half of
+        /// the track; `SliderFrameDrag.tolerance` is the figure in use.
+        var tolerance = 0.005
         /// Moves after the long one, for each press.
         var maximumCorrections = 5
         /// Presses. A second or third follows only a press that changed nothing, or a value that
@@ -99,8 +100,15 @@ struct SliderFrameDrag: Sendable {
     /// A held slider's value can take this long to reach the accessibility tree; a driver whose
     /// reads are faster waits this long after a move before it reads.
     static let settleSeconds = 0.4
-    /// A move is a path, not a jump: a driver spreads it over about this many points a second.
-    static let pointsPerSecond = 600.0
+    /// A move is a path, not a jump: a driver sends a point every few points of travel, about this
+    /// many points a second.
+    static let pointsPerSecond = 500.0
+    /// Touch events a driver sends at a move's last point once the path has reached it, a few tens
+    /// of milliseconds apart, before it reads. Measured on PencilKit's opacity slider (iPadOS 27.3):
+    /// the value it gives while a contact is held is the one before the contact's last event, so
+    /// without them it read up to 3 % behind where the contact had stopped, and every correction
+    /// chased a value that was already out of date.
+    static let restingEvents = 2
 
     let frame: Frame
     let target: Double
@@ -156,7 +164,7 @@ struct SliderFrameDrag: Sendable {
     mutating func start() -> Step {
         guard valid else { return finish(.gaveUp(fraction: nil, reason: .invalidInput)) }
         guard phase == .idle, contacts == 0 else { return final ?? .gaveUp(fraction: lastKnown, reason: .notConverging) }
-        if abs(value - target) <= tolerance { return finish(.done(fraction: value)) }
+        if isThere(value) { return finish(.done(fraction: value)) }
         return press()
     }
 
@@ -224,7 +232,7 @@ struct SliderFrameDrag: Sendable {
             unchanged += 1
         }
         lastHeld = finger
-        if abs(value - target) <= tolerance { return release(giveUp: nil) }
+        if isThere(value) { return release(giveUp: nil) }
         // Three moves in a row that change nothing: the press missed the knob, or the slider has
         // no value between the one it holds and the next.
         if unchanged >= 3 { return release(giveUp: respondedThisContact ? .notConverging : nil) }
@@ -253,7 +261,7 @@ struct SliderFrameDrag: Sendable {
         } else if pendingGiveUp == nil {
             pendingGiveUp = .unreadableValue
         }
-        if pendingGiveUp != .unreadableValue, abs(value - target) <= tolerance { return finish(.done(fraction: value)) }
+        if pendingGiveUp != .unreadableValue, isThere(value) { return finish(.done(fraction: value)) }
         if let pendingGiveUp { return finish(.gaveUp(fraction: lastKnown, reason: pendingGiveUp)) }
         guard contacts < options.maximumContacts else {
             return finish(.gaveUp(fraction: lastKnown, reason: respondedEver ? .notConverging : .noResponse))
@@ -268,6 +276,9 @@ struct SliderFrameDrag: Sendable {
     }
 
     private var lastKnown: Double? { reads > 0 ? value : nil }
+
+    /// Within tolerance of the target; 0.98 is within 0.01 of 0.97 though their difference is not quite 0.01.
+    private func isThere(_ fraction: Double) -> Bool { abs(fraction - target) <= tolerance + 1e-9 }
 
     // MARK: - Geometry
 

@@ -84,7 +84,7 @@ enum AgentModePublicErrorProjection {
 
     private static func sliderValue(_ source: SelectedSliderValueResult?) -> SelectedSliderValueResult? {
         source.map { value in
-            SelectedSliderValueResult(outcome: value.outcome,
+            SelectedSliderValueResult(phase: value.phase, outcome: value.outcome,
                 reason: sliderReason(value.reason, delivery: value.delivery), delivery: value.delivery,
                 requestedPercent: value.requestedPercent, initialValue: value.initialValue,
                 finalValue: value.finalValue, nativeTarget: value.nativeTarget,

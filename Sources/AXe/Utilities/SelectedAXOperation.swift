@@ -185,6 +185,22 @@ enum SelectedAXOperation {
                 }
                 let receipt = await FBSimulatorSliderEndpointController().run(endpoint: endpoint,
                     backend: backend, budgetSeconds: 15, maximumActions: 20)
+                // A slider with no native value range has no semantic endpoint; it is dragged along its frame.
+                if receipt.outcome == "failed", receipt.reason == "unsupportedValueDomain", receipt.actionAttempts == 0,
+                   receipt.delivery == "notDispatched", let selectorKind = ax.selectorKind {
+                    let drag = SliderFrameDragOperation(simulator: simulator, observation: live.initialObservation,
+                        live: live, target: .init(selectorKind: selectorKind, selectorValue: selectorValue,
+                            elementType: ax.elementType, expectedPID: expectedPID),
+                        admission: sliderAdmission, transportOwner: transportOwner)
+                    let execution = await drag.run(percent: endpoint == .maximum ? 100 : 0)
+                    result.sliderValue = execution.receipt
+                    if execution.error != nil { result.failure = .sliderFailed }
+                    if execution.cleanup == "uncertain" { result.failure = .cleanupUncertain }
+                    await live.closeAndWait()
+                    return response(request, brokerID: brokerID, result: result, observation: observation,
+                        outcome: execution.outcome, count: execution.enqueuedEventCount,
+                        cleanup: execution.cleanup, error: execution.error)
+                }
                 result.slider = SelectedSliderResult(receipt)
                 if receipt.outcome == "failed" { result.failure = .sliderFailed }
                 await live.closeAndWait()
@@ -203,7 +219,23 @@ enum SelectedAXOperation {
                     selectorKind: selectorKind, selectorValue: selectorValue, expectedPID: expectedPID,
                     elementType: ax.elementType,
                     admissionGuard: sliderAdmission, transportOwner: transportOwner)
-                let execution = await valueOwner.run(operation, percent: percentage)
+                var execution = await valueOwner.run(operation, percent: percentage)
+                // A slider with no native value range, refused before any input, is dragged along its frame.
+                if SliderFrameDragOperation.handles(execution) {
+                    // The native operation closed its context feed. The drag has one of its own for the
+                    // same screen, and goes ahead only in the context the request was admitted in.
+                    let context = try await FBSimulatorHIDNativeFreshnessProvider.start(for: simulator,
+                        screenID: display.id, screenUniqueID: display.uuid)
+                    feed = context
+                    guard context.initialObservation == live.initialObservation else {
+                        throw SelectedHIDFailure.invalid("The screen changed before the slider could be dragged")
+                    }
+                    execution = await SliderFrameDragOperation(simulator: simulator, observation: context.initialObservation,
+                        live: context, target: .init(selectorKind: selectorKind, selectorValue: selectorValue,
+                            elementType: ax.elementType, expectedPID: expectedPID),
+                        admission: sliderAdmission, transportOwner: transportOwner).run(percent: percentage)
+                    await context.closeAndWait()
+                }
                 result.sliderValue = execution.receipt
                 if execution.error != nil { result.failure = .sliderFailed }
                 if execution.cleanup == "uncertain" { result.failure = .cleanupUncertain }

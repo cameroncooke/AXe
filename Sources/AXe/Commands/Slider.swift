@@ -301,8 +301,10 @@ struct Slider: AsyncParsableCommand {
         let response = try SelectedHIDBroker.send(request, simulatorUDID: simulatorUDID)
         // The plain result line follows; the owned-route receipt stays behind --verbose.
         if selectedOutput.verbose { try CLIOutput.writeJSON(response) }
-        let outcome = endpoint == nil ? response.ax?.sliderValue?.outcome : response.ax?.slider?.outcome
-        let accepted: Set<String> = endpoint == nil ? ["reached", "alreadyAtValue"] : ["endpointObserved", "alreadyAtEndpoint"]
+        // An endpoint of a slider with no native value range comes back as a dragged value.
+        let dragged = response.ax?.sliderValue?.phase == "frameDrag"
+        let outcome = endpoint == nil || dragged ? response.ax?.sliderValue?.outcome : response.ax?.slider?.outcome
+        let accepted: Set<String> = endpoint == nil || dragged ? ["reached", "alreadyAtValue"] : ["endpointObserved", "alreadyAtEndpoint"]
         guard response.error == nil, response.cleanup != "uncertain", response.quarantine == nil,
               let outcome, accepted.contains(outcome) else {
             if SelectedInputOutput.failed(response) { throw SelectedInputOutput.failure(response) }
@@ -311,11 +313,11 @@ struct Slider: AsyncParsableCommand {
             throw CLIOutputFailure(code: response.ax?.failure?.rawValue ?? "sliderFailed",
                 message: "The slider did not reach \(formatPercent(targetNormalized * 100)). \(sent)")
         }
-    }
-
         guard let value = response.ax?.sliderValue, let tolerance = value.tolerance,
               let minimum = value.domainMinimum, let maximum = value.domainMaximum, maximum > minimum else { return nil }
         return tolerance / (maximum - minimum)
+    }
+
     private func performSliderDrag(_ dragPlan: SliderDragPlan, logger: AxeLogger) async throws {
         let physicalPoints = try await OrientationAwareCoordinates.translateBatch(
             points: [dragPlan.logicalStart, dragPlan.logicalEnd],
@@ -353,9 +355,9 @@ struct Slider: AsyncParsableCommand {
     private func pollObservedSliderValue(
         query: AccessibilityQuery,
         targetNormalized: Double,
+        tolerance: Double,
         logger: AxeLogger
     ) async throws -> SliderObservedValue {
-        tolerance: Double,
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(Self.verificationTimeout)
         var lastObservedValue: SliderObservedValue?

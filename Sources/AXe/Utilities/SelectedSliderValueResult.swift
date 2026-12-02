@@ -2,7 +2,10 @@ import Foundation
 
 /// Scalar physical value evidence; it does not expose raw native handles or app data.
 struct SelectedSliderValueResult: Codable, Sendable {
-    let phase = "physicalOwnedValue"
+    /// The route that set the value: "physicalOwnedValue" for a native slider, whose values are in
+    /// the slider's own units, and "frameDrag" for a slider that gives no native range, which was
+    /// dragged along its frame and whose values are percentages of that range.
+    let phase: String
     let outcome: String
     let reason: String?
     let delivery: String
@@ -18,6 +21,62 @@ struct SelectedSliderValueResult: Codable, Sendable {
     let elapsedSeconds: Double
     let nativeReadDiagnostic: SliderValueNativeReadDiagnostic?
     let replayed = false
+
+    init(phase: String = "physicalOwnedValue", outcome: String, reason: String?, delivery: String,
+         requestedPercent: Double, initialValue: Double?, finalValue: Double?, nativeTarget: Double?,
+         domainMinimum: Double?, domainMaximum: Double?, tolerance: Double?, moves: Int,
+         pickupReadPhases: Int, elapsedSeconds: Double, nativeReadDiagnostic: SliderValueNativeReadDiagnostic?) {
+        self.phase = phase; self.outcome = outcome; self.reason = reason; self.delivery = delivery
+        self.requestedPercent = requestedPercent; self.initialValue = initialValue; self.finalValue = finalValue
+        self.nativeTarget = nativeTarget; self.domainMinimum = domainMinimum; self.domainMaximum = domainMaximum
+        self.tolerance = tolerance; self.moves = moves; self.pickupReadPhases = pickupReadPhases
+        self.elapsedSeconds = elapsedSeconds; self.nativeReadDiagnostic = nativeReadDiagnostic
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case phase, outcome, reason, delivery, requestedPercent, initialValue, finalValue, nativeTarget
+        case domainMinimum, domainMaximum, tolerance, moves, pickupReadPhases, elapsedSeconds
+        case nativeReadDiagnostic, replayed
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        phase = try values.decodeIfPresent(String.self, forKey: .phase) ?? "physicalOwnedValue"
+        outcome = try values.decode(String.self, forKey: .outcome)
+        reason = try values.decodeIfPresent(String.self, forKey: .reason)
+        delivery = try values.decode(String.self, forKey: .delivery)
+        requestedPercent = try values.decode(Double.self, forKey: .requestedPercent)
+        initialValue = try values.decodeIfPresent(Double.self, forKey: .initialValue)
+        finalValue = try values.decodeIfPresent(Double.self, forKey: .finalValue)
+        nativeTarget = try values.decodeIfPresent(Double.self, forKey: .nativeTarget)
+        domainMinimum = try values.decodeIfPresent(Double.self, forKey: .domainMinimum)
+        domainMaximum = try values.decodeIfPresent(Double.self, forKey: .domainMaximum)
+        tolerance = try values.decodeIfPresent(Double.self, forKey: .tolerance)
+        moves = try values.decode(Int.self, forKey: .moves)
+        pickupReadPhases = try values.decode(Int.self, forKey: .pickupReadPhases)
+        elapsedSeconds = try values.decode(Double.self, forKey: .elapsedSeconds)
+        nativeReadDiagnostic = try values.decodeIfPresent(SliderValueNativeReadDiagnostic.self, forKey: .nativeReadDiagnostic)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(phase, forKey: .phase)
+        try values.encode(outcome, forKey: .outcome)
+        try values.encodeIfPresent(reason, forKey: .reason)
+        try values.encode(delivery, forKey: .delivery)
+        try values.encode(requestedPercent, forKey: .requestedPercent)
+        try values.encodeIfPresent(initialValue, forKey: .initialValue)
+        try values.encodeIfPresent(finalValue, forKey: .finalValue)
+        try values.encodeIfPresent(nativeTarget, forKey: .nativeTarget)
+        try values.encodeIfPresent(domainMinimum, forKey: .domainMinimum)
+        try values.encodeIfPresent(domainMaximum, forKey: .domainMaximum)
+        try values.encodeIfPresent(tolerance, forKey: .tolerance)
+        try values.encode(moves, forKey: .moves)
+        try values.encode(pickupReadPhases, forKey: .pickupReadPhases)
+        try values.encode(elapsedSeconds, forKey: .elapsedSeconds)
+        try values.encodeIfPresent(nativeReadDiagnostic, forKey: .nativeReadDiagnostic)
+        try values.encode(replayed, forKey: .replayed)
+    }
 }
 
 struct SelectedSliderValueExecution {

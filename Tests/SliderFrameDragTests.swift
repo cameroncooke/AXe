@@ -129,7 +129,7 @@ struct SliderFrameDragTests {
             Issue.record("Ended with \(run.final), \(comment ?? "")")
             return
         }
-        #expect(abs(fraction - target) <= tolerance, comment)
+        #expect(abs(fraction - target) <= tolerance + 1e-9, comment)
         #expect(abs(slider.value - target) <= tolerance + 0.006, comment)
         #expect(!slider.held, comment)
         #expect(run.reads <= maximumReads, "\(run.reads) reads, \(comment ?? "")")
@@ -188,7 +188,7 @@ struct SliderFrameDragTests {
                                 Issue.record("Ended with \(run.final): \(name)")
                                 continue
                             }
-                            #expect(abs(fraction - target) <= plan.tolerance && !slider.held, name)
+                            #expect(abs(fraction - target) <= plan.tolerance + 1e-9 && !slider.held, name)
                             #expect(run.reads <= 6, "\(run.reads) reads: \(name)")
                             worst = max(worst, run.reads); total += run.reads; runs += 1
                         }
@@ -208,6 +208,22 @@ struct SliderFrameDragTests {
         let run = drive(&plan, &slider)
         #expect(run.final == .done(fraction: 0.4))
         #expect(slider.touches == 0 && run.reads == 0)
+    }
+
+    @Test("A slider that reports whole percentages is set to the percentage asked for, not one beside it")
+    func wholePercentages() {
+        // 0.98 and 0.97 differ by a hair more than 0.01 in floating point, and 0.51 from 0.50 likewise.
+        for (current, target) in [(0.5, 0.51), (0.5, 0.49), (1.0, 0.99), (0.03, 0.97), (0.2, 0.625)] {
+            var slider = SimulatedSlider(zero: 212.5, one: 418.5, behaviour: .follows(takeUp: 0, grab: 20), value: current, quantum: 0.01)
+            var plan = SliderFrameDrag(frame: .init(x: 196.5, y: 983.5, width: 238, height: 36), current: current, target: target)
+            let run = drive(&plan, &slider)
+            guard case .done(let fraction) = run.final else {
+                Issue.record("Ended with \(run.final) for \(current) to \(target)")
+                continue
+            }
+            #expect(abs(fraction - target) <= 0.005 + 1e-9 && slider.touches == 1, "\(current) to \(target) read \(fraction)")
+            #expect(run.reads <= 3)
+        }
     }
 
     @Test("A slider whose value grows to the left is found out and reached")
@@ -334,7 +350,7 @@ struct SliderFrameDragTests {
 
     @Test("The tolerance is never finer than the track can give")
     func tolerance() {
-        #expect(SliderFrameDrag(frame: frame, current: 0, target: 1).tolerance == 0.01)
+        #expect(SliderFrameDrag(frame: frame, current: 0, target: 1).tolerance == 0.005)
         let short = SliderFrameDrag.Frame(x: 0, y: 0, width: 80, height: 20)
         #expect(abs(SliderFrameDrag(frame: short, current: 0, target: 1).tolerance - 1.5 / 60) < 1e-12)
         var options = SliderFrameDrag.Options()

@@ -27,7 +27,7 @@ enum SelectedHIDContract {
         }
         guard let ax = request.ax else { return nil }
         switch ax.kind {
-        case .sliderEndpoint where !sliderCompleted(response, for: ax):
+        case .sliderEndpoint where !sliderCompleted(response, for: ax) && !sliderDragged(response):
             return ("sliderFailed", "The slider did not report a complete endpoint result")
         case .semanticPress where !semanticPressConfirmed(response, for: ax):
             return ("semanticPressUnconfirmed",
@@ -58,6 +58,19 @@ enum SelectedHIDContract {
             return slider.delivery == "notDispatched" && slider.actionsReturned == 0
         default:
             return false
+        }
+    }
+
+    /// An endpoint of a slider that has no native value range is reached by a drag along its frame.
+    /// Success is that route's own verified outcome, with its input released.
+    private static func sliderDragged(_ response: SelectedHIDResponse) -> Bool {
+        guard let actual = response.ax, actual.slider == nil, let value = actual.sliderValue,
+              let pid = actual.expectedPID, pid > 0, actual.failure == nil, value.phase == "frameDrag",
+              value.reason == nil, value.outcome == response.outcome, response.cleanup != "uncertain" else { return false }
+        switch value.outcome {
+        case "reached": return value.delivery == "enqueuedAndDrained" && response.enqueuedEventCount > 0
+        case "alreadyAtValue": return value.delivery == "notStarted" && response.enqueuedEventCount == 0
+        default: return false
         }
     }
 
