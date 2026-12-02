@@ -133,10 +133,14 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
 
     private func run() async {
         do {
+            // How many channels this read has already had; see `runChannel`.
+            var read: (generation: UInt64, channels: Int) = (0, 0)
             while let generation = lock.withLock({ state.terminal == nil ? state.generation : nil }) {
+                read = read.generation == generation.id ? (generation.id, read.channels + 1) : (generation.id, 0)
                 let timeout = try Self.remaining(until: generation.deadline, failure: Self.treeUnavailable)
+                let earlier = read.channels
                 try await directory.withRawService(Self.service, timeout: timeout) { socket in
-                    try self.runChannel(socket, generation: generation)
+                    try self.runChannel(socket, generation: generation, earlierChannels: earlier)
                 }
             }
         } catch {
@@ -144,7 +148,10 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
         }
     }
 
-    private func runChannel(_ socket: DeviceTCPSocket, generation: Generation) throws {
+    /// One subscription. It returns for the session to open the next one when a newer read has replaced
+    /// its generation, when the two halves of a tree disagree, and when a read's first subscription
+    /// hears nothing at all.
+    private func runChannel(_ socket: DeviceTCPSocket, generation: Generation, earlierChannels: Int) throws {
         var nextID: UInt32 = 1
         func send(_ selector: String, argument: NSObject, expectsReply: Bool = false) throws -> UInt32 {
             let id = nextID
@@ -171,7 +178,14 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
         // A device that has sent nothing is asked once more. Asking restarts a tree it is still
         // building, and the first part of a large tree takes several seconds (about 0.9 s plus 15 ms per
         // element), so the second request waits 6 s: at 2.5 s it added 2.3 s to a 148-element read.
-        let retryAt = ContinuousClock.now + .milliseconds(6_000)
+        //
+        // A read's first subscription that has heard nothing after 5 s is given up instead: a
+        // subscription opened straight after the one before it sometimes never got a tree, and asking
+        // again on it changed nothing, so the read failed after its whole 20 s (iPhone Duo and iPad Pro,
+        // iOS 27, 2 December 2026: 1 read in 90 on the Duo, 1 in 5 on the iPad, and every read-back
+        // after a press). The subscription that follows it keeps the one repeated request.
+        let silent = earlierChannels == 0
+        let retryAt = ContinuousClock.now + .milliseconds(silent ? 5_000 : 6_000)
         var retryNeeded = true
         var firstTree = true
         var admission = PhysicalAXTreeAdmission()
@@ -191,6 +205,10 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
             }
             if retryNeeded, now >= retryAt {
                 retryNeeded = false
+                if silent, firstTree, onWire == nil {
+                    PhysicalDeviceTrace.note("ax.silent", seconds: nil, "no tree in 5 s, subscribing again")
+                    return
+                }
                 admission.reset()
                 socket.renewDeadline(after: try Self.remaining(until: generation.deadline, failure: Self.treeUnavailable))
                 _ = try send("clientNeedsAccessibility:", argument: NSNumber(value: true))
@@ -221,10 +239,26 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
                     // push followed its InitialDump after the retry point; a reset discarded that pair.
                     retryNeeded = false
                     clearSnapshot(generation: generation.id)
-                    if let archive = try admission.receive(bytes) {
+                    switch try admission.admit(bytes) {
+                    case .complete(let archive):
+                        PhysicalDeviceTrace.note("ax.pair", seconds: nil, "complete, \(archive.entries.count) records")
                         publish(archive, generation: generation.id)
                         firstTree = false
-                        retryNeeded = false
+                    case .waiting:
+                        break
+                    case .mismatched:
+                        // The two halves disagree, so the screen changed between them, and the device
+                        // sends nothing more on this subscription: before this, the read waited out its
+                        // whole time and failed (a read straight after a press, iPad Pro and iPhone Duo,
+                        // iOS 27, 2 December 2026). A new subscription gets a new pair, so this channel
+                        // ends and the session opens the next one for the same read.
+                        // A later pair on a channel that already gave its tree is left as it was: the
+                        // tree is withdrawn and the next read subscribes afresh.
+                        PhysicalDeviceTrace.note("ax.pair", seconds: nil, firstTree ? "mismatched, subscribing again" : "mismatched after the tree")
+                        if firstTree, onWire == nil {
+                            Thread.sleep(forTimeInterval: Self.resubscribePause)
+                            return
+                        }
                     }
                 } else if var request = onWire {
                     guard metadata.matches(request.pending.identity,
@@ -309,6 +343,9 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
             pending.ready.signal()
         }
     }
+
+    /// How long a mismatched pair waits before the next subscription, for the screen to come to rest.
+    private static let resubscribePause: TimeInterval = 0.15
 
     private static func remaining(until deadline: ContinuousClock.Instant, failure: Error) throws -> TimeInterval {
         let duration = ContinuousClock.now.duration(to: deadline)

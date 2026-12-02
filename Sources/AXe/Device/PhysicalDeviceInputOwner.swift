@@ -318,10 +318,42 @@ actor PhysicalDeviceInputOwner {
         }
     }
 
+    /// The display report, asked again when a connection for it gets no answer.
+    ///
+    /// Each report is a new connection to the device, answered in well under a second. Over a Wi-Fi
+    /// tunnel one now and then is never answered (iPhone Duo and iPad Pro, iOS 27, 2 December 2026), and
+    /// waiting the whole time for it failed the command that asked: a tree read, a tap by ID, a
+    /// split-view command. A report changes nothing on the device, so a silent one is abandoned after
+    /// `displayAnswerTime` and asked again while the caller's time lasts.
     private func readDisplay(timeout: TimeInterval) async throws -> PhysicalDeviceDisplay {
-        try await directory.readDisplay(deviceIdentifier: deviceIdentifier, coreDeviceVersion: coreDeviceVersion,
-                                        timeout: timeout)
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(timeout)
+        var attempt = 0
+        while true {
+            let remaining = clock.now.duration(to: deadline).timeInterval
+            guard remaining > 0 else { throw DeviceServiceError.timeout }
+            let share = min(remaining, Self.displayAnswerTime)
+            do {
+                return try await PhysicalDeviceTrace.measure("display") {
+                    try await directory.readDisplay(deviceIdentifier: deviceIdentifier,
+                        coreDeviceVersion: coreDeviceVersion, timeout: share)
+                }
+            } catch let error as DeviceServiceError {
+                switch error {
+                case .timeout, .connectionFailed:
+                    attempt += 1
+                    guard clock.now.duration(to: deadline) > .milliseconds(300) else { throw error }
+                    PhysicalDeviceTrace.note("display.retry", seconds: nil, "attempt \(attempt)")
+                    try await Task.sleep(for: .milliseconds(100))
+                default:
+                    throw error
+                }
+            }
+        }
     }
+
+    /// How long one display report may take before it is asked again. A report took 0.03 to 0.2 s.
+    static let displayAnswerTime: TimeInterval = 2
 
     private func handleInterruptedInput(_ error: Error) async throws -> Never {
         uncertain = true

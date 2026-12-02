@@ -149,19 +149,35 @@ struct PhysicalAXTreeArchive: Sendable {
 struct PhysicalAXTreeAdmission {
     private var initial: PhysicalAXTreeArchive.PairIdentity?
 
+    /// What one push did to the pair being received.
+    enum Outcome {
+        /// The first half, or an empty push: the second half is still to come.
+        case waiting
+        /// Both halves, of the same shape.
+        case complete(PhysicalAXTreeArchive)
+        /// A second half that does not match the first: the screen changed between the two, as it does
+        /// while a switch animates after a press. The device sends no third push by itself.
+        case mismatched
+    }
+
     mutating func receive(_ data: Data) throws -> PhysicalAXTreeArchive? {
+        if case let .complete(archive) = try admit(data) { return archive }
+        return nil
+    }
+
+    mutating func admit(_ data: Data) throws -> Outcome {
         let archive = try PhysicalAXTreeArchive.decode(data)
         switch archive.kind {
         case .initial:
             initial = archive.pairIdentity
-            return nil
+            return .waiting
         case .empty:
             initial = nil
-            return nil
+            return .waiting
         case .additional:
             defer { initial = nil }
-            guard let initial, archive.pairIdentity == initial else { return nil }
-            return archive
+            guard let initial, archive.pairIdentity == initial else { return .mismatched }
+            return .complete(archive)
         }
     }
 
