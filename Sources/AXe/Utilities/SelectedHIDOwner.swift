@@ -77,7 +77,16 @@ final class SelectedHIDOwner {
             do {
                 guard !shouldStop, !quarantined, !maintainingRetainedInput, !batchRunning else { throw SelectedHIDFailure.busy }
                 request = try await bindActiveDisplay(incoming)
-            } catch { return response(incoming, outcome: "rejectedBeforeInput", error: error) }
+            } catch {
+                // A helper that cannot list the simulator's displays in time refused every request that
+                // followed for as long as it lived (the 2 December full run, one boot of the Duo). It
+                // sent nothing, so it stops after this reply and the next command starts a new helper.
+                if Self.isDisplayTimeout(error) {
+                    shouldStop = true
+                    logger.info().log("Selected broker retiring after a display read timed out; request=\(incoming.requestID). No input was sent.")
+                }
+                return response(incoming, outcome: "rejectedBeforeInput", error: error)
+            }
         }
         do {
             guard !shouldStop, !quarantined, !maintainingRetainedInput, !batchRunning else { throw SelectedHIDFailure.busy }
@@ -367,6 +376,11 @@ final class SelectedHIDOwner {
 
     /// Selected input without a screen pair binds the screen that is active now. A retained contact
     /// keeps its original pair, so a fold or rotation since it began fails admission instead.
+    static func isDisplayTimeout(_ error: Error) -> Bool {
+        let text = String(describing: error)
+        return text.contains("Display enumeration timed out") || text.contains("Display discovery timed out")
+    }
+
     private func bindActiveDisplay(_ request: SelectedHIDRequest) async throws -> SelectedHIDRequest {
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
         if request.plainRoute == true {

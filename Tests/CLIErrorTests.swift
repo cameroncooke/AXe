@@ -147,6 +147,11 @@ struct CLIErrorTests {
         // Foundation's text for an error that has no description of its own.
         #expect(CLIErrorMapping.readable("The operation couldn\u{2019}t be completed. (AXe.SelectedAXWaitFailure error 1.)") == nil)
         #expect(CLIErrorMapping.readable("Target moved") == "Target moved.")
+        // An NSError's own sentence is kept; the rest of its rendering is not.
+        #expect(CLIErrorMapping.readable(#"Error Domain=com.facebook.FBSimulatorControl Code=0 "Display enumeration timed out" UserInfo={NSLocalizedDescription=Display enumeration timed out}"#)
+            == "Display enumeration timed out.")
+        #expect(CLIErrorMapping.readable(#"Error Domain=NSCocoaErrorDomain Code=4 "" UserInfo={}"#) == nil)
+        #expect(CLIErrorMapping.readable("Error Domain=NSPOSIXErrorDomain Code=2") == nil)
         #expect(CLIErrorMapping.readable("Selected siri boot identity differs; no input") == "Selected siri boot identity differs; no input.")
     }
 

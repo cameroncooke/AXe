@@ -174,6 +174,14 @@ enum CLIErrorMapping {
     /// `Error Domain=…`. Dumps stay in the `--verbose` receipt.
     static func readable(_ detail: String?) -> String? {
         guard let detail = detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty else { return nil }
+        // An NSError's rendering carries the sentence someone wrote for it in quotes, as in
+        // `Error Domain=com.facebook.FBSimulatorControl Code=0 "Display enumeration timed out" UserInfo={...}`.
+        // Dropping the whole rendering left "The input was refused" for a display that took too long to
+        // list, which hid the reason from the 2 December run's reader.
+        if detail.hasPrefix("Error Domain="),
+           let match = detail.range(of: #"(?<= Code=-?\d{1,12} ")[^"]{1,300}(?=")"#, options: .regularExpression) {
+            return readable(String(detail[match]))
+        }
         let dump = #"^[a-z][A-Za-z0-9]*(\(.*\))?$|^[A-Z][A-Za-z0-9.]*\(.*\)$|^Error Domain=|FBSimulatorControl\.|FBControlCore\.|\(\S+ error -?\d+\.\)$"#
         guard detail.range(of: dump, options: .regularExpression) == nil else { return nil }
         return sentence(detail)
