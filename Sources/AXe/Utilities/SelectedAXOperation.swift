@@ -194,7 +194,7 @@ enum SelectedAXOperation {
                         admission: sliderAdmission, transportOwner: transportOwner)
                     let execution = await drag.run(percent: endpoint == .maximum ? 100 : 0)
                     result.sliderValue = execution.receipt
-                    if execution.error != nil { result.failure = .sliderFailed }
+                    if execution.error != nil { result.failure = execution.covered ? .targetRejected : .sliderFailed }
                     if execution.cleanup == "uncertain" { result.failure = .cleanupUncertain }
                     await live.closeAndWait()
                     return response(request, brokerID: brokerID, result: result, observation: observation,
@@ -237,7 +237,7 @@ enum SelectedAXOperation {
                     await context.closeAndWait()
                 }
                 result.sliderValue = execution.receipt
-                if execution.error != nil { result.failure = .sliderFailed }
+                if execution.error != nil { result.failure = execution.covered ? .targetRejected : .sliderFailed }
                 if execution.cleanup == "uncertain" { result.failure = .cleanupUncertain }
                 await live.closeAndWait()
                 return response(request, brokerID: brokerID, result: result, observation: observation,

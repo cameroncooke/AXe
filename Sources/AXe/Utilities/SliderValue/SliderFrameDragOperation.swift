@@ -36,6 +36,8 @@ final class SliderFrameDragOperation {
     private var finalFraction: Double?
     private var tolerance: Double?
     private var frame: CGRect?
+    /// Why the last press was refused before its touch-down, when it was.
+    private var pressRefusal: String?
 
     /// One move of the held contact is sent as points this far apart at most, this long apart.
     private static let stepPoints = 6.0
@@ -88,7 +90,8 @@ final class SliderFrameDragOperation {
             moves: moves, pickupReadPhases: 0,
             elapsedSeconds: ProcessInfo.processInfo.systemUptime - started, nativeReadDiagnostic: nil)
         return SelectedSliderValueExecution(receipt: receipt, outcome: executionOutcome, error: receipt.reason,
-            enqueuedEventCount: finished.count, cleanup: finished.cleanup)
+            enqueuedEventCount: finished.count, cleanup: finished.cleanup,
+            covered: pressRefusal != nil && executionOutcome == "failedBeforeInput")
     }
 
     private static func text(_ error: Error) -> String {
@@ -123,7 +126,7 @@ final class SliderFrameDragOperation {
         }
     }
 
-    static func fraction(of value: FBSimulatorAXValue?) -> Double? {
+    nonisolated static func fraction(of value: FBSimulatorAXValue?) -> Double? {
         switch value {
         case .number(let number): return SliderFrameDrag.fraction(value: number)
         case .string(let text): return SliderFrameDrag.fraction(text: text)
@@ -176,6 +179,53 @@ final class SliderFrameDragOperation {
             if attempt < 4 { try await Task.sleep(nanoseconds: Self.settleNanoseconds) }
         }
         return previous ?? nil
+    }
+
+    // MARK: - Admission of the press
+
+    /// Whether the element a lookup at the press point answered with is where the slider's contact may
+    /// go down: the slider itself, or a part of it such as its knob. A part lies on the slider: its
+    /// frame holds the point and stays within the slider's frame, widened by half the slider's
+    /// thickness for a knob that is larger than its track. Anything else at the point, a sheet or
+    /// another control over the slider, is not the slider.
+    nonisolated static func pressLandsOnSlider(hitFrame: CGRect, hitIsSlider: Bool, slider: CGRect, point: CGPoint) -> Bool {
+        guard [hitFrame.minX, hitFrame.minY, hitFrame.width, hitFrame.height].allSatisfy(\.isFinite),
+              hitFrame.width > 0, hitFrame.height > 0, slider.width > 0, slider.height > 0,
+              hitFrame.insetBy(dx: -0.5, dy: -0.5).contains(point), slider.contains(point) else { return false }
+        if hitIsSlider { return abs(hitFrame.minX - slider.minX) < 0.5 && abs(hitFrame.minY - slider.minY) < 0.5
+            && abs(hitFrame.width - slider.width) < 0.5 && abs(hitFrame.height - slider.height) < 0.5 }
+        let margin = min(slider.width, slider.height) / 2
+        return slider.insetBy(dx: -margin, dy: -margin).contains(hitFrame)
+    }
+
+    /// A live lookup at the press point, in the slider's own app. The tree read says the slider is
+    /// enabled and visible in its app; it does not say what is on top of it. Another window over the
+    /// knob, as one iPad window can be over another, or a sheet of the same app, would take the
+    /// touch. So the element the simulator finds at the point must belong to the slider's process and
+    /// be the slider or a part of it; otherwise nothing is sent.
+    private func admitPress(at point: CGPoint) async throws {
+        func refuse(_ reason: String) -> SliderValueFailure {
+            pressRefusal = reason
+            return .rejected(reason)
+        }
+        guard let frame else { throw refuse("The slider's frame is unknown, so no touch was sent") }
+        try check()
+        let remaining = deadline - ProcessInfo.processInfo.systemUptime
+        let policy = try FBSimulatorAXAcquisitionPolicy(timeoutSeconds: min(max(remaining, 0.1), 4), maximumAttempts: 1)
+        let acquisition = try await PhaseTimer.measure("slider.frameDrag.pressCheck") {
+            try await FBSimulatorAXSnapshot.acquire(at: point, for: simulator, expectedPID: target.expectedPID,
+                observation: observation, freshnessProvider: live, policy: policy, includeNativeIdentity: false)
+        }
+        guard acquisition.outcome == .ready, let hit = acquisition.snapshot?.roots.first else {
+            throw refuse(acquisition.outcome == .noElementAtPoint
+                ? "Nothing answers where the slider's knob should be, so no touch was sent"
+                : "Something else is over the slider: what answers at its knob is not the slider's app, so no touch was sent")
+        }
+        guard hit.pid == target.expectedPID, let hitFrame = hit.frame,
+              Self.pressLandsOnSlider(hitFrame: hitFrame, hitIsSlider: matches(hit), slider: frame, point: point) else {
+            throw refuse("Something else is over the slider: the element at its knob is not the slider or a part of it, so no touch was sent")
+        }
+        try check()
     }
 
     // MARK: - Touching
@@ -243,7 +293,20 @@ final class SliderFrameDragOperation {
                 throw SliderValueFailure.rejected(Self.message(reason, reached: fraction, wanted: wanted))
             case .press(let from, let to):
                 let hid = try await openSession()
-                let down = try await hid.begin(at: cgPoint(from))
+                // The contact goes down only where the simulator finds the slider. The check runs
+                // inside the session's input admission, immediately before the DOWN it permits.
+                let press = cgPoint(from)
+                let admission = SliderPickupAdmissionGuard(observation: observation, pickup: press) { [self] in
+                    try await admitPress(at: press)
+                }
+                pressRefusal = nil
+                let down: FBSimulatorHIDSessionReceipt
+                do { down = try await hid.begin(at: press, admissionGuard: admission) }
+                catch {
+                    // The session wraps what its guard threw; the refusal itself is what the caller is told.
+                    if let pressRefusal { throw SliderValueFailure.rejected(pressRefusal) }
+                    throw error
+                }
                 guard down.outcome == .retained, let contact = down.token else {
                     throw SliderValueFailure.rejected("The slider's contact did not go down")
                 }

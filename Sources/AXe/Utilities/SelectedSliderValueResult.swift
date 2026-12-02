@@ -85,6 +85,9 @@ struct SelectedSliderValueExecution {
     let error: String?
     let enqueuedEventCount: Int
     let cleanup: String
+    /// The slider's first touch was refused because something else answers where it would go down.
+    /// Nothing was sent.
+    var covered = false
 }
 
 /// The broker keeps this owner beside its common lease. Uncertainty is sticky.
