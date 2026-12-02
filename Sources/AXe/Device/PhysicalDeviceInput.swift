@@ -114,11 +114,31 @@ struct PhysicalDeviceInput: Sendable {
             roots: try JSONDecoder().decode([AccessibilityElement].self, from: json), display: display)
     }
 
+    /// A native press on a checkbox by its ID. The pushed tree holds the frontmost app, and a control in
+    /// it is pressed from there, with the tree read twice around the press. A control the pushed tree
+    /// does not hold, in the other half of an iPhone Duo's split view or another iPad window, is found
+    /// in the whole screen's read and pressed where the device finds it.
     func semanticPress(identifier: String) async throws -> PhysicalSemanticPressReceipt {
-        guard case let .semanticPress(receipt) = try await client.exchange(.semanticPress(identifier: identifier)) else {
-            throw Self.badReply
+        do {
+            guard case let .semanticPress(receipt) = try await client.exchange(.semanticPress(identifier: identifier)) else {
+                throw Self.badReply
+            }
+            return receipt
+        } catch let failure as CLIOutputFailure where failure.code == "semanticTargetUnavailable" {
+            let snapshot = try await readAccessibility()
+            func find(_ elements: [AccessibilityElement]) -> [AccessibilityElement] {
+                elements.flatMap { ($0.normalizedUniqueId == identifier ? [$0] : []) + find($0.children ?? []) }
+            }
+            let matches = find(snapshot.roots)
+            guard matches.count == 1, let match = matches.first, match.type == "CheckBox", match.enabled != false,
+                  match.hidden != true, let frame = match.frame, frame.width > 0, frame.height > 0 else { throw failure }
+            let point = CGPoint(x: frame.x + frame.width / 2, y: frame.y + frame.height / 2)
+            guard case let .semanticPress(receipt) = try await client.exchange(
+                .pressAt(x: point.x, y: point.y, identifier: identifier, display: snapshot.display)) else {
+                throw Self.badReply
+            }
+            return receipt
         }
-        return receipt
     }
 
     /// One agent-mode request, answered by the broker's agent controller.
@@ -131,6 +151,14 @@ struct PhysicalDeviceInput: Sendable {
         let operation = PhysicalDeviceBrokerOperation.agent(try JSONEncoder().encode(request), sendsInput: sendsInput)
         guard case let .agent(reply) = try await client.exchange(operation) else { throw Self.badReply }
         return try JSONDecoder().decode(SelectedHIDResponse.self, from: reply)
+    }
+
+    /// What the device finds at a point of the interface, asked of the tree this session last read.
+    func hit(at point: CGPoint, on display: PhysicalDeviceDisplay) async throws -> PhysicalAgentHit? {
+        guard case let .hit(found) = try await client.exchange(.hit(x: point.x, y: point.y, display: display)) else {
+            throw Self.badReply
+        }
+        return found
     }
 
     /// What the split-view divider says, after performing one of its actions when one is named.

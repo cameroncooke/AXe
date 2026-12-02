@@ -15,13 +15,15 @@ import Foundation
 /// been replaced by another of the same name is refused, as a replaced control is on a simulator.
 enum PhysicalAgentTree {
     /// The applications of a device read, each element with its identity.
-    static func roots(json: Data) throws -> [FBSimulatorAXNode] {
+    /// `scrollAreas` is false for a plain read, which keeps the tree's own shape.
+    static func roots(json: Data, scrollAreas: Bool = true) throws -> [FBSimulatorAXNode] {
         guard let applications = try JSONSerialization.jsonObject(with: json) as? [[String: Any]] else {
             throw CLIOutputFailure(code: "treeUnavailable", message: "The device accessibility tree was not a list of applications.")
         }
         let named = applications.map { application -> [String: Any] in
             var seen: [String: Int] = [:]
-            return withIdentity(withScrollArea(application), pid: (application["pid"] as? NSNumber)?.int32Value ?? 0, seen: &seen)
+            return withIdentity(scrollAreas ? withScrollArea(application) : application,
+                                pid: (application["pid"] as? NSNumber)?.int32Value ?? 0, seen: &seen)
         }
         return try JSONDecoder().decode([FBSimulatorAXNode].self, from: JSONSerialization.data(withJSONObject: named))
     }
@@ -200,4 +202,17 @@ struct PhysicalAgentHit: Codable, Sendable, Equatable {
     /// Present when the lookup also asked the element about itself.
     var focused: Bool? = nil
     var value: String? = nil
+    var role: String? = nil
+    /// The range a slider reports for its value, where it reports one.
+    var minimum: Double? = nil
+    var maximum: Double? = nil
+
+    /// What a lookup also asks the element it finds.
+    enum Detail: String, Codable, Sendable {
+        case none
+        /// Whether it has the keyboard's focus, and its value.
+        case focus
+        /// Its value and the range it reports.
+        case value
+    }
 }

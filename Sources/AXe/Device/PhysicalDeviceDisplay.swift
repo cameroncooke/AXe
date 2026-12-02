@@ -171,21 +171,23 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
                       width: abs(first.x - second.x), height: abs(first.y - second.y))
     }
 
+    /// The digitizer's number for an edge of the interface. The digitizer numbers the panel's own edges,
+    /// whichever way the interface is turned: left 1, bottom 3, right 4, and 0 for the top, which is also
+    /// "no edge". Left, bottom and top were measured on an iPhone and an iPad; the panel's right edge
+    /// was measured as the bottom of the interface on an iPhone Duo's inner screen in landscape, first
+    /// on the simulator and on 2 December 2026 on the device, where a stroke from it went home. The
+    /// other three places the panel's right edge can be are filled in from that, and are not measured.
     func wireEdge(_ edge: PhysicalTouchEdge) throws -> UInt64 {
         switch (try resolvedOrientation(), edge) {
-        case (_, .none), (.portrait, .top), (.portraitUpsideDown, .bottom), (.landscapeFlipped, .left):
+        case (_, .none), (.portrait, .top), (.portraitUpsideDown, .bottom), (.landscapeFlipped, .left),
+             (.landscape, .right):
             return 0
-        case (.portrait, .left), (.landscape, .top), (.landscapeFlipped, .bottom):
+        case (.portrait, .left), (.landscape, .top), (.landscapeFlipped, .bottom), (.portraitUpsideDown, .right):
             return 1
-        case (.portrait, .bottom), (.landscape, .left), (.portraitUpsideDown, .top):
+        case (.portrait, .bottom), (.landscape, .left), (.portraitUpsideDown, .top), (.landscapeFlipped, .right):
             return 3
-        case (.landscape, .bottom):
-            // The panel's right edge. The simulator's input service takes 4 for it (an iPhone Duo's
-            // inner screen in landscape, iOS 27.3); not yet tried on a device.
+        case (.landscape, .bottom), (.portrait, .right), (.portraitUpsideDown, .left), (.landscapeFlipped, .top):
             return 4
-        default:
-            throw CLIOutputFailure(code: "unsupportedOnDevice",
-                message: "This edge gesture is unavailable in the current device display orientation.")
         }
     }
 

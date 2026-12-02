@@ -139,6 +139,26 @@ public enum FBPhysicalAXTreeProjection {
       return try bridge.live { (platform.axIsFocused(), platform.axValue().map { "\($0)" }) }
     }
 
+    /// Forgets what the device has answered about elements outside the pushed tree, so the next
+    /// question about one is asked again. An answer is otherwise kept for the whole read, which is
+    /// wrong for a value read back after an action.
+    public func forgetAnswers() {
+      bridge.forgetLiveAnswers()
+    }
+
+    /// A control's value with the range it reports, where it reports one: a slider's are how its value
+    /// becomes a fraction. One round trip each.
+    public func valueAndRange(of element: LiveElement) throws -> (value: String?, minimum: Double?, maximum: Double?) {
+      try Task.checkCancellation()
+      guard let platform = platformElement(element) else { return (nil, nil, nil) }
+      let native = platform as? AXPMacPlatformElement
+      return try bridge.live {
+        (platform.axValue().map { "\($0)" },
+         (native?.accessibilityMinValue() as? NSNumber)?.doubleValue,
+         (native?.accessibilityMaxValue() as? NSNumber)?.doubleValue)
+      }
+    }
+
     /// An element's label and role, each one round trip.
     public func labelAndRole(of element: LiveElement) throws -> (label: String?, role: String?) {
       try Task.checkCancellation()
@@ -421,6 +441,14 @@ public enum FBPhysicalAXTreeProjection {
 
     func check() throws {
       if let error = lock.withLock({ self.error }) { throw error }
+    }
+
+    func forgetLiveAnswers() {
+      lock.withLock {
+        liveAttributes.removeAll()
+        liveRequested.removeAll()
+        liveSingles.removeAll()
+      }
     }
 
     /// Runs one reader call with hit tests and whole-element reads allowed, and fails if any round trip did.

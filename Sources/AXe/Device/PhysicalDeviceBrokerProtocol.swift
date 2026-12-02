@@ -16,9 +16,16 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
     /// One agent-mode request, as `SelectedHIDRequest` JSON. The broker keeps the capture's table
     /// between commands, as a simulator's helper does. `sendsInput` is false for a capture or a read.
     case agent(Data, sendsInput: Bool)
+    /// What the device finds at a point of the interface, asked of the tree last read on `display`.
+    case hit(x: Double, y: Double, display: PhysicalDeviceDisplay)
+    /// A native press on the checkbox with this ID that the device finds at a point: the route to a
+    /// control in the half of split view the pushed tree does not hold.
+    case pressAt(x: Double, y: Double, identifier: String, display: PhysicalDeviceDisplay)
 
     var sendsInput: Bool {
         switch self {
+        case .pressAt: true
+        case .hit: false
         case let .agent(_, sendsInput): sendsInput
         case .display, .tree, .keepAlive: false
         case .touch, .keys, .button, .rotate, .semanticPress: true
@@ -68,6 +75,9 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
             duration = 0
         case .display, .keepAlive:
             duration = 0
+        case let .hit(x, y, _), let .pressAt(x, y, _, _):
+            guard x.isFinite, y.isFinite, x >= 0, y >= 0 else { throw Self.invalidOperation }
+            duration = 0
         case let .agent(request, _):
             guard !request.isEmpty, request.count <= 4 * 1024 * 1024 else { throw Self.invalidOperation }
             duration = 0
@@ -88,6 +98,7 @@ enum PhysicalDeviceBrokerValue: Codable, Sendable {
     case splitView(SplitViewState)
     /// The agent reply, as `SelectedHIDResponse` JSON.
     case agent(Data)
+    case hit(PhysicalAgentHit?)
 }
 
 enum PhysicalDeviceBrokerProtocol {

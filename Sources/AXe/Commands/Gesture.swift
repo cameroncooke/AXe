@@ -550,12 +550,6 @@ struct Gesture: PhysicalDeviceCommand {
             throw AutomationTarget.unsupportedOnDevice("Physical batch gesture steps require a preset.")
         }
         try selectedInput.refuseOnDevice(agent: agentMode.enabled)
-        guard insideQuery == nil else {
-            throw AutomationTarget.unsupportedOnDevice("--inside-id and --inside-label are not supported on a physical device. Use swipe with coordinates and --until-label.")
-        }
-        if case .preset(.swipeFromRightEdge) = gesture {
-            throw AutomationTarget.unsupportedOnDevice("Right edge swipe is not supported on a physical device.")
-        }
     }
 
     func runOnDevice(_ input: PhysicalDeviceInput) async throws {
@@ -565,22 +559,38 @@ struct Gesture: PhysicalDeviceCommand {
             switch preset {
             case .swipeFromLeftEdge: edge = .left
             case .swipeFromBottomEdge: edge = .bottom
+            case .swipeFromRightEdge: edge = .right
             case .swipeFromTopRightCorner: edge = .top
             default: edge = .none
+            }
+            // The same preset, laid out inside an element's frame instead of the screen, as on a
+            // simulator. A device's tree holds an app's accessibility elements and not the views around
+            // them, so the element named is one of those, not a scroll view.
+            var inside: SelectedHIDPath?
+            if let insideQuery {
+                let found = try await PhysicalAccessibilityCommands.frame(matching: insideQuery, on: input)
+                let points = preset.coordinates(screenWidth: found.frame.width, screenHeight: found.frame.height,
+                    distance: distance ?? Self.insideDistance)
+                let length = hypot(points.endX - points.startX, points.endY - points.startY)
+                inside = SelectedHIDPath(kind: .swipe, startX: found.frame.minX + points.startX,
+                    startY: found.frame.minY + points.startY, endX: found.frame.minX + points.endX,
+                    endY: found.frame.minY + points.endY, duration: duration ?? preset.defaultDuration,
+                    delta: min(delta ?? preset.defaultDelta, max(5, length / 4)),
+                    preDelay: preDelay ?? 0, postDelay: postDelay ?? 0)
             }
             if let query = until.query {
                 try await until.run(query, waitsForRest: false,
                     observe: { try await PhysicalAccessibilityCommands.observe(query, on: input) },
                     scroll: {
                         // Each step ends at rest; see `Swipe.restingPath`.
-                        var path = try selectedPath()
+                        var path = try inside ?? selectedPath()
                         path.endsAtRest = true
                         // A scroll preset is at least 200 points long; 25 points a move gives eight or more.
                         path.delta = min(path.delta ?? 50, 25)
                         try await PhysicalDeviceGestures.path(path, edge: edge, on: input)
                     })
             } else {
-                try await PhysicalDeviceGestures.path(selectedPath(), edge: edge, on: input)
+                try await PhysicalDeviceGestures.path(inside ?? selectedPath(), edge: edge, on: input)
             }
         case .pinch:
             try await PhysicalDeviceGestures.pinch(selectedPinch(), on: input)

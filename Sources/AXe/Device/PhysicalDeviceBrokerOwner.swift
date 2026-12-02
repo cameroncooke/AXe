@@ -174,6 +174,10 @@ actor PhysicalDeviceBrokerOwner {
                 await closeAccessibility()
                 throw error
             }
+        case let .pressAt(x, y, identifier, display):
+            return .semanticPress(try await agentPress(at: CGPoint(x: x, y: y), on: display, identifier: identifier))
+        case let .hit(x, y, display):
+            return .hit(try await agentHit(at: CGPoint(x: x, y: y), on: display, detail: .none))
         case let .agent(request, _):
             let session: PhysicalAgentSession
             if let agent {
@@ -423,29 +427,97 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
         }
     }
 
-    func agentHit(at point: CGPoint, on display: PhysicalDeviceDisplay, detail: Bool) async throws -> PhysicalAgentHit? {
+    func agentHit(at point: CGPoint, on display: PhysicalDeviceDisplay, detail: PhysicalAgentHit.Detail) async throws -> PhysicalAgentHit? {
+        try await live(on: display, budget: 8) { reader, displayID, _ in
+            try Self.lookUp(display.nativePoint(point), displayID: displayID, detail: detail, reader: reader)?.hit
+        }
+    }
+
+    func agentPress(at point: CGPoint, on display: PhysicalDeviceDisplay, identifier: String) async throws -> PhysicalSemanticPressReceipt {
+        let native = try display.nativePoint(point)
+        return try await live(on: display, budget: 12, acting: true) { reader, displayID, _ in
+            guard let found = try Self.lookUp(native, displayID: displayID, detail: .value, reader: reader),
+                  found.hit.identifier == identifier, try reader.labelAndRole(of: found.element).role == "AXCheckBox",
+                  let before = Self.boolean(found.hit.value) else {
+                throw CLIOutputFailure(code: "semanticTargetUnavailable",
+                    message: "The device did not find one switch or checkbox with this ID at its place on screen.")
+            }
+            try Task.checkCancellation()
+            guard try reader.perform(.press, on: found.element) else {
+                throw CLIOutputFailure(code: "semanticPressUnconfirmed", message: "The device did not accept AXPress.")
+            }
+            for count in 1...6 {
+                Thread.sleep(forTimeInterval: 0.12)
+                // The control at the point is asked afresh each time: an answer is otherwise kept.
+                reader.forgetAnswers()
+                let value = try Self.lookUp(native, displayID: displayID, detail: .value, reader: reader)?.hit.value
+                if let after = Self.boolean(value), after != before {
+                    return PhysicalSemanticPressReceipt(identifier: identifier, stateBefore: before, stateAfter: after,
+                        readbackCount: count, outcome: "switchValueChangedObserved", delivery: "nativeReplyAccepted")
+                }
+            }
+            throw CLIOutputFailure(code: "semanticPressUnconfirmed",
+                message: "The device accepted AXPress. AXe did not confirm the checkbox value change.")
+        }
+    }
+
+    private static func boolean(_ value: String?) -> Bool? {
+        switch value {
+        case "1": true
+        case "0": false
+        default: nil
+        }
+    }
+
+    private static func lookUp(_ native: CGPoint, displayID: UInt32, detail: PhysicalAgentHit.Detail,
+                               reader: FBPhysicalAXTreeProjection.LiveReader) throws -> (hit: PhysicalAgentHit, element: FBPhysicalAXTreeProjection.LiveElement)? {
+        guard let element = try reader.hit(at: native, displayID: displayID) else { return nil }
+        var hit = PhysicalAgentHit(pid: element.pid, identifier: element.identifier, frame: element.frame)
+        switch detail {
+        case .none:
+            break
+        case .focus:
+            let state = try reader.focusAndValue(of: element)
+            hit.focused = state.focused
+            hit.value = state.value
+        case .value:
+            let state = try reader.valueAndRange(of: element)
+            hit.value = state.value
+            hit.minimum = state.minimum
+            hit.maximum = state.maximum
+        }
+        return (hit, element)
+    }
+
+    /// Runs live requests against the tree the held session last read. `acting` admits an action on an
+    /// element the lookup found, which the pushed tree may not hold (the other app in split view).
+    private func live<T: Sendable>(on display: PhysicalDeviceDisplay, budget seconds: TimeInterval, acting: Bool = false,
+                                   _ body: @escaping @Sendable (FBPhysicalAXTreeProjection.LiveReader, UInt32, PhysicalDeviceDisplay) throws -> T) async throws -> T {
         guard let session = heldAccessibility, let displayID = display.lookupDisplayID else {
             throw CLIOutputFailure(code: "treeUnavailable", message: "The device's accessibility connection closed before the point lookup.")
         }
-        let budget = try ReadBudget(timeout: 8)
-        let archive = try await session.snapshot(timeout: budget.remaining()).archive
-        let native = try display.nativePoint(point)
+        let budget = try ReadBudget(timeout: seconds)
+        let snapshot = try await session.snapshot(timeout: budget.remaining())
+        let archive = snapshot.archive, sequence = snapshot.sequence
         do {
-            return try await Self.offPool(session) {
-                try FBPhysicalAXTreeProjection.read(archive: archive.data,
-                    entries: PhysicalAccessibility.projectionEntries(archive), forward: { request in
-                        try Self.forward(request, to: session, timeout: min(2.5, budget.remaining()))
-                    }) { _, reader in
-                        guard let element = try reader.hit(at: native, displayID: displayID) else { return nil }
-                        var hit = PhysicalAgentHit(pid: element.pid, identifier: element.identifier, frame: element.frame)
-                        if detail {
-                            let state = try reader.focusAndValue(of: element)
-                            hit.focused = state.focused
-                            hit.value = state.value
+            let value = try await PhysicalDeviceTrace.measure(acting ? "live.act" : "live.lookup") {
+                try await Self.offPool(session) {
+                    try FBPhysicalAXTreeProjection.read(archive: archive.data,
+                        entries: PhysicalAccessibility.projectionEntries(archive), forward: { request in
+                            let action = request.requestType == 7
+                            guard !action || acting else {
+                                throw CLIOutputFailure(code: "invalidAccessibilityRequest", message: "A lookup sends no action.")
+                            }
+                            return try Self.forward(request, to: session, timeout: min(2.5, budget.remaining()),
+                                expectedSequence: action ? sequence : nil, outsideTree: action)
+                        }) { _, reader in
+                            try body(reader, displayID, display)
                         }
-                        return hit
-                    }
+                }
             }
+            // An action changes the screen; the next read must not reuse this connection's tree.
+            if acting { await closeAccessibility() }
+            return value
         } catch {
             await closeAccessibility()
             throw error
@@ -464,15 +536,6 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
     func agentKeys(_ steps: [PhysicalKeyStep]) async throws {
         try await agentInput().keys(steps)
         lockRecheck.inputSent(at: .now, lockButton: false)
-    }
-
-    func agentSemanticPress(identifier: String) async throws -> PhysicalSemanticPressReceipt {
-        do {
-            return try await semanticPress(identifier, on: agentInput())
-        } catch {
-            await closeAccessibility()
-            throw error
-        }
     }
 
     private var heldAccessibility: DeviceAccessibilitySession? {

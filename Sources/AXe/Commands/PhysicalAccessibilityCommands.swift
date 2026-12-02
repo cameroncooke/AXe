@@ -1,3 +1,4 @@
+import FBSimulatorControl
 import Foundation
 
 enum PhysicalAccessibilityCommands {
@@ -97,6 +98,19 @@ enum PhysicalAccessibilityCommands {
         }
         try Task.checkCancellation()
         _ = try budget()
+        if fresh.overlapped {
+            // The tree alone cannot say which of two overlapping branches is on top, so the device is
+            // asked what is at the point. Before this the tap was refused: on the Playground's controls
+            // page a button under another branch's frame could not be tapped by ID on a device at all.
+            let roots = try PhysicalAgentTree.roots(json: fresh.json, scrollAreas: false)
+            guard let application = roots.first(where: { $0.pid == fresh.rootPID }),
+                  let node = Self.node(at: fresh.path, in: roots) else { throw ambiguousPoint }
+            let hit = try await input.hit(at: fresh.point, on: fresh.display)
+            guard PhysicalAgentTree.cover(of: node, at: fresh.point, hit: hit, in: application) == .clear else {
+                throw CLIOutputFailure(code: "elementNotHittable",
+                    message: "Another element is at the matched element's tap point on the device.")
+            }
+        }
         // A long press, double tap or two-finger tap supplies its own contact plan for the point.
         try await input.perform(steps?(fresh.point) ?? [
             PhysicalTouchStep(points: [fresh.point], phase: .down, delayAfter: 0.05),
@@ -133,6 +147,31 @@ enum PhysicalAccessibilityCommands {
         throw lastError
     }
 
+    private static func node(at path: [Int], in roots: [FBSimulatorAXNode]) -> FBSimulatorAXNode? {
+        guard let first = path.first, roots.indices.contains(first) else { return nil }
+        var node = roots[first]
+        for index in path.dropFirst() {
+            guard node.children.indices.contains(index) else { return nil }
+            node = node.children[index]
+        }
+        return node
+    }
+
+    private static var ambiguousPoint: CLIOutputFailure {
+        CLIOutputFailure(code: "ambiguousPoint", message: "Accessibility elements from different branches cover this point.")
+    }
+
+    /// The frame of the one visible element a selector names, for a gesture laid out inside it.
+    static func frame(matching query: AccessibilityQuery, on input: PhysicalDeviceInput) async throws -> (frame: CGRect, display: PhysicalDeviceDisplay) {
+        let snapshot = try await input.readAccessibility(timeout: readBudget)
+        try snapshot.display.requireResolvedOrientation()
+        let tree = VisibleTree(snapshot)
+        guard let target = try tree.target(matching: query, elementType: nil, ownsPoint: false) else {
+            throw missingTarget
+        }
+        return (target.frame, target.display)
+    }
+
     private static var missingTarget: CLIOutputFailure {
         CLIOutputFailure(code: "elementNotFound", message: "No accessibility element matches this selector on the physical device.")
     }
@@ -143,6 +182,7 @@ enum PhysicalAccessibilityCommands {
 
     private struct VisibleTree {
         let display: PhysicalDeviceDisplay
+        let json: Data
         let entries: [Entry]
 
         var bounds: CGRect {
@@ -151,6 +191,7 @@ enum PhysicalAccessibilityCommands {
 
         init(_ snapshot: PhysicalAccessibilitySnapshot) {
             display = snapshot.display
+            json = snapshot.json
             var entries: [Entry] = []
             func append(_ nodes: [AccessibilityElement], to parentPath: [Int], visible: Bool, rootPID: Int32?) {
                 for (index, element) in nodes.enumerated() {
@@ -166,19 +207,31 @@ enum PhysicalAccessibilityCommands {
         }
 
         func hit(at point: CGPoint) throws -> Entry? {
-            let matches = entries.filter {
-                $0.visible && $0.path.count > 1 && $0.frame?.contains(point) == true
-            }
+            let matches = covering(point)
             guard let deepest = matches.max(by: { $0.path.count < $1.path.count }) else { return nil }
             // Tree dumps give geometry but no verified z-order for overlapping branches.
-            guard matches.allSatisfy({ deepest.path.starts(with: $0.path) }) else {
-                throw CLIOutputFailure(code: "ambiguousPoint",
-                    message: "Accessibility elements from different branches cover this point.")
-            }
+            guard matches.allSatisfy({ deepest.path.starts(with: $0.path) }) else { throw PhysicalAccessibilityCommands.ambiguousPoint }
             return deepest
         }
 
-        func target(matching query: AccessibilityQuery, elementType: String?) throws -> Target? {
+        /// The rectangle the visible descendants of the element at `path` cover, within the display.
+        func content(of path: [Int]) -> CGRect? {
+            guard let bounds = try? bounds else { return nil }
+            var area: CGRect?
+            for entry in entries where entry.visible && entry.path.count > path.count && entry.path.starts(with: path) {
+                guard let frame = entry.frame else { continue }
+                area = area.map { $0.union(frame) } ?? frame
+            }
+            let visible = area?.intersection(bounds)
+            return visible.flatMap { $0.isNull || $0.width < 2 || $0.height < 2 ? nil : $0 }
+        }
+
+        private func covering(_ point: CGPoint) -> [Entry] {
+            entries.filter { $0.visible && $0.path.count > 1 && $0.frame?.contains(point) == true }
+        }
+
+        /// `ownsPoint` false takes a container whose middle another element has, for a gesture inside it.
+        func target(matching query: AccessibilityQuery, elementType: String?, ownsPoint: Bool = true) throws -> Target? {
             let wanted: String
             switch query {
             case .id(let value), .label(let value), .value(let value):
@@ -198,20 +251,31 @@ enum PhysicalAccessibilityCommands {
                 throw CLIOutputFailure(code: "ambiguousElement",
                     message: "Multiple accessibility elements match this selector. Use a unique identifier.")
             }
-            guard match.visible, match.element.enabled != false, let frame = match.frame,
+            // An application reports the display's upright size as its frame whichever way the interface
+            // is turned and whichever half it has; what its elements cover is where it is.
+            let reported = !ownsPoint && match.path.count == 1 ? content(of: match.path) : match.frame
+            guard match.visible, match.element.enabled != false, let frame = reported,
                   try bounds.contains(frame), let pid = match.element.pid, pid > 0,
                   let rootPID = match.rootPID, rootPID > 0 else {
                 throw CLIOutputFailure(code: "elementNotHittable",
                     message: "The selected accessibility element does not have a visible, enabled target inside the display.")
             }
             let point = CGPoint(x: frame.midX, y: frame.midY)
-            guard let hit = try hit(at: point), hit.path.starts(with: match.path), hit.element.pid == pid else {
-                throw CLIOutputFailure(code: "elementNotHittable",
-                    message: "The matched accessibility element does not own its tap point.")
+            // Elements of another branch whose frames also hold the point: the tree cannot say which is
+            // on top, so the tap asks the device (see `tap`).
+            let overlapped = ownsPoint && covering(point).contains {
+                !$0.path.starts(with: match.path) && !match.path.starts(with: $0.path)
+            }
+            if ownsPoint, !overlapped {
+                guard let hit = try hit(at: point), hit.path.starts(with: match.path), hit.element.pid == pid else {
+                    throw CLIOutputFailure(code: "elementNotHittable",
+                        message: "The matched accessibility element does not own its tap point.")
+                }
             }
             return Target(path: match.path, pid: pid, rootPID: rootPID,
                 type: match.element.type, role: match.element.role, identifier: match.element.normalizedUniqueId,
-                label: match.element.AXLabel, value: match.element.AXValue, frame: frame, display: display)
+                label: match.element.AXLabel, value: match.element.AXValue, frame: frame, display: display,
+                overlapped: overlapped, json: overlapped ? json : Data())
         }
     }
 
@@ -241,6 +305,10 @@ enum PhysicalAccessibilityCommands {
         let value: String?
         let frame: CGRect
         let display: PhysicalDeviceDisplay
+        /// Another branch's frame also holds the tap point.
+        var overlapped = false
+        /// The read the target came from, kept only when the device must be asked about the point.
+        var json = Data()
 
         var point: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
     }

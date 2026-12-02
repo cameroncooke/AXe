@@ -2,7 +2,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 
-enum PhysicalTouchEdge: String, Codable, Sendable { case none, left, top, bottom }
+enum PhysicalTouchEdge: String, Codable, Sendable { case none, left, top, bottom, right }
 
 enum PhysicalTouchPhase: UInt64, Codable, Sendable {
     case down = 0

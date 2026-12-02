@@ -7,14 +7,13 @@ protocol PhysicalAgentDevice: Sendable {
     func agentDisplay() async throws -> PhysicalDeviceDisplay
     /// A fresh read of every application on screen, with each element's focus state.
     func agentTree() async throws -> (json: Data, display: PhysicalDeviceDisplay)
-    /// What the device finds at a point of the interface, asked of the tree last read. `detail` also
-    /// asks the element for its focus and value.
-    func agentHit(at point: CGPoint, on display: PhysicalDeviceDisplay, detail: Bool) async throws -> PhysicalAgentHit?
+    /// What the device finds at a point of the interface, asked of the tree last read.
+    func agentHit(at point: CGPoint, on display: PhysicalDeviceDisplay, detail: PhysicalAgentHit.Detail) async throws -> PhysicalAgentHit?
+    /// A native press on the checkbox at a point, with no touch, in whichever app is there.
+    func agentPress(at point: CGPoint, on display: PhysicalDeviceDisplay, identifier: String) async throws -> PhysicalSemanticPressReceipt
     /// Sends the touch, refused when the display is no longer `display`.
     func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay) async throws
     func agentKeys(_ steps: [PhysicalKeyStep]) async throws
-    /// A native press on a checkbox, with no touch.
-    func agentSemanticPress(identifier: String) async throws -> PhysicalSemanticPressReceipt
 }
 
 /// Agent mode's executor for a physical iPhone or iPad.
@@ -229,7 +228,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
     /// Asks the device what is at the point and refuses a target that something else covers.
     private func requireClear(_ node: FBSimulatorAXNode, at point: CGPoint, on screen: Screen) async throws {
         let hit = try await PhaseTimer.measure("device.hit") {
-            try await device.agentHit(at: point, on: screen.display, detail: false)
+            try await device.agentHit(at: point, on: screen.display, detail: .none)
         }
         switch PhysicalAgentTree.cover(of: node, at: point, hit: hit, in: screen.application) {
         case .clear:
@@ -241,16 +240,29 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
 
     // MARK: - Accessibility press
 
+    /// An accessibility press on a checkbox, sent to the element the device finds at the control's
+    /// middle, so it reaches either half of split view. The control is found on a fresh read by its ID,
+    /// and the device must find that same control at the point before it is asked to press.
     private func press(_ request: SelectedHIDRequest, ax: SelectedAXRequest,
                        context: inout SelectedHIDContext?) async throws -> SelectedHIDResponse {
         guard let identifier = ax.selectorValue else { throw SelectedHIDFailure.invalid("Missing semantic press ID") }
-        let display = try await device.agentDisplay()
-        let measured = try PhysicalAgentTree.context(udid: udid, display: display)
-        context = measured
-        try request.agentAdmission?.validateContext(measured)
-        let receipt = try await device.agentSemanticPress(identifier: identifier)
-        var response = succeeded(request, outcome: receipt.outcome, count: 0, context: measured)
-        response.ax = SelectedAXResult(kind: .semanticPress, expectedPID: ax.expectedPID)
+        let screen = try await read(request, pid: ax.expectedPID, context: &context)
+        let snapshot = try screen.snapshot()
+        try request.agentAdmission?.validateScreen(snapshot)
+        let node = try snapshot.match(target: .semantic(kind: .id, value: identifier, elementType: nil))
+        try request.agentAdmission?.target?.validate(node)
+        guard node.type == "CheckBox", let frame = node.frame, frame.width > 0, frame.height > 0,
+              node.enabled != false, node.hidden != true else {
+            throw AgentModeFailure("semanticTargetUnavailable", "An accessibility press on a device needs one visible, enabled switch or checkbox with this ID, so nothing was sent. Tap the control instead.")
+        }
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        try await requireClear(node, at: point, on: screen)
+        let receipt = try await device.agentPress(at: point, on: screen.display, identifier: identifier)
+        var response = succeeded(request, outcome: receipt.outcome, count: 0, context: screen.context)
+        var result = SelectedAXResult(kind: .semanticPress, expectedPID: screen.pid)
+        result.target = node
+        response.ax = result
+        response.splitView = Self.halves(screen)
         return response
     }
 
@@ -341,7 +353,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         let lost = AgentModeFailure("fieldNotFocused", "The keyboard's focus left the text field while typing, so the remaining keys were not sent. Read the screen to see what was typed; do not send the text again.")
         if let frame = field.frame {
             let point = CGPoint(x: frame.midX, y: frame.midY)
-            if let hit = try? await device.agentHit(at: point, on: screen.display, detail: true), hit.pid == pid,
+            if let hit = try? await device.agentHit(at: point, on: screen.display, detail: .focus), hit.pid == pid,
                abs(hit.frame.width - frame.width) < 1, abs(hit.frame.height - frame.height) < 1,
                (hit.identifier ?? "") == (field.identifier ?? ""), let focused = hit.focused {
                 guard focused else { throw lost }
@@ -409,7 +421,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
                 point = first
             }
             try await requireClear(node, at: point, on: screen)
-        } else if let hit = try await device.agentHit(at: first, on: screen.display, detail: false), hit.pid != screen.pid,
+        } else if let hit = try await device.agentHit(at: first, on: screen.display, detail: .none), hit.pid != screen.pid,
                   !Self.belongs(hit.pid, to: screen.application) {
             // A coordinate action has no control to check, only its app: another process at the first
             // point is an alert or another app.
