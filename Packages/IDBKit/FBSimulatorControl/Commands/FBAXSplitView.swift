@@ -272,10 +272,18 @@ extension FBAXSplitView {
   /// window's. After "Left" or "Right" with no second window, iPadOS shrinks the window to three
   /// quarters and slides it off the side, a strip 42 points wide left showing, and shows the home screen
   /// so that another app can be chosen. The app goes on reporting its frames as if it had its tiled place.
-  public static func windowIsAside(applicationLabel: String?, size: CGSize, cards: [WindowCard]) -> Bool {
+  ///
+  /// An app whose card has the whole screen is on screen whatever size it reports. Measured on the
+  /// iPad Air simulator (iOS 27.3): an app that opens a smaller window of its own, 656 by 944 points
+  /// at (82, 118), reports a frame of 738 by 1062 while its card is the screen's 820 by 1180.
+  public static func windowIsAside(applicationLabel: String?, size: CGSize, cards: [WindowCard], screen: CGSize) -> Bool {
     guard let applicationLabel, size.width > 0, size.height > 0 else { return false }
     let own = cards.filter { $0.application == applicationLabel }
-    return !own.isEmpty && !own.contains { abs($0.frame.width - size.width) < 1 && abs($0.frame.height - size.height) < 1 }
+    let fillsScreen = own.contains {
+      abs($0.frame.minX) < 1 && abs($0.frame.minY) < 1 && $0.frame.width >= screen.width - 1 && $0.frame.height >= screen.height - 1
+    }
+    return !own.isEmpty && !fillsScreen
+      && !own.contains { abs($0.frame.width - size.width) < 1 && abs($0.frame.height - size.height) < 1 }
   }
 
   /// The applications on screen, each moved to where its window is, application frame included. An app
@@ -295,7 +303,7 @@ extension FBAXSplitView {
         placed += application
         continue
       }
-      if windowIsAside(applicationLabel: root["AXLabel"] as? String, size: frame.size, cards: cards) {
+      if windowIsAside(applicationLabel: root["AXLabel"] as? String, size: frame.size, cards: cards, screen: screen) {
         if index == 0 { frontmostPlaced = false }
         continue
       }

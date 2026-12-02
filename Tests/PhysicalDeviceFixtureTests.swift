@@ -663,11 +663,16 @@ struct PhysicalDeviceDisplayTests {
         #expect(both.applications.count == 2 && buttonX(both.applications, 0) == 24 && buttonX(both.applications, 1) == 439)
         // Set aside for the home screen: the card is drawn at three quarters of the window's size.
         let aside: [FBAXSplitView.WindowCard] = [("Playground", CGRect(x: -261, y: 114, width: 303, height: 824))]
-        #expect(FBAXSplitView.windowIsAside(applicationLabel: "Playground", size: CGSize(width: 405, height: 1057), cards: aside))
-        #expect(!FBAXSplitView.windowIsAside(applicationLabel: "Playground", size: CGSize(width: 405, height: 1057), cards: pair))
-        #expect(!FBAXSplitView.windowIsAside(applicationLabel: "Notes", size: CGSize(width: 405, height: 1057), cards: aside))
+        #expect(FBAXSplitView.windowIsAside(applicationLabel: "Playground", size: CGSize(width: 405, height: 1057), cards: aside, screen: screen))
+        #expect(!FBAXSplitView.windowIsAside(applicationLabel: "Playground", size: CGSize(width: 405, height: 1057), cards: pair, screen: screen))
+        #expect(!FBAXSplitView.windowIsAside(applicationLabel: "Notes", size: CGSize(width: 405, height: 1057), cards: aside, screen: screen))
         let away = FBAXSplitView.placingWindows([app(10, "Playground", 405, 1057)], cards: aside, screen: screen) { _ in 10 }
         #expect(!away.frontmostPlaced && away.applications.isEmpty)
+        // An app with a smaller window of its own reports a smaller frame than its card, which has the whole screen.
+        let wholeScreen: [FBAXSplitView.WindowCard] = [("Playground", CGRect(origin: .zero, size: screen))]
+        #expect(!FBAXSplitView.windowIsAside(applicationLabel: "Playground", size: CGSize(width: 738, height: 1062), cards: wholeScreen, screen: screen))
+        let inset = FBAXSplitView.placingWindows([app(10, "Playground", 738, 1062)], cards: wholeScreen, screen: screen) { _ in nil }
+        #expect(inset.frontmostPlaced && inset.applications.count == 1 && rootX(inset.applications, 0) == 0)
         // A window that is not where its card says, because nothing of it answers there, is left out.
         let covered = FBAXSplitView.placingWindows([app(10, "Playground", 442, 760)], cards: floating, screen: screen) { _ in 1 }
         #expect(!covered.frontmostPlaced && covered.applications.isEmpty)
