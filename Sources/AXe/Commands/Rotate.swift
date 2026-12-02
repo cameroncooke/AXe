@@ -5,7 +5,7 @@ import FBSimulatorControl
 
 struct Rotate: PhysicalDeviceCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Rotate the iPhone Duo or a physical device left or right.",
+        abstract: "Rotate a simulator or a physical device left or right.",
         discussion: """
         AXe waits until the screen reaches the new orientation; on the iPhone Duo it then prints the active screen. This is not the two-finger gesture rotate.
 
@@ -14,7 +14,7 @@ struct Rotate: PhysicalDeviceCommand {
           axe rotate right --udid <UDID>
         """)
     @Argument(help: "left or right.") var direction: String
-    @Option(name: .customLong("udid"), help: "UDID of the iPhone Duo simulator or physical device.") var simulatorUDID: String
+    @Option(name: .customLong("udid"), help: "UDID of the simulator or physical device.") var simulatorUDID: String
 
     @OptionGroup var deviceSet: SimulatorDeviceSetOptions
     @Option(name: .customLong("screen-id"), help: "iPhone Duo: refuse unless this screen is active.") var screenID: UInt32?
@@ -74,6 +74,10 @@ struct Rotate: PhysicalDeviceCommand {
     func run() async throws {
         if try await runOnDeviceIfTargeted() { return }
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: AxeLogger())
+        if (try? FBSimulatorNativeContextReader.capability(for: simulator))?.hinge != .supported {
+            try await turnOneScreenSimulator(simulator)
+            return
+        }
         let display: (id: UInt32, uuid: UUID)
         let boot: String
         if let screenID, let screenUUID, let uuid = UUID(uuidString: screenUUID) {
@@ -98,6 +102,49 @@ struct Rotate: PhysicalDeviceCommand {
         let output = RotateOutput(udid: simulatorUDID, direction: receipt.direction.rawValue,
             previousRotation: receipt.before.rotation, activeScreen: displays.activeScreen)
         try DeviceState.emit(output, text: output.textLines)
+    }
+
+    /// The orientation a quarter turn from `rotation` degrees, as Simulator's Rotate Left and Rotate
+    /// Right give it. An iPhone has no upside-down portrait, so a turn that would land there goes on
+    /// to the next landscape.
+    static func turned(from rotation: Int, left: Bool, isPad: Bool) -> (rotation: Int, orientation: FBSimulatorHIDDeviceOrientation)? {
+        let step = left ? 90 : 270
+        var target = (((rotation % 360) + 360) % 360 + step) % 360
+        if target == 180, !isPad { target = (target + step) % 360 }
+        let orientations: [Int: FBSimulatorHIDDeviceOrientation] = [0: .portrait, 90: .landscapeLeft,
+                                                                    180: .portraitUpsideDown, 270: .landscapeRight]
+        return orientations[target].map { (target, $0) }
+    }
+
+    /// An ordinary iPhone or iPad simulator: sends the device orientation, as Simulator's Rotate menu
+    /// does, and waits for the screen to follow. An app that does not take the orientation keeps the
+    /// screen as it was, which is reported as `rotationUnconfirmed`.
+    private func turnOneScreenSimulator(_ simulator: FBSimulator) async throws {
+        guard screenID == nil, screenUUID == nil, expectedBoot == nil, !verbose else {
+            throw CLIOutputFailure(code: "invalidArguments",
+                message: "--screen-id, --screen-uuid and --verbose are for the iPhone Duo.")
+        }
+        let (_, before) = try await DeviceState.displays(for: simulator)
+        let isPad = (simulator.device.deviceType?.name ?? "").hasPrefix("iPad")
+        guard let rotation = before.activeScreen.rotation,
+              let turn = Self.turned(from: rotation, left: direction == "left", isPad: isPad) else {
+            throw CLIOutputFailure(code: "rotationFailed", message: "The screen's orientation could not be read.")
+        }
+        let hid = try await FBSimulatorHID.ready(for: simulator)
+        try await FBSimulatorHIDEvent.deviceOrientation(turn.orientation).sendAsync(on: hid)
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        repeat {
+            try await Task.sleep(nanoseconds: 150_000_000)
+            let (_, displays) = try await DeviceState.displays(for: simulator)
+            if displays.activeScreen.rotation == turn.rotation {
+                let output = RotateOutput(udid: simulatorUDID, direction: direction, previousRotation: rotation,
+                    activeScreen: displays.activeScreen)
+                try DeviceState.emit(output, text: output.textLines)
+                return
+            }
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        throw CLIOutputFailure(code: "rotationUnconfirmed",
+            message: "The screen did not turn within \(timeout) s. The app on screen may not take that orientation.")
     }
 
     /// `verbose` prints the receipt; the checks and codes are the same with or without it.

@@ -83,6 +83,7 @@ Active  inner  951×669 pt @3x  landscape
 - Device-wide: takes the common input lock, rejects held touches.
 - Sends one request, observes two matching positions, checks the position remains after the connection closes. `--timeout`: observation budget, 0.5...15 s, default 8; native reads have separate bounds.
 - Duo: all four inner positions; the outer screen skips upside-down portrait.
+- Ordinary iPhone or iPad simulator: sends the device orientation, as Simulator's Rotate menu does, and waits up to `--timeout` for the screen to follow. An iPhone skips upside-down portrait. `rotationUnconfirmed` when the screen did not turn, as with an app that does not take the orientation. No `--screen-id`, `--screen-uuid` or `--verbose`.
 - App layout readiness is not guaranteed.
 - An uncertain send holds the input lock and saves a recovery record.
 - Not the two-finger `gesture rotate`; not a batch step.

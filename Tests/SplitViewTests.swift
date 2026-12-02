@@ -257,3 +257,23 @@ struct SplitViewBoundApplicationTests {
         #expect(FBAXSplitView.placed(window, inHalfAt: Self.right, display: Self.display).minX == 482)
     }
 }
+
+@Suite("Rotating a one-screen simulator")
+struct RotateOneScreenTests {
+    @Test("A quarter turn goes the way Simulator's Rotate menu does; an iPhone skips upside-down portrait")
+    func turned() throws {
+        func turn(_ rotation: Int, left: Bool, pad: Bool) -> Int? { Rotate.turned(from: rotation, left: left, isPad: pad)?.rotation }
+        #expect(turn(0, left: true, pad: true) == 90)
+        #expect(turn(90, left: true, pad: true) == 180)
+        #expect(turn(180, left: true, pad: true) == 270)
+        #expect(turn(270, left: true, pad: true) == 0)
+        #expect(turn(0, left: false, pad: true) == 270)
+        #expect(turn(270, left: false, pad: true) == 180)
+        #expect(turn(90, left: true, pad: false) == 270)
+        #expect(turn(270, left: false, pad: false) == 90)
+        #expect(turn(90, left: false, pad: false) == 0)
+        #expect(Rotate.turned(from: 0, left: true, isPad: false)?.orientation == .landscapeLeft)
+        #expect(Rotate.turned(from: 0, left: false, isPad: false)?.orientation == .landscapeRight)
+        #expect(Rotate.turned(from: 90, left: false, isPad: true)?.orientation == .portrait)
+    }
+}
