@@ -284,16 +284,12 @@ struct PlaygroundDuoSplitViewTests {
             try await check("key-sequence", ["key-sequence", "--keycodes", "4,5,6"]) { $1.text == "Duo split 2abc" }
             try await check("dismiss the keyboard", ["tap", "--id", "feature.dismissKeyboard"]) { !$1.textFocused }
 
-            // The slider route reads the frontmost app, which is the left one.
+            // The slider's route keeps to the slider's own app, whichever half it is in: a value between
+            // the ends, which a held contact sets, and an end, which the slider's own actions reach.
             try await check("show the pad", ["tap", "--id", "feature.showPad"]) { _, _ in true }
-            if side == "left" {
-                try await check("slider", ["slider", "--id", "feature.slider", "--value", "75"]) { abs($1.slider - 75) <= 2 }
-            } else {
-                let before = try documents.read()
-                let refused = try await session.app.run(["--output", "json", "slider", "--id", "feature.slider", "--value", "75"], allowFailure: true)
-                #expect(refused.exitCode != 0 && refused.output.contains("rejectedBeforeInput"))
-                #expect(try documents.read().slider == before.slider)
-            }
+            try await check("slider to a value", ["slider", "--id", "feature.slider", "--value", "75"]) { abs($1.slider - 75) <= 0.1 }
+            try await check("slider to its maximum", ["slider", "--id", "feature.slider", "--value", "100"]) { $1.slider >= 99.9 }
+            try await check("slider from its maximum", ["slider", "--id", "feature.slider", "--value", "30"]) { abs($1.slider - 30) <= 0.1 }
 
             let after = try await session.splitView(["full", side])
             #expect(!after.split)
@@ -365,6 +361,13 @@ struct PlaygroundDuoSplitViewTests {
             }
             try await check("key --ref", ["key", "42"], on: "Text entry", action: "typeText") { $1.text == "Duo agent 2" }
             try await check("dismiss the keyboard", ["tap"], on: "Dismiss keyboard") { !$1.textFocused }
+            try await check("show the pad", ["tap"], on: "Show pad") { _, _ in true }
+            try await check("slider --ref --endpoint", ["slider", "--endpoint", "maximum"], on: "Horizontal value", action: "sliderEndpoint") {
+                $1.slider >= 99.9
+            }
+            try await check("slider --ref --value", ["slider", "--value", "25"], on: "Horizontal value", action: "sliderEndpoint") {
+                abs($1.slider - 25) <= 0.1
+            }
 
             // A process that is in neither half is refused, and nothing is sent.
             let before = try documents.read()

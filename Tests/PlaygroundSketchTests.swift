@@ -51,6 +51,35 @@ struct PlaygroundSketchTests {
         #expect(widths[1] > widths[0] && heights[1] > heights[0])
     }
 
+    /// The opacity slider in a tool's options is not a native slider underneath: it reports its value
+    /// as "80%", a range of 0 to 0 and no scrubber geometry, so `slider` drags it along its frame and
+    /// reads the value back. The proof is the tool's own button in the picker, which names the opacity
+    /// the tool now has ("Color, amber 65, Opacity, 80%").
+    @Test("slider sets a tool's opacity in the tool picker, whose slider gives no native range")
+    func sliderSetsOpacity() async throws {
+        let sketch = try await SketchCanvas.open()
+        if (try await sketch.selectedTool()).label != "Marker" { try await sketch.select("Marker") }
+        let isOpacity = { (element: UIElement) in element.type == "Slider" && element.AXUniqueId == "Opacity" }
+        try await sketch.app.run(["tap", "--label", "Marker", "--element-type", "Button"])
+        _ = try await sketch.app.waitFor("Marker options") { sketch.app.elements(in: $0).contains(where: isOpacity) }
+        func opacity(_ state: UIElement) -> String? {
+            sketch.app.elements(in: state).first { $0.type == "Button" && $0.AXLabel == "Marker" }?.AXValue?
+                .components(separatedBy: "Opacity, ").last
+        }
+        // Values between the ends, both ends, and a value that is already there.
+        for target in ["40", "100", "63", "0", "0", "17"] {
+            try await sketch.app.run(["slider", "--id", "Opacity", "--value", target])
+            _ = try await sketch.app.waitFor("Marker at \(target)% opacity") { opacity($0) == target + "%" }
+        }
+        // By label, and to a value between two whole percentages: the nearest one either side.
+        try await sketch.app.run(["slider", "--label", "Opacity", "--value", "72.5"])
+        _ = try await sketch.app.waitFor("Marker at 72 or 73% opacity") { ["72%", "73%"].contains(opacity($0) ?? "") }
+        let state = try await sketch.app.state()
+        let line = try sketch.app.frame(of: sketch.app.element("sketch.drawable", in: state))
+        try await sketch.app.run(["tap", "-x", String(Int(line.x + line.width / 2)), "-y", String(Int(line.y + line.height / 2))])
+        _ = try await sketch.app.waitFor("Marker options to close") { !sketch.app.elements(in: $0).contains(where: isOpacity) }
+    }
+
     /// The one case that looks like a drawing: a shaded 3D car. A small model is lit and projected into
     /// flat faces, each filled in one of five tones of red, with watercolour washes for the wall and the
     /// cast shadow, crayon for the road, fountain-pen lines and pencil hatching. The picture is

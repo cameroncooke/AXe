@@ -53,6 +53,7 @@ struct PlaygroundPadWindowTests {
             let left = try window(SplitViewSession.playground, in: roots), right = try window(SplitViewSession.settings, in: roots)
             #expect(left.x < 1 && left.width < whole.width * 0.6 && right.x >= left.x + left.width)
             try await tapCounter(session, documents, in: roots, inside: left)
+            try await setSlider(session, documents, pid: pid)
 
             // In the right half the app's own frames start 415 points to the left of where they are.
             let swapped = try await session.splitView(["swap"])
@@ -61,6 +62,9 @@ struct PlaygroundPadWindowTests {
             let moved = try window(SplitViewSession.playground, in: after)
             #expect(moved.x > whole.width * 0.4)
             try await tapCounter(session, documents, in: after, inside: moved)
+            // The right window's app is not the frontmost one; agent mode reaches it by its process.
+            #expect(try await session.capture().pid != pid)
+            try await setSlider(session, documents, pid: pid)
         } catch {
             try? await restore(session, whole: whole)
             throw error
@@ -128,6 +132,28 @@ struct PlaygroundPadWindowTests {
         let lookup = try await session.app.run(["describe-ui", "--point", "\(frame.x + frame.width / 2),\(frame.y + frame.height / 2)"])
         let found = try #require(try UIStateParser.parseDescribeUIRoots(lookup.output).first)
         #expect(found.identifier == "feature.tap" && abs((found.frame?.x ?? -1) - frame.x) < 1)
+    }
+
+    /// `slider` sets the Playground's slider in the window it is in, plain and in agent mode: an end of
+    /// the range, and values between. The slider in a tiled window is 357 points at 2 pixels to a
+    /// point, so its values are 100/714 apart and 75 is half a step from the nearest; the app's own
+    /// record must be within that half step.
+    private func setSlider(_ session: SplitViewSession, _ documents: PlaygroundDocumentReader<PlaygroundControlsDocument>,
+                           pid: Int32) async throws {
+        func check(_ name: String, _ target: Double, _ send: () async throws -> Void) async throws {
+            try await send()
+            _ = try await documents.waitFor("slider \(name) in its window") { abs($0.slider - target) <= 0.08 && $0.activeWindowTouches == 0 }
+        }
+        try await check("to a value", 75) { _ = try await session.app.run(["slider", "--id", "feature.slider", "--value", "75"]) }
+        try await check("to its maximum", 100) { _ = try await session.app.run(["slider", "--id", "feature.slider", "--value", "100"]) }
+        for (name, command, target) in [("--ref --value", ["--value", "25"], 25.0), ("--ref --endpoint", ["--endpoint", "minimum"], 0.0)] {
+            try await check(name, target) {
+                let shot = try await session.capture(pid: pid)
+                #expect(shot.pid == pid)
+                _ = try await session.agent(["slider"] + command + ["--expected-pid", String(pid), "--snapshot-id", shot.snapshotID,
+                                                                    "--ref", try shot.ref("Horizontal value", action: "sliderEndpoint")])
+            }
+        }
     }
 
     /// Fills the landscape screen with the Playground, closes Settings and turns the iPad upright.
