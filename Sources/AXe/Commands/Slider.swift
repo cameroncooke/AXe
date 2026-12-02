@@ -116,14 +116,14 @@ struct Slider: AsyncParsableCommand {
     }
 
     func run() async throws {
-        try AutomationTarget.refuseOnDevice(simulatorUDID, "Slider is available on simulators only.")
         if agentMode.enabled {
             try validate()
             let mode = AgentModeRequest(kind: value == nil ? .sliderEndpoint : .sliderPercentage, expectedPID: selectedAX.expectedPID,
                 snapshotID: agentMode.snapshotID, ref: agentMode.elementRef, sliderEndpoint: endpoint?.libraryValue, sliderPercentage: value)
-            try AgentModeCommandAdapter.send(AgentModeCommandAdapter.request(mode, input: selectedInput), simulatorUDID: simulatorUDID)
+            try await AgentModeCommandAdapter.send(AgentModeCommandAdapter.request(mode, input: selectedInput), simulatorUDID: simulatorUDID)
             return
         }
+        try AutomationTarget.refuseOnDevice(simulatorUDID, "Slider is available on simulators only.")
         if selectedInput.mode == .selected {
             let request = try selectedRequest()
             try SelectedHIDBroker.printResponse(SelectedHIDBroker.send(request, simulatorUDID: simulatorUDID),

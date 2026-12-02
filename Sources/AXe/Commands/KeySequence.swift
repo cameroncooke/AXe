@@ -102,11 +102,12 @@ struct KeySequence: PhysicalDeviceCommand {
     }
 
     func run() async throws {
-        if try await runOnDeviceIfTargeted() { return }
         if agentMode.enabled {
-            try AgentModeCommandAdapter.send(agentRequest(), simulatorUDID: simulatorUDID)
+            // Agent mode is the same command on a simulator and on a physical device.
+            try await AgentModeCommandAdapter.send(agentRequest(), simulatorUDID: simulatorUDID)
             return
         }
+        if try await runOnDeviceIfTargeted() { return }
         if selectedInput.mode == .selected {
             try selectedKeyboard.send(input: selectedInput, event: selectedKeyboardEvent(), simulatorUDID: simulatorUDID,
                 verbose: selectedOutput.verbose)

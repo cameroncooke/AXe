@@ -49,10 +49,13 @@ public enum FBPhysicalAXTreeProjection {
     public let request: LiveRequest
   }
 
+  /// `additionalKeys` adds attributes to every element of the serialized tree, such as `.focused`,
+  /// which agent mode needs and a plain read does not.
   public static func json(archive: Data, entries: [Entry],
-                          forward: ((LiveRequest) throws -> Data)? = nil) throws -> Data {
+                          forward: ((LiveRequest) throws -> Data)? = nil,
+                          additionalKeys: Set<FBAXKeys> = []) throws -> Data {
     try withTree(archive: archive, entries: entries, forward: forward) { element, token in
-      try serialize(element, token: token)
+      try serialize(element, token: token, additionalKeys: additionalKeys)
     }
   }
 
@@ -77,11 +80,15 @@ public enum FBPhysicalAXTreeProjection {
     private let bridge: LiveBridge
     private var objects: [AXPTranslationObject] = []
 
-    fileprivate init(rootPID: Int32, translator: AXPTranslator, token: String, bridge: LiveBridge) {
+    private let additionalKeys: Set<FBAXKeys>
+
+    fileprivate init(rootPID: Int32, translator: AXPTranslator, token: String, bridge: LiveBridge,
+                     additionalKeys: Set<FBAXKeys>) {
       self.rootPID = rootPID
       self.translator = translator
       self.token = token
       self.bridge = bridge
+      self.additionalKeys = additionalKeys
     }
 
     /// The element at a point in the display's own upright coordinates, with its description, or nil
@@ -124,6 +131,38 @@ public enum FBPhysicalAXTreeProjection {
       return try bridge.acting { platform.axPerformCustomAction(named: name) }
     }
 
+    /// What a control says about itself now: its value, and whether it has the keyboard's focus. Two
+    /// round trips, against a whole tree read for the same answer.
+    public func focusAndValue(of element: LiveElement) throws -> (focused: Bool, value: String?) {
+      try Task.checkCancellation()
+      guard let platform = platformElement(element) else { return (false, nil) }
+      return try bridge.live { (platform.axIsFocused(), platform.axValue().map { "\($0)" }) }
+    }
+
+    /// An element's label and role, each one round trip.
+    public func labelAndRole(of element: LiveElement) throws -> (label: String?, role: String?) {
+      try Task.checkCancellation()
+      guard let platform = platformElement(element) else { return (nil, nil) }
+      return try bridge.live { (platform.axLabel(), platform.axRole()) }
+    }
+
+    /// An accessibility action a control performs itself, with no touch.
+    public enum Action: Sendable { case press, increment, decrement }
+
+    /// Asks an element to perform one of its own accessibility actions. False when the device reports
+    /// failure or the element is not one the translator can act on.
+    public func perform(_ action: Action, on element: LiveElement) throws -> Bool {
+      try Task.checkCancellation()
+      guard let platform = platformElement(element), let native = platform as? AXPMacPlatformElement else { return false }
+      return try bridge.acting {
+        switch action {
+        case .press: return native.accessibilityPerformPress()
+        case .increment: return native.accessibilityPerformIncrement()
+        case .decrement: return native.accessibilityPerformDecrement()
+        }
+      }
+    }
+
     private func platformElement(_ element: LiveElement) -> FBAXPlatformElement? {
       guard objects.indices.contains(element.index),
             let platform = translator.macPlatformElement(fromTranslation: objects[element.index]) as? FBAXPlatformElement else {
@@ -141,7 +180,7 @@ public enum FBPhysicalAXTreeProjection {
         return nil
       }
       return try bridge.live {
-        try FBPhysicalAXTreeProjection.serialize(element, token: token)
+        try FBPhysicalAXTreeProjection.serialize(element, token: token, additionalKeys: additionalKeys)
       }
     }
 
@@ -181,6 +220,7 @@ public enum FBPhysicalAXTreeProjection {
 
   /// Runs `body` with the pushed tree's JSON and a reader for what lies outside it.
   public static func read<T>(archive: Data, entries: [Entry], forward: @escaping (LiveRequest) throws -> Data,
+                             additionalKeys: Set<FBAXKeys> = [],
                              _ body: (Data, LiveReader) throws -> T) throws -> T {
     try Task.checkCancellation()
     let tree = try Tree(archive: archive, entries: entries)
@@ -191,15 +231,17 @@ public enum FBPhysicalAXTreeProjection {
       guard let element = translator.macPlatformElement(fromTranslation: tree.root) as? FBAXPlatformElement else {
         throw ProjectionError.invalidArchive
       }
-      let json = try serialize(element, token: token)
+      let json = try serialize(element, token: token, additionalKeys: additionalKeys)
       try bridge.check()
-      let reader = LiveReader(rootPID: tree.root.pid, translator: translator, token: token, bridge: bridge)
+      let reader = LiveReader(rootPID: tree.root.pid, translator: translator, token: token, bridge: bridge,
+                              additionalKeys: additionalKeys)
       return try body(json, reader)
     }
   }
 
-  private static func serialize(_ element: FBAXPlatformElement, token: String) throws -> Data {
-    let keys = FBAXKeys.defaultSet.union([.pid, .hidden, .enabled, .frameDict])
+  private static func serialize(_ element: FBAXPlatformElement, token: String,
+                                additionalKeys: Set<FBAXKeys> = []) throws -> Data {
+    let keys = FBAXKeys.defaultSet.union([.pid, .hidden, .enabled, .frameDict]).union(additionalKeys)
     let descriptions = try FBSimulatorAccessibilitySerializer.recursiveDescription(
       fromElement: element, token: token, nestedFormat: true, keys: keys,
       collector: nil, coverageGrid: nil, seenPids: nil

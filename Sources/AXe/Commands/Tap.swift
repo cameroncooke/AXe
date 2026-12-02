@@ -144,7 +144,7 @@ struct Tap: PhysicalDeviceCommand {
 
     func validate() throws {
         try validateTouchGesture()
-        if AutomationTarget.isPhysicalInputUDID(simulatorUDID) {
+        if AutomationTarget.isPhysicalInputUDID(simulatorUDID), !agentMode.enabled {
             if hasSimulatorOnlyOptions || (!semanticPress && tapStyle == .simulator) { return }
             if semanticPress {
                 _ = try physicalSemanticIdentifier()
@@ -458,11 +458,12 @@ struct Tap: PhysicalDeviceCommand {
     }
 
     func run() async throws {
-        if try await runOnDeviceIfTargeted() { return }
         if agentMode.enabled {
-            try AgentModeCommandAdapter.send(agentRequest(), simulatorUDID: simulatorUDID)
+            // Agent mode is the same command on a simulator and on a physical device.
+            try await AgentModeCommandAdapter.send(agentRequest(), simulatorUDID: simulatorUDID)
             return
         }
+        if try await runOnDeviceIfTargeted() { return }
         if selectedInput.mode == .selected {
             // The broker confirms a semantic press's value change before it reports success.
             try SelectedHIDBroker.printResponse(SelectedHIDBroker.send(selectedRequest(), simulatorUDID: simulatorUDID),

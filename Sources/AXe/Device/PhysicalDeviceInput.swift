@@ -121,6 +121,18 @@ struct PhysicalDeviceInput: Sendable {
         return receipt
     }
 
+    /// One agent-mode request, answered by the broker's agent controller.
+    func agent(_ request: SelectedHIDRequest) async throws -> SelectedHIDResponse {
+        let sendsInput: Bool
+        switch request.agent?.kind {
+        case .describe?, .read?: sendsInput = false
+        default: sendsInput = true
+        }
+        let operation = PhysicalDeviceBrokerOperation.agent(try JSONEncoder().encode(request), sendsInput: sendsInput)
+        guard case let .agent(reply) = try await client.exchange(operation) else { throw Self.badReply }
+        return try JSONDecoder().decode(SelectedHIDResponse.self, from: reply)
+    }
+
     /// What the split-view divider says, after performing one of its actions when one is named.
     func splitView(performing action: String?) async throws -> SplitViewState {
         guard case let .splitView(state) = try await client.exchange(.splitView(action: action)) else {

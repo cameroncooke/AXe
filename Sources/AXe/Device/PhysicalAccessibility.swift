@@ -1,3 +1,4 @@
+import FBControlCore
 import Foundation
 import FBSimulatorControl
 
@@ -30,6 +31,7 @@ enum PhysicalAccessibility {
     }
 
     static func project(_ archive: PhysicalAXTreeArchive, display: PhysicalDeviceDisplay, windowed: Bool = false,
+                        additionalKeys: Set<FBAXKeys> = [],
                         forward: ((FBPhysicalAXTreeProjection.LiveRequest) throws -> Data)? = nil) throws -> PhysicalAccessibilitySnapshot {
         let json: Data
         let roots: [AccessibilityElement]
@@ -37,18 +39,18 @@ enum PhysicalAccessibility {
             if let forward, display.isSecondaryBuiltIn {
                 // An iPhone Duo's inner screen can show a second app the pushed tree does not hold.
                 json = try FBPhysicalAXTreeProjection.read(archive: archive.data, entries: projectionEntries(archive),
-                                                           forward: forward) { root, reader in
+                                                           forward: forward, additionalKeys: additionalKeys) { root, reader in
                     try PhysicalSplitView.merged(root: root, reader: reader, display: display)
                 }
             } else if let forward, windowed {
                 // An iPad's app is a window that can be anywhere on screen.
                 json = try FBPhysicalAXTreeProjection.read(archive: archive.data, entries: projectionEntries(archive),
-                                                           forward: forward) { root, reader in
+                                                           forward: forward, additionalKeys: additionalKeys) { root, reader in
                     try PhysicalSplitView.placedInWindow(root: root, reader: reader, display: display)
                 }
             } else {
                 json = try FBPhysicalAXTreeProjection.json(archive: archive.data, entries: projectionEntries(archive),
-                                                             forward: forward)
+                                                             forward: forward, additionalKeys: additionalKeys)
             }
             roots = try JSONDecoder().decode([AccessibilityElement].self, from: json)
         } catch let failure as CLIOutputFailure {

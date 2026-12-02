@@ -518,6 +518,13 @@ struct AgentModeAdmission: Codable, Sendable {
         }
     }
 
+    /// The same check against a display measured another way, as a physical device's is.
+    func validateContext(_ measured: SelectedHIDContext) throws {
+        guard context == measured else {
+            throw AgentModeFailure("contextChanged", "The device restarted, rotated or changed its display after this snapshot, so nothing was sent. \(AgentModeFailure.actFromCapture)")
+        }
+    }
+
     func validateScreen(_ roots: [FBSimulatorAXNode],
                         nativeIdentityMetadata: FBSimulatorAXNativeIdentityMetadata? = nil) throws {
         let snapshot = try AgentModeSnapshot(roots: roots, nativeIdentityMetadata: nativeIdentityMetadata, context: context)

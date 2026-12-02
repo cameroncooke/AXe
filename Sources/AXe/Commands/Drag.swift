@@ -135,11 +135,12 @@ struct Drag: PhysicalDeviceCommand {
     }
 
     func run() async throws {
-        if try await runOnDeviceIfTargeted() { return }
         if agentMode.enabled {
-            try AgentModeCommandAdapter.send(agentRequest(), simulatorUDID: simulatorUDID)
+            // Agent mode is the same command on a simulator and on a physical device.
+            try await AgentModeCommandAdapter.send(agentRequest(), simulatorUDID: simulatorUDID)
             return
         }
+        if try await runOnDeviceIfTargeted() { return }
         if selectedInput.mode == .selected {
             let request = try selectedRequest()
             try SelectedHIDBroker.printResponse(SelectedHIDBroker.send(request, simulatorUDID: simulatorUDID),

@@ -124,20 +124,21 @@ struct Batch: AsyncParsableCommand {
     }
 
     func run() async throws {
-        if AutomationTarget.isPhysicalInputUDID(simulatorUDID),
-           let device = try await AutomationTarget.physicalInputDevice(udid: simulatorUDID) {
-            try await runPhysicalBatch(on: device)
-            return
-        }
         if agentMode {
+            // Agent mode is the same command on a simulator and on a physical device.
             try validate()
             if let stepsJSON {
-                try AgentBatchCommandAdapter.run(data: Data(stepsJSON.utf8), expectedPID: expectedPID,
+                try await AgentBatchCommandAdapter.run(data: Data(stepsJSON.utf8), expectedPID: expectedPID,
                     simulatorUDID: simulatorUDID)
             } else {
                 guard let file else { throw ValidationError("Missing agent batch JSON source.") }
-                try AgentBatchCommandAdapter.run(file: file, expectedPID: expectedPID, simulatorUDID: simulatorUDID)
+                try await AgentBatchCommandAdapter.run(file: file, expectedPID: expectedPID, simulatorUDID: simulatorUDID)
             }
+            return
+        }
+        if AutomationTarget.isPhysicalInputUDID(simulatorUDID),
+           let device = try await AutomationTarget.physicalInputDevice(udid: simulatorUDID) {
+            try await runPhysicalBatch(on: device)
             return
         }
         if selectedInput.mode == .selected {

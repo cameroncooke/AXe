@@ -407,6 +407,16 @@ struct SelectedHIDContext: Codable, Sendable, Equatable {
         poseRevision = value.poseRevision
     }
 
+    init(bootIdentity: String, screenID: UInt32, screenUUID: String, logicalWidth: Double, logicalHeight: Double,
+         rotationDegrees: Int, nativePixelWidth: Double, nativePixelHeight: Double, scale: Double,
+         poseRevision: String) {
+        self.bootIdentity = bootIdentity; self.screenID = screenID; self.screenUUID = screenUUID
+        self.logicalWidth = logicalWidth; self.logicalHeight = logicalHeight
+        self.rotationDegrees = rotationDegrees
+        self.nativePixelWidth = nativePixelWidth; self.nativePixelHeight = nativePixelHeight
+        self.scale = scale; self.poseRevision = poseRevision
+    }
+
     func validate() throws {
         guard !bootIdentity.isEmpty, bootIdentity.utf8.count <= 256,
               !poseRevision.isEmpty, poseRevision.utf8.count <= 4096,

@@ -120,7 +120,7 @@ final class SelectedKeyboardFocusGuard: FBSimulatorHIDKeyboardAdmissionGuard {
 
     /// Letters, digits, space, punctuation and Shift only add text; any other key (Return, Tab,
     /// Escape, arrows, Command, Control, Option) can move focus, as can whatever a delay waits for.
-    static func onlyAddsText(_ keyCode: UInt32) -> Bool {
+    nonisolated static func onlyAddsText(_ keyCode: UInt32) -> Bool {
         (4...39).contains(keyCode) || (44...56).contains(keyCode) || keyCode == 225 || keyCode == 229
     }
 

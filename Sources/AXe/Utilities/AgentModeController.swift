@@ -24,7 +24,7 @@ final class AgentModeController {
     typealias DisplayDiscovery = @MainActor (SelectedHIDRequest) async throws -> ActivePanelIdentity
     let simulatorUDID: String
     let logger: AxeLogger
-    let owner: SelectedHIDOwner
+    let owner: any AgentModeInputOwner
     private let discoverDisplay: DisplayDiscovery
     var record: Record?
     /// Split view's halves as the latest read or input found them; empty with no split view.
@@ -34,7 +34,7 @@ final class AgentModeController {
     /// Whether this request's reads also read hosted web pages. Set per request by `perform`.
     var readsWebContent = false
 
-    init(simulatorUDID: String, logger: AxeLogger, owner: SelectedHIDOwner,
+    init(simulatorUDID: String, logger: AxeLogger, owner: any AgentModeInputOwner,
          discoverDisplay: DisplayDiscovery? = nil) {
         self.simulatorUDID = simulatorUDID; self.logger = logger; self.owner = owner
         self.discoverDisplay = discoverDisplay ?? Self.liveDiscovery(simulatorUDID: simulatorUDID, logger: logger)
@@ -351,7 +351,8 @@ final class AgentModeController {
                 // The reply keeps the generic code; the log keeps the cause for diagnosis.
                 logger.info().log("Agent request failed with an unmapped error: \(String(reflecting: error))")
             }
-            let reason = error as? AgentModeFailure
+            // A device's owner names why a read failed (locked, unreachable, tree too large).
+            let reason = error as? AgentModeFailure ?? nativeFailure?.response.agent?.error
                 ?? AgentModeFailure("observationFailed", "The simulator observation failed.")
             if nativeFailure == nil, focusPlan == nil, request.agent?.kind != .describe {
                 return await refusal(request, reason, native: nil, action: action,

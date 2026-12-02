@@ -278,6 +278,11 @@ struct SelectedAXAttempt: Codable, Sendable {
             else { roots = [try decoder.decode(FBSimulatorAXNode.self, from: bytes)] }
         } else { roots = nil }
     }
+
+    init(index: Int, startUptime: Double, endUptime: Double, rootPID: Int32, outcome: FBSimulatorAXAcquisitionOutcome) {
+        self.index = index; self.startUptime = startUptime; self.endUptime = endUptime
+        self.rootPID = rootPID; self.outcome = outcome; roots = nil
+    }
 }
 struct SelectedAXPhase: Codable, Sendable { let name: String; let uptime: Double }
 struct SelectedAXAcquisition: Codable, Sendable {
@@ -289,6 +294,14 @@ struct SelectedAXAcquisition: Codable, Sendable {
         outcome = value.outcome; attempts = try value.attempts.map(SelectedAXAttempt.init)
         phases = value.phases.map { SelectedAXPhase(name: $0.name, uptime: $0.uptime) }
         failureDescription = value.failureDescription
+    }
+
+    /// One read that found the application it was asked for, as a physical device's read reports it.
+    init(readyRootPID pid: Int32, startUptime: Double, endUptime: Double) {
+        outcome = .ready
+        attempts = [SelectedAXAttempt(index: 0, startUptime: startUptime, endUptime: endUptime, rootPID: pid, outcome: .ready)]
+        phases = []
+        failureDescription = nil
     }
 }
 struct SelectedAXPoint: Codable, Sendable { let x: Double; let y: Double }

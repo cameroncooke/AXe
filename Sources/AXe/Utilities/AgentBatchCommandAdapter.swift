@@ -2,7 +2,8 @@ import ArgumentParser
 import Foundation
 
 enum AgentBatchCommandAdapter {
-    static func run(file: String, expectedPID: Int32?, simulatorUDID: String) throws {
+    @MainActor
+    static func run(file: String, expectedPID: Int32?, simulatorUDID: String) async throws {
         let url = URL(fileURLWithPath: file)
         guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw ValidationError("Agent batch --file must be a regular JSON file.")
@@ -10,13 +11,16 @@ enum AgentBatchCommandAdapter {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let bytes = try handle.read(upToCount: 16_385) ?? Data()
-        try run(data: bytes, expectedPID: expectedPID, simulatorUDID: simulatorUDID)
+        try await run(data: bytes, expectedPID: expectedPID, simulatorUDID: simulatorUDID)
     }
 
-    static func run(data: Data, expectedPID: Int32?, simulatorUDID: String) throws {
-        // Agent batch steps carry no options, so every type step uses the simulator's own layout.
-        let layout = try TypingLayout.resolve(TypingLayout.automatic, simulatorUDID: simulatorUDID)
-        try AgentModeCommandAdapter.send(request(data: data, expectedPID: expectedPID, layout: layout), simulatorUDID: simulatorUDID)
+    @MainActor
+    static func run(data: Data, expectedPID: Int32?, simulatorUDID: String) async throws {
+        // Agent batch steps carry no options, so every type step uses the simulator's own layout. A
+        // physical device does not report its keyboard, and types US key positions.
+        let layout = AutomationTarget.isPhysicalInputUDID(simulatorUDID) ? TypingLayout.us
+            : try TypingLayout.resolve(TypingLayout.automatic, simulatorUDID: simulatorUDID)
+        try await AgentModeCommandAdapter.send(request(data: data, expectedPID: expectedPID, layout: layout), simulatorUDID: simulatorUDID)
     }
 
     /// Both public input forms use the same bounded document and native request validation.

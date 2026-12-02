@@ -22,17 +22,28 @@ enum AgentModeCommandAdapter {
         return request
     }
 
-    static func send(_ originalRequest: SelectedHIDRequest, simulatorUDID: String) throws {
-        try AutomationTarget.refuseOnDevice(simulatorUDID, "Agent mode is available on simulators only.")
-        guard UUID(uuidString: simulatorUDID) != nil else {
-            throw ValidationError("--udid must be a nonempty simulator UUID. Set SIM_UUID or run axe list-simulators.")
+    /// Sends an agent request to the helper that owns the target and prints its result: a simulator's
+    /// input helper, or a physical device's broker, which keeps the capture's table the same way.
+    @MainActor
+    static func send(_ originalRequest: SelectedHIDRequest, simulatorUDID: String) async throws {
+        let device = try await AutomationTarget.physicalInputDevice(udid: simulatorUDID)
+        guard device != nil || UUID(uuidString: simulatorUDID) != nil else {
+            throw ValidationError("--udid must be a simulator UUID or a physical device's hardware UDID. Run axe list-simulators or axe list-devices.")
         }
         let view = CLIOutput.context?.agentView ?? .full
         var request = originalRequest
         if view == .reading, request.agentBatch != nil || request.agent?.rowLimit == 64 {
             request.includeReadingContinuation = true
         }
-        let response = try sendTimed(request, simulatorUDID: simulatorUDID)
+        let response: SelectedHIDResponse
+        if let device {
+            let sending = request
+            response = try await PhysicalDeviceInput.withSession(for: device) { input in
+                try await input.agent(sending)
+            }
+        } else {
+            response = try sendTimed(request, simulatorUDID: simulatorUDID)
+        }
         guard let result = response.agent else {
             throw CLIError(errorDescription: "Agent mode returned no result, so input may have been sent. "
                 + "Run describe-ui --agent to read the screen before retrying.")

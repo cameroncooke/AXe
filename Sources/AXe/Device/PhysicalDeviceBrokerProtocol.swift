@@ -13,16 +13,24 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
     case semanticPress(identifier: String)
     /// Reads the split-view divider, first performing one of its actions when one is named.
     case splitView(action: String?)
+    /// One agent-mode request, as `SelectedHIDRequest` JSON. The broker keeps the capture's table
+    /// between commands, as a simulator's helper does. `sendsInput` is false for a capture or a read.
+    case agent(Data, sendsInput: Bool)
 
     var sendsInput: Bool {
         switch self {
+        case let .agent(_, sendsInput): sendsInput
         case .display, .tree, .keepAlive: false
         case .touch, .keys, .button, .rotate, .semanticPress: true
         case let .splitView(action): action != nil
         }
     }
 
+    var isAgent: Bool { if case .agent = self { return true }; return false }
+
     var timeoutMilliseconds: Int {
+        // An agent action reads the screen before and after its input, and re-reads when the screen moved.
+        if case .agent = self { return PhysicalDeviceBrokerProtocol.agentTimeoutMilliseconds }
         guard case let .keys(steps) = self else { return PhysicalDeviceBrokerProtocol.operationTimeoutMilliseconds }
         let delay = steps.reduce(0) { $0 + $1.delayAfter }
         guard delay.isFinite, delay >= 0, delay <= 600 else {
@@ -60,6 +68,9 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
             duration = 0
         case .display, .keepAlive:
             duration = 0
+        case let .agent(request, _):
+            guard !request.isEmpty, request.count <= 4 * 1024 * 1024 else { throw Self.invalidOperation }
+            duration = 0
         }
         guard duration.isFinite, (0...60).contains(duration) else { throw Self.invalidOperation }
     }
@@ -75,6 +86,8 @@ enum PhysicalDeviceBrokerValue: Codable, Sendable {
     case tree(Data, display: PhysicalDeviceDisplay)
     case semanticPress(PhysicalSemanticPressReceipt)
     case splitView(SplitViewState)
+    /// The agent reply, as `SelectedHIDResponse` JSON.
+    case agent(Data)
 }
 
 enum PhysicalDeviceBrokerProtocol {
@@ -83,6 +96,7 @@ enum PhysicalDeviceBrokerProtocol {
     static let maximumFrameBytes = 16 * 1024 * 1024
     static let frameTimeoutMilliseconds = 3_000
     static let operationTimeoutMilliseconds = 90_000
+    static let agentTimeoutMilliseconds = 240_000
     static let closeTimeoutMilliseconds = 20_000
     static let leaseIdleMilliseconds = 60_000
 

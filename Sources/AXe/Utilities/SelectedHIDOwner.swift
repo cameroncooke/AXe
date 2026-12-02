@@ -55,7 +55,7 @@ final class SelectedHIDOwner {
     }
 
     /// The owner decides success: a result that misses its contract returns as a failure.
-    func perform(_ incoming: SelectedHIDRequest, batchTap: (any AgentOwnedTapAdmission)? = nil) async -> SelectedHIDResponse {
+    func perform(_ incoming: SelectedHIDRequest, batchTap: (any AgentOwnedTapAdmission)?) async -> SelectedHIDResponse {
         guard incoming.ax != nil || incoming.keyboard != nil || incoming.agentAdmission != nil else {
             return SelectedHIDContract.checked(await performRequest(incoming, batchTap: batchTap), for: incoming)
         }
@@ -274,7 +274,7 @@ final class SelectedHIDOwner {
         }
     }
 
-    func maintain(retainingAgentSnapshot: Bool = false) async {
+    func maintain(retainingAgentSnapshot: Bool) async {
         guard !quarantined, !admission.inFlight, !maintainingRetainedInput, !batchRunning else { return }
         if admission.token != nil, let feed, let observation {
             do { try feed.validateCurrentRevision(expected: observation) }

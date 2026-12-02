@@ -62,7 +62,7 @@ struct DescribeUI: PhysicalDeviceCommand {
     var includeWebContent = false
 
     func validate() throws {
-        if AutomationTarget.isPhysicalInputUDID(simulatorUDID), hasSimulatorOnlyOptions { return }
+        if AutomationTarget.isPhysicalInputUDID(simulatorUDID), !agentMode.enabled, hasSimulatorOnlyOptions { return }
         try agentMode.validate()
         if minimalKeys, agentMode.enabled || selectedInput.mode == .selected {
             throw ValidationError("--minimal-keys applies to the plain describe-ui read, not to --agent or selected input.")
@@ -129,11 +129,12 @@ struct DescribeUI: PhysicalDeviceCommand {
     }
 
     func run() async throws {
-        if try await runOnDeviceIfTargeted() { return }
         if agentMode.enabled {
-            try AgentModeCommandAdapter.send(agentRequest(), simulatorUDID: simulatorUDID)
+            // Agent mode is the same command on a simulator and on a physical device.
+            try await AgentModeCommandAdapter.send(agentRequest(), simulatorUDID: simulatorUDID)
             return
         }
+        if try await runOnDeviceIfTargeted() { return }
         if selectedInput.mode == .selected {
             let request = try selectedRequest()
             try SelectedHIDBroker.printResponse(SelectedHIDBroker.send(request, simulatorUDID: simulatorUDID),

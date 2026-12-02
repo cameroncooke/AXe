@@ -151,11 +151,12 @@ struct Type: PhysicalDeviceCommand {
     }
 
     func run() async throws {
-        if try await runOnDeviceIfTargeted() { return }
         if agentMode.enabled {
-            try AgentModeCommandAdapter.send(agentRequest(), simulatorUDID: simulatorUDID)
+            // Agent mode is the same command on a simulator and on a physical device.
+            try await AgentModeCommandAdapter.send(agentRequest(), simulatorUDID: simulatorUDID)
             return
         }
+        if try await runOnDeviceIfTargeted() { return }
         if selectedInput.mode == .selected {
             try SelectedHIDBroker.printResponse(SelectedHIDBroker.send(selectedRequest(), simulatorUDID: simulatorUDID),
                 verbose: selectedOutput.verbose)
@@ -238,7 +239,11 @@ struct Type: PhysicalDeviceCommand {
 
     /// The layout --layout names on this simulator; `auto` reads its keyboard settings.
     func typingLayout(note: (String) -> Void = { _ in }) throws -> TypingLayout {
-        try TypingLayout.resolve(simulatorLayout, simulatorUDID: simulatorUDID, note: note)
+        if AutomationTarget.isPhysicalInputUDID(simulatorUDID) {
+            // A device does not report its keyboard: US key positions unless a layout is named.
+            return try TypingLayout.resolve(layout, deviceVersion: nil, note: note)
+        }
+        return try TypingLayout.resolve(simulatorLayout, simulatorUDID: simulatorUDID, note: note)
     }
 
     // MARK: - Input Methods

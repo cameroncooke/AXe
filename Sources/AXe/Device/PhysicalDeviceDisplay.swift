@@ -106,6 +106,27 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     /// upright for the current interface.
     var nativeFrameRotation: Int { Self.displayDegrees[currentOrientation] ?? 0 }
 
+    /// Points to pixels on this display.
+    var uiScale: Double { scale }
+
+    /// Clockwise degrees the interface is turned from the device's portrait.
+    var interfaceDegrees: Int {
+        get throws {
+            switch try resolvedOrientation() {
+            case .portrait: 0
+            case .landscape: 90
+            case .portraitUpsideDown: 180
+            case .landscapeFlipped: 270
+            }
+        }
+    }
+
+    /// The ID a live point lookup names: the display's own, or the digitizer target when the reply
+    /// omits it.
+    var lookupDisplayID: UInt32? {
+        displayID.flatMap(UInt32.init(exactly:)) ?? (hidTarget > 0 ? UInt32(exactly: hidTarget) : nil)
+    }
+
     /// Whether the display shows the interface orientation for a reported device orientation.
     func matches(deviceOrientation: String) -> Bool {
         Self.deviceOrientation[deviceOrientation] == orientation

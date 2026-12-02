@@ -590,11 +590,12 @@ struct Gesture: PhysicalDeviceCommand {
     }
 
     func run() async throws {
-        if try await runOnDeviceIfTargeted() { return }
         if agentMode.enabled {
-            try AgentModeCommandAdapter.send(agentRequest(), simulatorUDID: simulatorUDID)
+            // Agent mode is the same command on a simulator and on a physical device.
+            try await AgentModeCommandAdapter.send(agentRequest(), simulatorUDID: simulatorUDID)
             return
         }
+        if try await runOnDeviceIfTargeted() { return }
         // Coordinate gestures always use the owned input session, bound to the active screen unless
         // --screen-id/--screen-uuid guard it. A preset keeps its ordinary route without selected input.
         if selectedInput.mode == .selected || !isPreset {

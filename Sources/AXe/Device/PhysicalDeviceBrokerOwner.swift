@@ -1,3 +1,4 @@
+import FBControlCore
 import Foundation
 import FBSimulatorControl
 
@@ -51,12 +52,17 @@ actor PhysicalDeviceBrokerOwner {
     private var input: PhysicalDeviceInputOwner?
     private var accessibility: DeviceAccessibilitySession?
     private var lockRecheck = PhysicalLockRecheck()
+    /// Agent mode's table and executor, made on the first agent request.
+    private var agent: PhysicalAgentSession?
+    /// Holds a network device's tunnel open; see `PhysicalDeviceTunnelHold`.
+    private var tunnelHold: PhysicalDeviceTunnelHold?
 
     init(udid: String) {
         self.udid = udid
     }
 
     func begin() async throws {
+        tunnelHold?.ensureRunning()
         if let input, lockRecheck.coversNewLease(at: .now), await input.acceptsInput { return }
         let listed: CoreDevice
         if let device {
@@ -70,8 +76,11 @@ actor PhysicalDeviceBrokerOwner {
         }
         let current = try await PhysicalDeviceInputOwner.readyDevice(listed)
         lockRecheck.leaseStarted(at: .now)
+        // The readiness read above opened the tunnel; from here the broker keeps it.
+        if tunnelHold == nil { tunnelHold = PhysicalDeviceTunnelHold(device: current) }
+        tunnelHold?.ensureRunning()
         if let input, await input.matchesReadyDevice(current) { return }
-        await shutdown()
+        await closeConnections()
         input = try await PhysicalDeviceInputOwner.connectReadyDevice(current)
     }
 
@@ -99,6 +108,8 @@ actor PhysicalDeviceBrokerOwner {
         }
         do {
             try await admitInput(operation, on: device)
+            // Input from any other command changes the screen under a capture's refs.
+            if operation.sendsInput, !operation.isAgent { await agent?.invalidate() }
             let value = try await perform(operation, on: input)
             recordInput(operation)
             return value
@@ -163,6 +174,15 @@ actor PhysicalDeviceBrokerOwner {
                 await closeAccessibility()
                 throw error
             }
+        case let .agent(request, _):
+            let session: PhysicalAgentSession
+            if let agent {
+                session = agent
+            } else {
+                session = await PhysicalAgentSession(udid: udid, device: self)
+                agent = session
+            }
+            return .agent(try await session.perform(request))
         }
     }
 
@@ -177,6 +197,12 @@ actor PhysicalDeviceBrokerOwner {
     }
 
     func shutdown() async {
+        tunnelHold?.stop()
+        tunnelHold = nil
+        await closeConnections()
+    }
+
+    private func closeConnections() async {
         await closeAccessibility()
         guard let input else { return }
         self.input = nil
@@ -210,20 +236,31 @@ actor PhysicalDeviceBrokerOwner {
             : try await session.readArchive(timeout: budget.remaining())
     }
 
-    private func readTree(on input: PhysicalDeviceInputOwner, budget: ReadBudget) async throws -> PhysicalAccessibilitySnapshot {
+    private func readTree(on input: PhysicalDeviceInputOwner, budget: ReadBudget,
+                          additionalKeys: Set<FBAXKeys> = []) async throws -> PhysicalAccessibilitySnapshot {
         let before = try await input.display(timeout: budget.remaining())
         let (session, connected) = try await accessibilitySession(on: input, budget: budget)
-        let archive = try await currentArchive(of: session, connected: connected, budget: budget)
+        let archive = try await PhysicalDeviceTrace.measure("tree.archive") {
+            try await currentArchive(of: session, connected: connected, budget: budget)
+        }
         let after = try await input.display(timeout: budget.remaining())
         guard before == after else {
             throw CLIOutputFailure(code: "screenChanged", message: "The device display changed during the accessibility read.")
         }
+        if PhysicalDeviceTrace.isOn {
+            let kinds = Dictionary(grouping: archive.entries, by: \.requestType).mapValues(\.count)
+            PhysicalDeviceTrace.note("tree.entries", seconds: nil, "bytes \(archive.data.count) by type \(kinds.sorted { $0.key < $1.key })")
+        }
         // An iPad's apps are windows; see `PhysicalSplitView.placedInWindow`.
         let windowed = device?.model?.contains("iPad") == true
-        let snapshot = try await Self.offPool(session) {
-            try PhysicalAccessibility.project(archive, display: before, windowed: windowed) { request in
-                // An iPad's window lookup is optional: a slow answer must not use up the read's time.
-                try Self.forward(request, to: session, timeout: min(windowed ? 0.6 : 1.5, budget.remaining()))
+        let snapshot = try await PhysicalDeviceTrace.measure("tree.project") {
+            try await Self.offPool(session) {
+                try PhysicalAccessibility.project(archive, display: before, windowed: windowed, additionalKeys: additionalKeys) { request in
+                    // An iPad's window lookup is optional: a slow answer must not use up the read's time.
+                    try PhysicalDeviceTrace.forwarded(request) {
+                        try Self.forward(request, to: session, timeout: min(windowed ? 0.6 : 1.5, budget.remaining()))
+                    }
+                }
             }
         }
         _ = try budget.remaining()
@@ -316,6 +353,13 @@ actor PhysicalDeviceBrokerOwner {
             message: "The device accepted AXPress. AXe did not confirm the checkbox value change.")
     }
 
+    private func agentInput() throws -> PhysicalDeviceInputOwner {
+        guard let input else {
+            throw CLIOutputFailure(code: "deviceBrokerUnavailable", message: "The broker has no ready device session.")
+        }
+        return input
+    }
+
     /// Runs translator work on a dispatch queue instead of a cooperative-pool thread: each live lookup blocks
     /// on a semaphore for up to 2.5 seconds. Cancellation closes the session, which fails a pending lookup at
     /// once; the caller then drops the session.
@@ -358,5 +402,112 @@ actor PhysicalDeviceBrokerOwner {
             }
             return interval.timeInterval
         }
+    }
+}
+
+// MARK: - Agent mode
+
+extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
+    func agentDisplay() async throws -> PhysicalDeviceDisplay {
+        try await agentInput().display()
+    }
+
+    func agentTree() async throws -> (json: Data, display: PhysicalDeviceDisplay) {
+        do {
+            let snapshot = try await readTree(on: agentInput(), budget: ReadBudget(timeout: PhysicalAccessibility.readBudget),
+                                              additionalKeys: [.focused])
+            return (snapshot.json, snapshot.display)
+        } catch {
+            await closeAccessibility()
+            throw error
+        }
+    }
+
+    func agentHit(at point: CGPoint, on display: PhysicalDeviceDisplay, detail: Bool) async throws -> PhysicalAgentHit? {
+        guard let session = heldAccessibility, let displayID = display.lookupDisplayID else {
+            throw CLIOutputFailure(code: "treeUnavailable", message: "The device's accessibility connection closed before the point lookup.")
+        }
+        let budget = try ReadBudget(timeout: 8)
+        let archive = try await session.snapshot(timeout: budget.remaining()).archive
+        let native = try display.nativePoint(point)
+        do {
+            return try await Self.offPool(session) {
+                try FBPhysicalAXTreeProjection.read(archive: archive.data,
+                    entries: PhysicalAccessibility.projectionEntries(archive), forward: { request in
+                        try Self.forward(request, to: session, timeout: min(2.5, budget.remaining()))
+                    }) { _, reader in
+                        guard let element = try reader.hit(at: native, displayID: displayID) else { return nil }
+                        var hit = PhysicalAgentHit(pid: element.pid, identifier: element.identifier, frame: element.frame)
+                        if detail {
+                            let state = try reader.focusAndValue(of: element)
+                            hit.focused = state.focused
+                            hit.value = state.value
+                        }
+                        return hit
+                    }
+            }
+        } catch {
+            await closeAccessibility()
+            throw error
+        }
+    }
+
+    func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay) async throws {
+        let input = try agentInput()
+        guard try await input.display() == display else {
+            throw CLIOutputFailure(code: "screenChanged", message: "The physical display changed before the touch.")
+        }
+        try await input.perform(steps, on: display, allowPartial: false, admissionDeadline: nil)
+        lockRecheck.inputSent(at: .now, lockButton: false)
+    }
+
+    func agentKeys(_ steps: [PhysicalKeyStep]) async throws {
+        try await agentInput().keys(steps)
+        lockRecheck.inputSent(at: .now, lockButton: false)
+    }
+
+    func agentSemanticPress(identifier: String) async throws -> PhysicalSemanticPressReceipt {
+        do {
+            return try await semanticPress(identifier, on: agentInput())
+        } catch {
+            await closeAccessibility()
+            throw error
+        }
+    }
+
+    private var heldAccessibility: DeviceAccessibilitySession? {
+        guard let accessibility, accessibility.isOpen else { return nil }
+        return accessibility
+    }
+}
+
+/// The agent controller for one device, kept by the broker between commands so a capture's refs
+/// outlive the command that made it.
+@MainActor
+final class PhysicalAgentSession {
+    private let owner: PhysicalAgentOwner
+    private let controller: AgentModeController
+
+    init(udid: String, device: any PhysicalAgentDevice) {
+        let owner = PhysicalAgentOwner(udid: udid, device: device)
+        self.owner = owner
+        controller = AgentModeController(simulatorUDID: udid, logger: AxeLogger(), owner: owner,
+            discoverDisplay: { _ in try await owner.discoverDisplay() })
+    }
+
+    func invalidate() { controller.invalidate() }
+
+    func perform(_ data: Data) async throws -> Data {
+        let request = try JSONDecoder().decode(SelectedHIDRequest.self, from: data)
+        await controller.maintain()
+        let response: SelectedHIDResponse
+        if request.agentBatch != nil {
+            response = await controller.performBatch(request)
+        } else if request.agent != nil {
+            response = await controller.perform(request)
+        } else {
+            throw CLIOutputFailure(code: "invalidArguments", message: "The device broker's agent operation takes agent requests only.")
+        }
+        return try JSONEncoder().encode(response)
     }
 }
