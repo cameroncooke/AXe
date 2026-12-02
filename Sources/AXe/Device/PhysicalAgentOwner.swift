@@ -493,7 +493,8 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         let measured = try PhysicalAgentTree.context(udid: udid, display: display)
         try admission.validateContext(measured)
         let frame = CGRect(x: target.frame.x, y: target.frame.y, width: target.frame.width, height: target.frame.height)
-        let field = Field(frame: frame, identifier: target.identifier, type: target.type, identity: target.nativeIdentity, display: display)
+        let field = Field(frame: frame, identifier: target.identifier, type: target.type, identity: target.nativeIdentity, display: display,
+                          label: .some(target.label))
         // The element the device finds there must be the admitted field in every respect it can be asked
         // about: process, size, identifier, label, role and the text it holds.
         guard let hit = try? await device.agentHit(at: CGPoint(x: frame.midX, y: frame.midY), on: display, detail: .focus),
@@ -595,6 +596,9 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             let fields = Self.all(in: again.application).filter { node in
                 guard node.type == field.type, node.identifier == field.identifier, node.focused == true,
                       abs((node.frame?.width ?? 0) - field.frame.width) < 1 else { return false }
+                // A field that had an identity and has lost it must be where it was: only the text
+                // beside it may have changed.
+                if field.identity != nil, node.frame != field.frame { return false }
                 if case let .some(label) = field.label { return node.label == label }
                 return true
             }

@@ -206,7 +206,7 @@ final class SliderFrameDragOperation {
     /// Element types that take a touch for themselves.
     nonisolated static let controlsOfTheirOwn: Set<String> = [
         "Button", "Link", "CheckBox", "Switch", "Toggle", "RadioButton", "TextField", "SecureTextField", "SearchField",
-        "TextArea", "TextView", "PopUpButton", "MenuButton", "MenuItem", "ComboBox", "Stepper", "Incrementor",
+        "TextArea", "TextView", "PopUpButton", "MenuButton", "MenuItem", "ComboBox", "Slider", "Stepper", "Incrementor",
         "SegmentedControl", "Tab", "Key", "Cell", "Picker", "PickerWheel", "DatePicker", "ColorWell",
     ]
 

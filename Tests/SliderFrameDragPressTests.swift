@@ -35,7 +35,7 @@ struct SliderFrameDragPressTests {
         let button = CGRect(x: 202, y: 989, width: 24, height: 24)
         #expect(SliderFrameDragOperation.pressLandsOnSlider(hitFrame: button, hitIsSlider: false, hitType: "GenericElement",
                                                             slider: slider, point: press))
-        for type in ["Button", "Link", "CheckBox", "TextField"] {
+        for type in ["Button", "Link", "CheckBox", "TextField", "Slider"] {
             #expect(!SliderFrameDragOperation.pressLandsOnSlider(hitFrame: button, hitIsSlider: false, hitType: type,
                                                                  slider: slider, point: press))
         }

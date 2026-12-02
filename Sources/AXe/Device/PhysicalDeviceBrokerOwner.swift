@@ -444,8 +444,8 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
         do {
             let receipt = try await live(on: display, budget: 12, acting: true) { reader, displayID, _ in
                 guard let found = try Self.lookUp(native, displayID: displayID, detail: .value, reader: reader),
-                      found.hit.identifier == identifier, try reader.labelAndRole(of: found.element).role == "AXCheckBox",
-                      let before = Self.boolean(found.hit.value) else {
+                      found.hit.identifier == identifier, case let described = try reader.labelAndRole(of: found.element),
+                      described.role == "AXCheckBox", let before = Self.boolean(found.hit.value) else {
                     throw CLIOutputFailure(code: "semanticTargetUnavailable",
                         message: "The device did not find one switch or checkbox with this ID at its place on screen.")
                 }
@@ -462,9 +462,10 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
                     reader.forgetAnswers()
                     // Only the pressed control's own value counts: another switch that has taken its place is
                     // not a confirmation.
-                    guard let again = try Self.lookUp(native, displayID: displayID, detail: .value, reader: reader)?.hit,
-                          again.pid == found.hit.pid, again.identifier == identifier,
-                          abs(again.frame.width - found.hit.frame.width) < 1, abs(again.frame.height - found.hit.frame.height) < 1 else {
+                    guard let looked = try Self.lookUp(native, displayID: displayID, detail: .value, reader: reader),
+                          case let again = looked.hit, again.pid == found.hit.pid, again.identifier == identifier,
+                          abs(again.frame.width - found.hit.frame.width) < 1, abs(again.frame.height - found.hit.frame.height) < 1,
+                          try reader.labelAndRole(of: looked.element).label == described.label else {
                         break
                     }
                     if let after = Self.boolean(again.value), after != before {

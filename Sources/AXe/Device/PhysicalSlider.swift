@@ -86,6 +86,16 @@ struct PhysicalSlider {
                 try Task.checkCancellation()
                 switch step {
                 case let .press(from, to):
+                    if placeUnknown.value {
+                        // The read after the last lift could not say what is at the slider. Nothing has
+                        // been sent since; another finger goes down only once the device says it is
+                        // still the slider there.
+                        switch try await place() {
+                        case .value, .notANumber: placeUnknown.value = false
+                        case .notTheSlider: throw Failure("Another element came over the slider during the drag")
+                        case nil: throw Failure("The device could not say what is at the slider, so it was not touched again")
+                        }
+                    }
                     let start = CGPoint(x: from.x, y: from.y), end = CGPoint(x: to.x, y: to.y)
                     let path = [PhysicalTouchStep(points: [start], phase: .down, delayAfter: 0.08)] + Self.moves(from: start, to: end)
                     // Counted before they are sent: a touch that fails part way has still touched.
@@ -221,6 +231,9 @@ struct PhysicalSlider {
             switch place {
             case .notTheSlider: throw Failure("Another element came over the slider during the drag")
             case nil where !final: throw Failure("The device could not say what is at the slider during the drag")
+            case nil:
+                placeUnknown.value = true
+                return whole
             default: return whole
             }
         }
@@ -259,6 +272,8 @@ struct PhysicalSlider {
 
     /// Set once a lookup has been caught answering with an old value.
     private let readsWhole = Flag()
+    /// Set when the read after a lift could not check the slider's place: checked before any new press.
+    private let placeUnknown = Flag()
     private final class Flag: @unchecked Sendable { var value = false }
 
     private static func moves(from: CGPoint, to: CGPoint) -> [PhysicalTouchStep] {
@@ -269,7 +284,12 @@ struct PhysicalSlider {
             return PhysicalTouchStep(points: [CGPoint(x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part)],
                                      phase: .move, delayAfter: stepSeconds)
         }
-        // The finger rests where it stopped before the value is read.
+        // The finger rests where it stopped before the value is read, and says so: a slider's value in
+        // the accessibility tree is the one from before the contact's last event (measured on the
+        // simulator, where it read up to 3 % behind without them), so the end point is sent again.
+        if let last = steps.last {
+            steps += Array(repeating: last, count: SliderFrameDrag.restingEvents)
+        }
         steps[steps.count - 1].delayAfter = 0.05
         return steps
     }
