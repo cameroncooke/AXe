@@ -117,7 +117,7 @@ axe split-view pin --udid <UDID>           # the two leave and return together; 
 
 iPad simulator (iPadOS 27, apps are windows):
 
-- `left`/`right` need exactly one app window on screen. The window then slides off that side and the home screen shows: launch the second app and the pair appears. An app that was already open comes back where it last was instead.
+- `left`/`right` need exactly one app window on screen. The window then slides off that side and the home screen shows: launch the second app and the pair appears. An app that has had a window comes back where that window last was, even after it was terminated: if that is over the tiled app, `status` shows `<second app> | home screen`, and `split-view right` (or `left`) on it gives the pair.
 - `swap` and `full left|right` need two tiled windows. `status` works always. `home`, `pin`, `unpin`: `splitViewUnavailable`. Physical iPad: `unsupportedOnDevice`.
 - `describe-ui` lists each window on screen as an application, frontmost first, frames as on screen; the application's `frame` is its window. While a window is set aside for the home screen the tree is the home screen's.
 

@@ -44,10 +44,7 @@ struct PlaygroundPadWindowTests {
             #expect(try await session.roots().first?.label != SplitViewSession.playground,
                 "The tree still names the app that is set aside.")
 
-            try await session.launch("com.apple.Preferences", terminatingFirst: true)
-            let roots = try await session.bothApplications()
-            let pair = SplitViewReceipt(split: true, pinned: false, left: SplitViewSession.playground, right: SplitViewSession.settings)
-            #expect(try await session.splitView(["status"]) == pair)
+            let roots = try await openSettingsBeside(session)
 
             // Each application's frame is its window, and its controls are inside it.
             func window(_ name: String, in roots: [UIElement]) throws -> UIElement.Frame {
@@ -97,8 +94,7 @@ struct PlaygroundPadWindowTests {
             }
             let tiled = try await session.splitView(["left"])
             #expect(tiled == SplitViewReceipt(split: true, pinned: false, left: SplitViewSession.playground, right: nil))
-            try await session.launch("com.apple.Preferences", terminatingFirst: true)
-            roots = try await session.bothApplications()
+            roots = try await openSettingsBeside(session)
             window = try #require(roots.first { $0.label == SplitViewSession.playground }?.frame)
             let settings = try #require(roots.first { $0.label == SplitViewSession.settings }?.frame)
             #expect(window.x < 1 && settings.x >= window.x + window.width && settings.x + settings.width <= upright.height + 1)
@@ -136,11 +132,7 @@ struct PlaygroundPadWindowTests {
 
     /// Fills the landscape screen with the Playground, closes Settings and turns the iPad upright.
     private func uprightAgain(_ session: SplitViewSession, whole: UIElement.Frame) async throws {
-        let state = try await session.splitView(["status"])
-        if state.split {
-            _ = try await session.splitView(["full", state.right == SplitViewSession.playground ? "right" : "left"])
-        }
-        _ = try await CommandRunner.run("xcrun simctl terminate \(session.app.udid) com.apple.Preferences", allowFailure: true, timeout: 30)
+        try await fillWithPlayground(session)
         _ = try await session.app.run(["rotate", "right"])
         let frame = try #require(try await session.roots().first { $0.label == SplitViewSession.playground }?.frame)
         try #require(frame.width >= whole.width - 1 && frame.height >= whole.height - 1,
@@ -149,12 +141,59 @@ struct PlaygroundPadWindowTests {
 
     /// Gives the Playground the whole screen again, whichever half it is in, and closes Settings.
     private func restore(_ session: SplitViewSession, whole: UIElement.Frame) async throws {
-        let state = try await session.splitView(["status"])
+        try await fillWithPlayground(session)
+        let frame = try #require(try await session.roots().first { $0.label == SplitViewSession.playground }?.frame)
+        try #require(frame.width >= whole.width - 1, "The Playground was left in a window \(frame.width) points wide.")
+    }
+
+    /// Opens Settings beside the Playground, which is tiled on the left, and returns both applications.
+    ///
+    /// iPadOS keeps a window's place after its app is terminated, and the app comes back there at its
+    /// next launch. Measured on the iPad Air simulator (iOS 27.3): after a run that ended with Settings
+    /// in the left half, SpringBoard still listed a Settings card over that half, and a launched
+    /// Settings came back on top of the tiled Playground (`Settings | home screen`) instead of joining
+    /// the free half. Snapped to the right it sits beside the Playground, as a window opened for the
+    /// first time does by itself.
+    private func openSettingsBeside(_ session: SplitViewSession) async throws -> [UIElement] {
+        try await session.launch("com.apple.Preferences", terminatingFirst: true)
+        let pair = SplitViewReceipt(split: true, pinned: false, left: SplitViewSession.playground, right: SplitViewSession.settings)
+        let deadline = ProcessInfo.processInfo.systemUptime + 15
+        var state = try await session.splitView(["status"])
+        while state != pair, ProcessInfo.processInfo.systemUptime < deadline {
+            if state.left == SplitViewSession.settings, state.right == nil {
+                state = try await session.splitView(["right"])
+            } else {
+                try await Task.sleep(nanoseconds: 300_000_000)
+                state = try await session.splitView(["status"])
+            }
+        }
+        try #require(state == pair, "Settings did not come up beside the Playground: \(state)")
+        return try await session.bothApplications()
+    }
+
+    /// Gives the Playground the whole screen again, whichever half it is in, and closes Settings.
+    ///
+    /// The Playground is filled while Settings is still beside it: measured on the iPad Air simulator
+    /// (iOS 27.3), Fill from a pair gives the whole screen, 820 by 1180 points, and Fill from a window
+    /// tiled beside the home screen gives a window 820 by 1057. Where Settings covers the Playground's
+    /// window the screen shows Settings alone, so there Settings is closed first.
+    private func fillWithPlayground(_ session: SplitViewSession) async throws {
+        func closeSettings() async throws {
+            _ = try await CommandRunner.run("xcrun simctl terminate \(session.app.udid) com.apple.Preferences", allowFailure: true, timeout: 30)
+        }
+        var state = try await session.splitView(["status"])
+        if state.split, state.left != SplitViewSession.playground, state.right != SplitViewSession.playground {
+            try await closeSettings()
+            let deadline = ProcessInfo.processInfo.systemUptime + 10
+            repeat {
+                try await Task.sleep(nanoseconds: 300_000_000)
+                state = try await session.splitView(["status"])
+            } while (state.left == SplitViewSession.settings || state.right == SplitViewSession.settings)
+                && ProcessInfo.processInfo.systemUptime < deadline
+        }
         if state.split {
             _ = try await session.splitView(["full", state.right == SplitViewSession.playground ? "right" : "left"])
         }
-        _ = try await CommandRunner.run("xcrun simctl terminate \(session.app.udid) com.apple.Preferences", allowFailure: true, timeout: 30)
-        let frame = try #require(try await session.roots().first { $0.label == SplitViewSession.playground }?.frame)
-        try #require(frame.width >= whole.width - 1, "The Playground was left in a window \(frame.width) points wide.")
+        try await closeSettings()
     }
 }
