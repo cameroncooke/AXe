@@ -7,12 +7,17 @@ import Foundation
 /// A device read is a new tree every time: the device numbers its elements afresh in each one, so an
 /// element's number from one read means nothing in the next (measured on an iPhone Duo and an iPad,
 /// iOS 27: the two pushes of a single read already differ). A ref therefore names an element by what
-/// it is: its type, identifier and label, and, where several elements share those, which of them it
-/// is in the tree's order. That stays the same when the screen scrolls or a keyboard comes up, where
-/// a position in the tree would not: a device lists only what is on screen, so every position shifts.
-/// Agent mode accepts a ref only on a read whose visible fingerprint equals the capture's, and then
-/// checks the element against what the capture held (value, frame, process), so an element that has
-/// been replaced by another of the same name is refused, as a replaced control is on a simulator.
+/// it is: its type, identifier and label. That stays the same when the screen scrolls or a keyboard
+/// comes up, where a position in the tree would not: a device lists only what is on screen, so every
+/// position shifts.
+///
+/// Elements that share all three, such as the "Delete" buttons of a list, are named as well by the
+/// nearest element before them that has a name of its own, which in a list is the row's title, and
+/// then by their order after it. A list that scrolls by exactly one row puts another row's button at
+/// the same place with the same label, and the visible fingerprint, which leaves ordinary text out,
+/// does not change: without the row's title in its name, the old ref would act on the new row. With
+/// it, the old ref's button is found where its row went, or not at all. A button with no named
+/// element before it is named by its place on screen and holds only for the screen it was captured on.
 enum PhysicalAgentTree {
     /// The applications of a device read, each element with its identity.
     /// `scrollAreas` is false for a plain read, which keeps the tree's own shape.
@@ -21,26 +26,57 @@ enum PhysicalAgentTree {
             throw CLIOutputFailure(code: "treeUnavailable", message: "The device accessibility tree was not a list of applications.")
         }
         let named = applications.map { application -> [String: Any] in
-            var seen: [String: Int] = [:]
-            return withIdentity(scrollAreas ? withScrollArea(application) : application,
-                                pid: (application["pid"] as? NSNumber)?.int32Value ?? 0, seen: &seen)
+            let whole = scrollAreas ? withScrollArea(application) : application
+            var counts: [String: Int] = [:]
+            count(whole, into: &counts)
+            var naming = Naming(counts: counts)
+            return withIdentity(whole, pid: (application["pid"] as? NSNumber)?.int32Value ?? 0, naming: &naming)
         }
         return try JSONDecoder().decode([FBSimulatorAXNode].self, from: JSONSerialization.data(withJSONObject: named))
     }
 
-    private static func withIdentity(_ element: [String: Any], pid inherited: Int32, seen: inout [String: Int]) -> [String: Any] {
+    private static func name(_ element: [String: Any]) -> String {
+        [element["type"] as? String ?? "", element["AXUniqueId"] as? String ?? "", element["AXLabel"] as? String ?? ""]
+            .joined(separator: "\u{1f}")
+    }
+
+    private static func count(_ element: [String: Any], into counts: inout [String: Int]) {
+        counts[name(element), default: 0] += 1
+        for child in element["children"] as? [[String: Any]] ?? [] { count(child, into: &counts) }
+    }
+
+    /// What the walk in tree order has seen so far.
+    private struct Naming {
+        let counts: [String: Int]
+        var seen: [String: Int] = [:]
+        /// The last element with a label or identifier that no other element of the app shares.
+        var anchor: String?
+    }
+
+    private static func withIdentity(_ element: [String: Any], pid inherited: Int32, naming: inout Naming) -> [String: Any] {
         var element = element
         let pid = (element["pid"] as? NSNumber)?.int32Value ?? inherited
-        let name = [element["type"] as? String ?? "", element["AXUniqueId"] as? String ?? "", element["AXLabel"] as? String ?? ""]
-            .joined(separator: "\u{1f}")
-        let occurrence = seen[name, default: 0]
-        seen[name] = occurrence + 1
+        let own = name(element)
+        var name = own
+        if naming.counts[own, default: 0] > 1 {
+            if let anchor = naming.anchor {
+                name += "\u{1e}after\u{1e}" + anchor
+            } else if let frame = element["frame"] as? [String: Any] {
+                let place = ["x", "y", "width", "height"].map { String(format: "%.1f", (frame[$0] as? NSNumber)?.doubleValue ?? 0) }
+                name += "\u{1e}at\u{1e}" + place.joined(separator: ",")
+            }
+        } else if !(element["AXUniqueId"] as? String ?? "").isEmpty || !(element["AXLabel"] as? String ?? "").isEmpty,
+                  element["type"] as? String != "Application" {
+            naming.anchor = own
+        }
+        let occurrence = naming.seen[name, default: 0]
+        naming.seen[name] = occurrence + 1
         if pid > 0 {
             element["nativeIdentity"] = ["pid": NSNumber(value: pid), "objectID": String(identity(name: name, occurrence: occurrence))] as [String: Any]
         }
         if let children = element["children"] as? [[String: Any]] {
             var named: [[String: Any]] = []
-            for child in children { named.append(withIdentity(child, pid: pid, seen: &seen)) }
+            for child in children { named.append(withIdentity(child, pid: pid, naming: &naming)) }
             element["children"] = named
         }
         return element
@@ -152,9 +188,13 @@ enum PhysicalAgentTree {
 
     /// Judges a live lookup against the tree. The device reports a looked-up element's frame from its
     /// app's own pane or window, so the element is found in the tree by its size and identifier among
-    /// the elements that contain the point, and the judgement is made there: the target itself, a
-    /// descendant or an ancestor is the target's; anything else covers it. A lookup that finds
-    /// nothing is clear: nothing accessible is over the point.
+    /// the elements that contain the point, and the judgement is made there. The target itself, an
+    /// element inside it or one around it is the target's. So is a piece of text or a picture that lies
+    /// wholly inside the target's frame: a device's tree is flat, and a button's own label is often its
+    /// sibling there. Anything else covers it. When several elements of the tree could be the one the
+    /// device found, every one of them must be the target's: two buttons of one size at one place
+    /// cannot be told apart, and the tap is refused. A lookup that finds nothing is clear: nothing
+    /// accessible is over the point.
     static func cover(of target: FBSimulatorAXNode, at point: CGPoint, hit: PhysicalAgentHit?,
                       in application: FBSimulatorAXNode) -> Cover {
         guard let hit else { return .clear }
@@ -179,9 +219,12 @@ enum PhysicalAgentTree {
             // the chain down to the target (it is around the target).
             if chain.contains(where: { $0.nativeIdentity == targetIdentity }) { return true }
             guard let element = chain.last else { return false }
-            return contains(element, targetIdentity)
+            if contains(element, targetIdentity) { return true }
+            guard let frame = element.frame, let whole = target.frame, whole.insetBy(dx: -0.5, dy: -0.5).contains(frame),
+                  element.children.isEmpty else { return false }
+            return element.type == "StaticText" || element.type == "Image"
         }
-        return matches.contains(where: related) ? .clear : .otherElement
+        return matches.allSatisfy(related) ? .clear : .otherElement
     }
 
     private static func contains(_ node: FBSimulatorAXNode, _ identity: FBSimulatorAXNativeIdentity) -> Bool {
@@ -203,6 +246,7 @@ struct PhysicalAgentHit: Codable, Sendable, Equatable {
     var focused: Bool? = nil
     var value: String? = nil
     var role: String? = nil
+    var label: String? = nil
     /// The range a slider reports for its value, where it reports one.
     var minimum: Double? = nil
     var maximum: Double? = nil
@@ -210,7 +254,7 @@ struct PhysicalAgentHit: Codable, Sendable, Equatable {
     /// What a lookup also asks the element it finds.
     enum Detail: String, Codable, Sendable {
         case none
-        /// Whether it has the keyboard's focus, and its value.
+        /// Whether it has the keyboard's focus, with its value, label and role.
         case focus
         /// Its value and the range it reports.
         case value

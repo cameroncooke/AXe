@@ -18,8 +18,9 @@ enum PhysicalSplitView {
                        display: PhysicalDeviceDisplay, whole: PhysicalAccessibility.Bound? = nil) throws -> Data {
         guard let displayID = displayID(display) else { return root }
         let bounds = try CGRect(x: 0, y: 0, width: display.width, height: display.height)
+        /// Which process answers at a point, which is all that placing the apps asks.
         func hit(_ point: CGPoint) throws -> Element? {
-            try reader.hit(at: display.nativePoint(point), displayID: displayID)
+            try reader.hit(at: display.nativePoint(point), displayID: displayID, described: false)
         }
         guard let handle = try handle(reader: reader, display: display, displayID: displayID, bounds: bounds),
               let springBoard = try reader.application(of: handle) else { return root }
@@ -45,8 +46,21 @@ enum PhysicalSplitView {
                 guard let json = try reader.applicationJSON(application) else { return nil }
                 return try elements(json)
             })
+        // One app beside the home screen: an agent's read names that half too, by SpringBoard's process,
+        // so a capture says the screen is split. The home screen's own elements are not read.
+        if whole != nil, apps.count == 1 {
+            var home: [String: Any] = ["type": "Application", "pid": NSNumber(value: springBoard.pid),
+                                       "role_description": homeScreenRole, "children": [[String: Any]]()]
+            if let frame = apps[0]["frame"] { home["frame"] = frame }
+            let trailing = !FBAXSplitView.elements(in: apps, within: panes.trailing, limit: 1).isEmpty
+                && FBAXSplitView.elements(in: apps, within: panes.leading, limit: 1).isEmpty
+            return try JSONSerialization.data(withJSONObject: trailing ? [home] + apps : apps + [home], options: [.sortedKeys])
+        }
         return try JSONSerialization.data(withJSONObject: apps, options: [.sortedKeys])
     }
+
+    /// How an agent's read marks the half of split view that shows the home screen.
+    static let homeScreenRole = "home screen"
 
     /// An iPad's pushed tree with its frames moved to where the app's window is on screen. An app in a
     /// window reports its frames from the window's corner; SpringBoard's scene card has the window's
@@ -116,7 +130,7 @@ enum PhysicalSplitView {
             let panes = try FBAXSplitView.panes(handle: display.interfaceRect(fromNative: handle.frame), card: nil, bounds: bounds)
             loneAppOnLeft = try FBAXSplitView.frontmostIsLeading(application: elements(root),
                 panes: (panes.leading, panes.trailing), springBoard: springBoard.pid) { point in
-                    try reader.hit(at: display.nativePoint(point), displayID: displayID)?.pid
+                    try reader.hit(at: display.nativePoint(point), displayID: displayID, described: false)?.pid
                 }
         }
         if let action {

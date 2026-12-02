@@ -179,13 +179,15 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
         // building, and the first part of a large tree takes several seconds (about 0.9 s plus 15 ms per
         // element), so the second request waits 6 s: at 2.5 s it added 2.3 s to a 148-element read.
         //
-        // A read's first subscription that has heard nothing after 5 s is given up instead: a
+        // A read's first subscription that has heard nothing by then is given up instead: a
         // subscription opened straight after the one before it sometimes never got a tree, and asking
         // again on it changed nothing, so the read failed after its whole 20 s (iPhone Duo and iPad Pro,
         // iOS 27, 2 December 2026: 1 read in 90 on the Duo, 1 in 5 on the iPad, and every read-back
         // after a press). The subscription that follows it keeps the one repeated request.
         let silent = earlierChannels == 0
-        let retryAt = ContinuousClock.now + .milliseconds(silent ? 5_000 : 6_000)
+        // Both wait the same 6 s, so a tree large enough to take that long for its first part (about
+        // 340 elements) is treated no worse than before.
+        let retryAt = ContinuousClock.now + .milliseconds(6_000)
         var retryNeeded = true
         var firstTree = true
         var admission = PhysicalAXTreeAdmission()
@@ -206,7 +208,7 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
             if retryNeeded, now >= retryAt {
                 retryNeeded = false
                 if silent, firstTree, onWire == nil {
-                    PhysicalDeviceTrace.note("ax.silent", seconds: nil, "no tree in 5 s, subscribing again")
+                    PhysicalDeviceTrace.note("ax.silent", seconds: nil, "no tree in 6 s, subscribing again")
                     return
                 }
                 admission.reset()

@@ -51,8 +51,16 @@ struct PhysicalAgentTreeTests {
           {"type":"Button","AXLabel":"Delete","pid":7,"frame":{"x":0,"y":20,"width":10,"height":10},"children":[]}]}]
         """#.utf8))[0]
         let ids = [twins.children[0], twins.children[0].children[0], twins.children[1]].compactMap { $0.nativeIdentity?.objectID }
-        #expect(ids == [Self.identity("Button", "", "Delete", 0), Self.identity("Button", "", "Delete", 1), Self.identity("Button", "", "Delete", 2)])
         #expect(Set(ids).count == 3 && ids.allSatisfy { $0 > 0 })
+        // One of them scrolling away must not hand its identity to the next: each is named with its place.
+        let scrolledTwins = try PhysicalAgentTree.roots(json: Data(#"""
+        [{"type":"Application","AXLabel":"Twins","pid":7,"frame":{"x":0,"y":0,"width":100,"height":100},"children":[
+          {"type":"Group","pid":7,"frame":{"x":0,"y":0,"width":100,"height":100},"children":[
+            {"type":"Button","AXLabel":"Delete","pid":7,"frame":{"x":0,"y":0,"width":10,"height":10},"children":[]},
+            {"type":"Button","AXLabel":"Delete","pid":7,"frame":{"x":0,"y":20,"width":10,"height":10},"children":[]}]}]}]
+        """#.utf8))[0].children[0]
+        #expect(scrolledTwins.children[1].nativeIdentity == twins.children[1].nativeIdentity)
+        #expect(scrolledTwins.children[0].nativeIdentity != twins.children[0].children[0].nativeIdentity)
     }
 
     @Test("A flat application, as a device reports one, gets one scroll area around its elements")

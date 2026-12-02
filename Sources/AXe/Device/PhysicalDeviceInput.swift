@@ -133,11 +133,22 @@ struct PhysicalDeviceInput: Sendable {
             guard matches.count == 1, let match = matches.first, match.type == "CheckBox", match.enabled != false,
                   match.hidden != true, let frame = match.frame, frame.width > 0, frame.height > 0 else { throw failure }
             let point = CGPoint(x: frame.x + frame.width / 2, y: frame.y + frame.height / 2)
-            guard case let .semanticPress(receipt) = try await client.exchange(
-                .pressAt(x: point.x, y: point.y, identifier: identifier, display: snapshot.display)) else {
-                throw Self.badReply
+            do {
+                guard case let .semanticPress(receipt) = try await client.exchange(
+                    .pressAt(x: point.x, y: point.y, identifier: identifier, display: snapshot.display)) else {
+                    throw Self.badReply
+                }
+                return receipt
+            } catch let unconfirmed as CLIOutputFailure where unconfirmed.code == "semanticPressUnconfirmed" {
+                // The press went and a look at the control did not show its new value; a device can go on
+                // answering with the old one. One fresh read settles it; the press is not sent again.
+                let after = find(try await readAccessibility().roots)
+                guard after.count == 1, let now = after.first, now.type == "CheckBox",
+                      let before = match.normalizedValue, let value = now.normalizedValue, value != before,
+                      ["0", "1"].contains(before), ["0", "1"].contains(value) else { throw unconfirmed }
+                return PhysicalSemanticPressReceipt(identifier: identifier, stateBefore: before == "1", stateAfter: value == "1",
+                    readbackCount: 1, outcome: "switchValueChangedObserved", delivery: "nativeReplyAccepted")
             }
-            return receipt
         }
     }
 

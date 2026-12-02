@@ -567,8 +567,10 @@ struct Gesture: PhysicalDeviceCommand {
             // simulator. A device's tree holds an app's accessibility elements and not the views around
             // them, so the element named is one of those, not a scroll view.
             var inside: SelectedHIDPath?
+            var measured: PhysicalDeviceDisplay?
             if let insideQuery {
                 let found = try await PhysicalAccessibilityCommands.frame(matching: insideQuery, on: input)
+                measured = found.display
                 let points = preset.coordinates(screenWidth: found.frame.width, screenHeight: found.frame.height,
                     distance: distance ?? Self.insideDistance)
                 let length = hypot(points.endX - points.startX, points.endY - points.startY)
@@ -587,10 +589,10 @@ struct Gesture: PhysicalDeviceCommand {
                         path.endsAtRest = true
                         // A scroll preset is at least 200 points long; 25 points a move gives eight or more.
                         path.delta = min(path.delta ?? 50, 25)
-                        try await PhysicalDeviceGestures.path(path, edge: edge, on: input)
+                        try await PhysicalDeviceGestures.path(path, edge: edge, on: input, expecting: measured)
                     })
             } else {
-                try await PhysicalDeviceGestures.path(inside ?? selectedPath(), edge: edge, on: input)
+                try await PhysicalDeviceGestures.path(inside ?? selectedPath(), edge: edge, on: input, expecting: measured)
             }
         case .pinch:
             try await PhysicalDeviceGestures.pinch(selectedPinch(), on: input)

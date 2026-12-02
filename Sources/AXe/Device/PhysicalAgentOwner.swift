@@ -131,7 +131,11 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         let measured = try PhysicalAgentTree.context(udid: udid, display: tree.display)
         context = measured
         let roots = try PhysicalAgentTree.roots(json: tree.json)
-        let application = try PhysicalAgentTree.application(in: roots, pid: pid)
+        let application = try PhysicalAgentTree.application(
+            in: pid == nil ? roots.filter { $0.roleDescription != PhysicalSplitView.homeScreenRole } : roots, pid: pid)
+        guard application.roleDescription != PhysicalSplitView.homeScreenRole else {
+            throw AgentModeFailure("unsupportedOnDevice", "A physical device's read does not hold the home screen's half of split view, so its icons cannot be captured. Launch the app for that half, or tap a point with -x and -y.")
+        }
         guard let bound = application.pid, bound > 0 else {
             throw AgentModeFailure("processEvidenceMissing", "AXe could not confirm which app owns the screen, so nothing was sent. The app may still be launching: run describe-ui --agent again.")
         }
@@ -156,12 +160,16 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         return response
     }
 
-    /// An iPhone Duo's two halves, when the read found two applications side by side.
+    /// An iPhone Duo's two halves, when the read found split view: two applications side by side, or
+    /// one beside the home screen, which the read names by SpringBoard's process and nothing else.
     private static func halves(_ screen: Screen) -> [SelectedSplitViewHalf]? {
         guard screen.display.isSecondaryBuiltIn else { return nil }
         let applications = screen.roots.filter { ($0.pid ?? 0) > 0 }
         guard applications.count == 2 else { return [] }
-        return applications.map { SelectedSplitViewHalf(pid: $0.pid ?? 0, name: $0.label) }
+        return applications.map {
+            SelectedSplitViewHalf(pid: $0.pid ?? 0, name: $0.roleDescription == PhysicalSplitView.homeScreenRole ? nil : $0.label,
+                                  home: $0.roleDescription == PhysicalSplitView.homeScreenRole)
+        }
     }
 
     // MARK: - Taps
@@ -259,12 +267,42 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         }
         let point = CGPoint(x: frame.midX, y: frame.midY)
         try await requireClear(node, at: point, on: screen)
-        let receipt = try await device.agentPress(at: point, on: screen.display, identifier: identifier)
-        var response = succeeded(request, outcome: receipt.outcome, count: 0, context: screen.context)
+        var outcome = "switchValueChangedObserved"
+        do {
+            outcome = try await device.agentPress(at: point, on: screen.display, identifier: identifier).outcome
+        } catch let failure as CLIOutputFailure where failure.code == "semanticPressUnconfirmed" {
+            // The device took the press and a look at the control did not show its new value: on an iPad
+            // Pro (iPadOS 27.2) a control's value asked of the same subscription stays as it was. One
+            // fresh read settles it, and the press is never sent again.
+            var ignored: SelectedHIDContext?
+            let after = try? await read(pid: screen.pid, context: &ignored)
+            let now = after.flatMap { try? $0.snapshot().match(target: .semantic(kind: .id, value: identifier, elementType: nil)) }
+            guard let now, now.type == node.type, now.value != node.value else {
+                return pressed(request, failure, node: node, screen: screen)
+            }
+        } catch let failure as CLIOutputFailure where failure.code == "semanticTargetUnavailable" {
+            throw failure
+        } catch {
+            // Anything else failed after the lookup that came before the press, so the press may have gone.
+            return pressed(request, Self.typed(error), node: node, screen: screen)
+        }
+        var response = succeeded(request, outcome: outcome, count: 0, context: screen.context)
         var result = SelectedAXResult(kind: .semanticPress, expectedPID: screen.pid)
         result.target = node
         response.ax = result
         response.splitView = Self.halves(screen)
+        return response
+    }
+
+    /// A press that may have reached the control and was not confirmed: never "nothing was sent".
+    private func pressed(_ request: SelectedHIDRequest, _ error: Error, node: FBSimulatorAXNode, screen: Screen) -> SelectedHIDResponse {
+        let message = "The control may have been pressed, but its new value was not confirmed. Read the screen before acting again; do not press it a second time without looking."
+        var response = failed(request, AgentModeFailure("semanticPressUnconfirmed", message), outcome: "failedNoReplay",
+                              context: screen.context)
+        var result = SelectedAXResult(kind: .semanticPress, expectedPID: screen.pid)
+        result.target = node
+        result.failure = .pressFailed
+        response.ax = result
         return response
     }
 
@@ -343,16 +381,21 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             let measured = try PhysicalAgentTree.context(udid: udid, display: tree.display)
             context = measured
             let roots = try PhysicalAgentTree.roots(json: tree.json)
+            // Every element on screen that the selector names, in any app: one and only one may match.
             var matches: [(application: FBSimulatorAXNode, node: FBSimulatorAXNode)] = []
-            for application in roots where (application.pid ?? 0) > 0 {
-                let snapshot = try AgentModeSnapshot(roots: [application], nativeIdentityMetadata: Screen.metadata, context: measured)
-                if let node = try? snapshot.match(target: .semantic(kind: selector, value: value, elementType: elementType)) {
+            let wanted = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            func collect(_ node: FBSimulatorAXNode, in application: FBSimulatorAXNode) {
+                let named = selector == .id ? node.identifier : node.label
+                if named?.trimmingCharacters(in: .whitespacesAndNewlines) == wanted, elementType == nil || node.type == elementType {
                     matches.append((application, node))
                 }
+                for child in node.children { collect(child, in: application) }
             }
+            for application in roots where (application.pid ?? 0) > 0 { collect(application, in: application) }
             guard matches.count == 1, let match = matches.first, let pid = match.application.pid else {
                 throw AgentModeFailure(matches.isEmpty ? "elementNotFound" : "ambiguousElement",
-                    matches.isEmpty ? "No one slider matches this selector on the device's screen." : "The selector matches a slider in more than one app on screen.")
+                    matches.isEmpty ? "No slider matches this selector on the device's screen."
+                        : "The selector matches \(matches.count) elements on screen. Use a unique ID, or --element-type Slider.")
             }
             let screen = Screen(display: tree.display, context: measured, roots: roots, application: match.application,
                                 pid: pid, started: currentTime, finished: currentTime)
@@ -396,7 +439,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         }
         // Sent in parts, each starting with every key up, with the field asked again before each part
         // after the first: a key that can move focus (Return, Tab, a shortcut) or a wait ends a part.
-        for (index, part) in Self.parts(keyboard.events).enumerated() {
+        for (index, part) in Self.parts(keyboard.events, interval: keyboard.effectiveFocusCheckInterval).enumerated() {
             if index > 0 {
                 try await requireFocus(field, pid: pid, context: measured)
                 result.focusCheckedKeyDownCount = (result.focusCheckedKeyDownCount ?? 1) + 1
@@ -437,14 +480,27 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         try admission.validateContext(measured)
         let frame = CGRect(x: target.frame.x, y: target.frame.y, width: target.frame.width, height: target.frame.height)
         let field = Field(frame: frame, identifier: target.identifier, type: target.type, identity: target.nativeIdentity, display: display)
+        // The element the device finds there must be the admitted field in every respect it can be asked
+        // about: process, size, identifier, label, role and the text it holds.
         guard let hit = try? await device.agentHit(at: CGPoint(x: frame.midX, y: frame.midY), on: display, detail: .focus),
-              Self.isField(hit, field, pid: pid), hit.focused == true else { return nil }
+              Self.isField(hit, field, pid: pid), hit.focused == true,
+              (hit.label ?? "") == (target.label ?? ""), Self.sameText(hit.value, target.value) else { return nil }
         return (field, measured)
     }
 
     private static func isField(_ hit: PhysicalAgentHit, _ field: Field, pid: Int32) -> Bool {
         hit.pid == pid && abs(hit.frame.width - field.frame.width) < 1 && abs(hit.frame.height - field.frame.height) < 1
             && (hit.identifier ?? "") == (field.identifier ?? "")
+            && (hit.role == nil || hit.role == "AXTextField" || hit.role == "AXTextArea" || hit.role == "AXSearchField")
+    }
+
+    private static func sameText(_ live: String?, _ captured: FBSimulatorAXValue?) -> Bool {
+        switch captured {
+        case .string(let text): return (live ?? "") == text
+        case .number(let number): return live.flatMap(Double.init) == number
+        case .null, nil: return (live ?? "").isEmpty
+        default: return false
+        }
     }
 
     struct KeyPart {
@@ -453,13 +509,15 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
     }
 
     /// The key events as parts between which the field's focus is asked again. A part ends where no
-    /// key is held and the next key down follows a key that can move focus or a wait.
-    nonisolated static func parts(_ events: [SelectedKeyboardPrimitive]) -> [KeyPart] {
+    /// key is held and the next key down follows a key that can move focus or a wait, or is the
+    /// `interval`th since the last check, as `--focus-check-interval` asks and a simulator does.
+    nonisolated static func parts(_ events: [SelectedKeyboardPrimitive], interval: Int = SelectedKeyboardRequest.defaultFocusCheckInterval) -> [KeyPart] {
         let shortcutModifiers: Set<UInt32> = [224, 226, 227, 228, 230, 231]
         var parts = [KeyPart()]
         var held: Set<UInt32> = []
         var mayHaveMoved = false
         var shortcutHeld: Set<UInt32> = []
+        var downsSinceCheck = 0
         for event in events {
             switch event {
             case .delay(let seconds):
@@ -474,7 +532,11 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
                 shortcutHeld.remove(code)
                 parts[parts.count - 1].steps.append(PhysicalKeyStep(code: UInt64(code), pressed: false))
             case .down(let code):
-                if mayHaveMoved, held.isEmpty, !parts[parts.count - 1].steps.isEmpty { parts.append(KeyPart()) }
+                if mayHaveMoved || downsSinceCheck >= max(1, interval), held.isEmpty, !parts[parts.count - 1].steps.isEmpty {
+                    parts.append(KeyPart())
+                    downsSinceCheck = 0
+                }
+                downsSinceCheck += 1
                 mayHaveMoved = !SelectedKeyboardFocusGuard.onlyAddsText(code) || !shortcutHeld.isEmpty
                 if shortcutModifiers.contains(code) { shortcutHeld.insert(code) }
                 held.insert(code)
@@ -495,9 +557,25 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         }
         var ignored: SelectedHIDContext?
         let again = try await read(pid: pid, context: &ignored)
-        guard again.context == expected, let identity = field.identity,
-              let current = Self.find(identity, in: again.application), current.focused == true,
-              current.type == field.type, current.identifier == field.identifier else { throw lost }
+        guard again.context == expected else { throw lost }
+        let current: FBSimulatorAXNode?
+        if let identity = field.identity {
+            current = Self.find(identity, in: again.application)
+        } else {
+            // A field chosen by its ID or label carries no identity: the one focused field of its type
+            // and identifier, at a frame of its size, is it.
+            let fields = Self.all(in: again.application).filter {
+                $0.type == field.type && $0.identifier == field.identifier && $0.focused == true
+                    && abs(($0.frame?.width ?? 0) - field.frame.width) < 1
+            }
+            current = fields.count == 1 ? fields[0] : nil
+        }
+        guard let current, current.focused == true, current.type == field.type,
+              current.identifier == field.identifier else { throw lost }
+    }
+
+    private static func all(in node: FBSimulatorAXNode) -> [FBSimulatorAXNode] {
+        [node] + node.children.flatMap(all)
     }
 
     private static func find(_ identity: FBSimulatorAXNativeIdentity, in node: FBSimulatorAXNode) -> FBSimulatorAXNode? {
@@ -513,31 +591,32 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         guard let admission = request.agentAdmission else {
             throw AgentModeFailure("missingAdmission", "The agent input admission is missing.")
         }
+        // What the action asks to wait before it starts is waited before the screen is read, so the
+        // checks below describe the screen the touch goes to.
+        var leading = request.primitives
+        var before = request.pinch?.preDelay ?? request.path?.preDelay ?? 0
+        while request.pinch == nil, request.path == nil, let first = leading.first, first.kind == .delay {
+            before += first.duration ?? 0
+            leading.removeFirst()
+        }
+        if before > 0 { try await Task.sleep(for: .seconds(before)) }
         let screen = try await read(request, pid: admission.expectedPID, context: &context)
         let snapshot = try screen.snapshot()
         try admission.validateScreen(snapshot)
         let size = CGSize(width: screen.context.logicalWidth, height: screen.context.logicalHeight)
         let steps: [PhysicalTouchStep]
-        let delays: (before: Double, after: Double)
+        let after: Double
         if let pinch = request.pinch {
             steps = try PhysicalDeviceGestures.pinchSteps(pinch, logicalSize: size)
-            delays = (pinch.preDelay, pinch.postDelay)
+            after = pinch.postDelay
         } else if var path = request.path {
-            delays = (path.preDelay, path.postDelay)
+            after = path.postDelay
             path.preDelay = 0
             path.postDelay = 0
             steps = PhysicalDeviceGestures.touchSteps(try path.primitives(logicalSize: size), edge: .none)
         } else {
-            // A coordinate tap carries its own waits as delay primitives; one before the first touch is
-            // a wait, not a hold.
-            var primitives = request.primitives
-            var before = 0.0
-            while let first = primitives.first, first.kind == .delay {
-                before += first.duration ?? 0
-                primitives.removeFirst()
-            }
-            delays = (before, 0)
-            steps = PhysicalDeviceGestures.touchSteps(primitives, edge: .none)
+            after = 0
+            steps = PhysicalDeviceGestures.touchSteps(leading, edge: .none)
         }
         guard let first = steps.first?.points.first else {
             throw AgentModeFailure("missingCompletePayload", "The action has no touch to send.")
@@ -560,9 +639,8 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             // point is an alert or another app.
             throw AgentModeFailure("targetCovered", "Another app or an alert is at the first touch point, so nothing was sent. Check the capture in this reply and choose the point again.")
         }
-        if delays.before > 0 { try await Task.sleep(for: .seconds(delays.before)) }
         try await send(steps, on: screen.display, sent: &sent)
-        if delays.after > 0 { try await Task.sleep(for: .seconds(delays.after)) }
+        if after > 0 { try await Task.sleep(for: .seconds(after)) }
         var response = succeeded(request, outcome: "enqueuedAndDrained", count: sent.count, context: screen.context)
         response.splitView = Self.halves(screen)
         return response

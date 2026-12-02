@@ -47,8 +47,18 @@ struct PhysicalSlider {
                 throw Failure("The slider has no place on screen")
             }
             let size = try CGSize(width: display.width, height: display.height)
-            guard let current = try await reading() ?? Self.fraction(of: slider.value) else {
-                throw Failure("The slider's value is not a number, a percentage or a fraction, so it cannot be set to one")
+            // The device must find the slider at its middle before a finger goes down: a lookup that
+            // finds something else there is a refusal, not a reason to fall back on the value the tree
+            // gave a moment ago.
+            let current: Double
+            switch try await look() {
+            case .value(let fraction): current = fraction
+            case .notTheSlider: throw Failure("Another element is at the slider's place on screen")
+            case .notANumber:
+                guard let fraction = Self.fraction(of: slider.value) else {
+                    throw Failure("The slider's value is not a number, a percentage or a fraction, so it cannot be set to one")
+                }
+                current = fraction
             }
             result.initial = current
             var options = SliderFrameDrag.Options()
@@ -57,6 +67,8 @@ struct PhysicalSlider {
                 width: Double(frame.width), height: Double(frame.height)), current: current, target: percent / 100, options: options)
             result.tolerance = plan.tolerance
             var step = plan.start()
+            var last: Double? = current
+            var lifted = false
             planned: while true {
                 guard ProcessInfo.processInfo.systemUptime - started < Self.timeLimit else {
                     throw Failure("The slider did not reach the value within \(Int(Self.timeLimit)) seconds")
@@ -66,22 +78,24 @@ struct PhysicalSlider {
                 case let .press(from, to):
                     let start = CGPoint(x: from.x, y: from.y), end = CGPoint(x: to.x, y: to.y)
                     let path = [PhysicalTouchStep(points: [start], phase: .down, delayAfter: 0.08)] + Self.moves(from: start, to: end)
+                    // Counted before they are sent: a touch that fails part way has still touched.
                     down = start
-                    try await device.agentTouch(path, on: display, partial: true)
-                    down = end
                     result.events += path.count
                     result.moves += path.count - 1
+                    try await device.agentTouch(path, on: display, partial: true)
+                    down = end
                 case let .move(from, to):
                     let path = Self.moves(from: CGPoint(x: from.x, y: from.y), to: CGPoint(x: to.x, y: to.y))
-                    try await device.agentTouch(path, on: display, partial: true)
-                    down = CGPoint(x: to.x, y: to.y)
                     result.events += path.count
                     result.moves += path.count
+                    try await device.agentTouch(path, on: display, partial: true)
+                    down = CGPoint(x: to.x, y: to.y)
                 case let .release(at):
                     let point = CGPoint(x: at.x, y: at.y)
                     down = nil
-                    try await device.agentTouch([PhysicalTouchStep(points: [point], phase: .up)], on: display, partial: true)
                     result.events += 1
+                    try await device.agentTouch([PhysicalTouchStep(points: [point], phase: .up)], on: display, partial: true)
+                    lifted = true
                 case let .done(fraction):
                     result.final = fraction
                     break planned
@@ -90,7 +104,10 @@ struct PhysicalSlider {
                     throw Failure(Self.text(reason))
                 }
                 try await Task.sleep(for: .seconds(Self.settleSeconds))
-                step = plan.next(reading: try await settled())
+                let value = try await settled(after: last, final: lifted)
+                last = value
+                lifted = false
+                step = plan.next(reading: value)
             }
         } catch {
             result.failure = (error as? Failure)?.message ?? (error as? CLIOutputFailure)?.message
@@ -104,7 +121,7 @@ struct PhysicalSlider {
                 } catch {
                     result.failure = (result.failure ?? "") + " The finger's release was not confirmed."
                 }
-                if let after = try? await reading() { result.final = after }
+                if let after = try? await fresh() { result.final = after }
             }
         }
         result.seconds = ProcessInfo.processInfo.systemUptime - started
@@ -134,29 +151,70 @@ struct PhysicalSlider {
         }
     }
 
-    /// The slider's value now, as a fraction of its range: what the device finds at the slider's middle
-    /// must be the slider, in its app. Nil when it is not, or its value is not a number.
-    private func reading() async throws -> Double? {
-        guard let frame = slider.frame else { return nil }
+    private enum Look {
+        case value(Double)
+        /// The device finds something other than the slider at its middle.
+        case notTheSlider
+        /// It is the slider, and its value is not a number.
+        case notANumber
+    }
+
+    /// What the device finds at the slider's middle, and the slider's value as a fraction of its range.
+    private func look() async throws -> Look {
+        guard let frame = slider.frame else { return .notTheSlider }
         let point = CGPoint(x: frame.midX, y: frame.midY)
         guard let hit = try await device.agentHit(at: point, on: display, detail: .value),
               hit.pid == (slider.pid ?? application.pid),
               abs(hit.frame.width - frame.width) < 1, abs(hit.frame.height - frame.height) < 1,
-              (hit.identifier ?? "") == (slider.identifier ?? "") else { return nil }
-        return SliderFrameDrag.fraction(text: hit.value, minimum: hit.minimum, maximum: hit.maximum)
+              (hit.identifier ?? "") == (slider.identifier ?? "") else { return .notTheSlider }
+        return SliderFrameDrag.fraction(text: hit.value, minimum: hit.minimum, maximum: hit.maximum).map(Look.value) ?? .notANumber
     }
 
-    /// The value once it has stopped changing: two lookups in a row that agree, or the third.
-    private func settled() async throws -> Double? {
-        var previous: Double?? = nil
+    /// The slider's value from a whole new read of its app: slower than a lookup, and always current.
+    private func fresh() async throws -> Double? {
+        let tree = try await device.agentTree(pid: application.pid, everyApplication: false)
+        guard tree.display == display else { throw Failure("The display changed while the slider was held") }
+        let roots = try PhysicalAgentTree.roots(json: tree.json)
+        guard let identity = slider.nativeIdentity, let root = roots.first(where: { $0.pid == application.pid }) else { return nil }
+        func find(_ node: FBSimulatorAXNode) -> FBSimulatorAXNode? {
+            if node.nativeIdentity == identity { return node }
+            for child in node.children { if let found = find(child) { return found } }
+            return nil
+        }
+        guard let now = find(root), now.type == slider.type, now.frame == slider.frame else {
+            throw Failure("The slider moved or left the screen during the drag")
+        }
+        return Self.fraction(of: now.value)
+    }
+
+    /// The value once it has stopped changing.
+    ///
+    /// A lookup is asked first: two in a row that agree, or the third. A lookup that still shows the
+    /// value from before the move may be telling the truth, or may be old: an iPad Pro on iPadOS 27.2
+    /// went on answering with the value the slider had when its tree was read, while its knob followed
+    /// the finger to the end of the track. So an unchanged value is checked against a whole new read,
+    /// and once the two have disagreed every later value of this command comes from a new read. The
+    /// value after the finger lifts is always from a new read: it is the one reported.
+    private func settled(after previous: Double?, final: Bool) async throws -> Double? {
+        if readsWhole.value || final { return try await fresh() }
+        var seen: Double?? = nil
         for attempt in 1...3 {
-            let value = try await reading()
-            if case let .some(last) = previous, last == value { return value }
-            previous = .some(value)
+            let value: Double?
+            if case .value(let fraction) = try await look() { value = fraction } else { value = nil }
+            if case let .some(last) = seen, last == value { break }
+            seen = .some(value)
             if attempt < 3 { try await Task.sleep(for: .milliseconds(200)) }
         }
-        return previous ?? nil
+        let looked: Double? = seen ?? nil
+        guard looked == nil || looked == previous else { return looked }
+        let whole = try await fresh()
+        if whole != looked { readsWhole.value = true }
+        return whole
     }
+
+    /// Set once a lookup has been caught answering with an old value.
+    private let readsWhole = Flag()
+    private final class Flag: @unchecked Sendable { var value = false }
 
     private static func moves(from: CGPoint, to: CGPoint) -> [PhysicalTouchStep] {
         let distance = hypot(to.x - from.x, to.y - from.y)

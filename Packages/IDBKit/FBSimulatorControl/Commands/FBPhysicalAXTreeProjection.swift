@@ -93,12 +93,15 @@ public enum FBPhysicalAXTreeProjection {
 
     /// The element at a point in the display's own upright coordinates, with its description, or nil
     /// when the device finds none.
-    public func hit(at point: CGPoint, displayID: UInt32) throws -> LiveElement? {
+    ///
+    /// `described` false asks only which process answers there, one round trip in place of three: a
+    /// read that places split view's apps asks that of a dozen points.
+    public func hit(at point: CGPoint, displayID: UInt32, described: Bool = true) throws -> LiveElement? {
       try Task.checkCancellation()
       guard let object = try bridge.live({
         translator.object(at: point, displayId: displayID, bridgeDelegateToken: token)
       }) else { return nil }
-      return try element(object, described: true)
+      return try element(object, described: described)
     }
 
     /// The application an element belongs to.

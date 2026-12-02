@@ -96,7 +96,8 @@ actor PhysicalDeviceBrokerOwner {
     }
 
     private func recordInput(_ operation: PhysicalDeviceBrokerOperation) {
-        guard operation.sendsInput else { return }
+        // An agent request records each touch and key as it sends it; one that was refused sent none.
+        guard operation.sendsInput, !operation.isAgent else { return }
         var lockButton = false
         if case .button(.lock, _, _) = operation { lockButton = true }
         lockRecheck.inputSent(at: .now, lockButton: lockButton)
@@ -439,33 +440,52 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
 
     func agentPress(at point: CGPoint, on display: PhysicalDeviceDisplay, identifier: String) async throws -> PhysicalSemanticPressReceipt {
         let native = try display.nativePoint(point)
-        return try await live(on: display, budget: 12, acting: true) { reader, displayID, _ in
-            guard let found = try Self.lookUp(native, displayID: displayID, detail: .value, reader: reader),
-                  found.hit.identifier == identifier, try reader.labelAndRole(of: found.element).role == "AXCheckBox",
-                  let before = Self.boolean(found.hit.value) else {
-                throw CLIOutputFailure(code: "semanticTargetUnavailable",
-                    message: "The device did not find one switch or checkbox with this ID at its place on screen.")
-            }
-            try Task.checkCancellation()
-            guard try reader.perform(.press, on: found.element) else {
-                throw CLIOutputFailure(code: "semanticPressUnconfirmed", message: "The device did not accept AXPress.")
-            }
-            // A switch's new value reached a lookup within 0.3 s on an iPhone Duo and took over a second
-            // on an iPad Pro (iPadOS 27.2), where six looks 0.12 s apart all saw the old one.
-            for count in 1...10 {
-                Thread.sleep(forTimeInterval: count <= 3 ? 0.12 : 0.3)
-                // The control at the point is asked afresh each time: an answer is otherwise kept.
-                reader.forgetAnswers()
-                let value = try Self.lookUp(native, displayID: displayID, detail: .value, reader: reader)?.hit.value
-                if let after = Self.boolean(value), after != before {
-                    return PhysicalSemanticPressReceipt(identifier: identifier, stateBefore: before, stateAfter: after,
-                        readbackCount: count, outcome: "switchValueChangedObserved", delivery: "nativeReplyAccepted")
+        let pressed = Pressed()
+        do {
+            let receipt = try await live(on: display, budget: 12, acting: true) { reader, displayID, _ in
+                guard let found = try Self.lookUp(native, displayID: displayID, detail: .value, reader: reader),
+                      found.hit.identifier == identifier, try reader.labelAndRole(of: found.element).role == "AXCheckBox",
+                      let before = Self.boolean(found.hit.value) else {
+                    throw CLIOutputFailure(code: "semanticTargetUnavailable",
+                        message: "The device did not find one switch or checkbox with this ID at its place on screen.")
                 }
+                try Task.checkCancellation()
+                pressed.value = true
+                guard try reader.perform(.press, on: found.element) else {
+                    throw CLIOutputFailure(code: "semanticPressUnconfirmed", message: "The device did not accept AXPress.")
+                }
+                // A switch's new value reached a lookup within 0.3 s on an iPhone Duo and took over a second
+                // on an iPad Pro (iPadOS 27.2), where six looks 0.12 s apart all saw the old one.
+                for count in 1...10 {
+                    Thread.sleep(forTimeInterval: count <= 3 ? 0.12 : 0.3)
+                    // The control at the point is asked afresh each time: an answer is otherwise kept.
+                    reader.forgetAnswers()
+                    // Only the pressed control's own value counts: another switch that has taken its place is
+                    // not a confirmation.
+                    guard let again = try Self.lookUp(native, displayID: displayID, detail: .value, reader: reader)?.hit,
+                          again.pid == found.hit.pid, again.identifier == identifier,
+                          abs(again.frame.width - found.hit.frame.width) < 1, abs(again.frame.height - found.hit.frame.height) < 1 else {
+                        break
+                    }
+                    if let after = Self.boolean(again.value), after != before {
+                        return PhysicalSemanticPressReceipt(identifier: identifier, stateBefore: before, stateAfter: after,
+                            readbackCount: count, outcome: "switchValueChangedObserved", delivery: "nativeReplyAccepted")
+                    }
+                }
+                throw CLIOutputFailure(code: "semanticPressUnconfirmed",
+                    message: "The device accepted AXPress. AXe did not confirm the checkbox value change.")
             }
+            lockRecheck.inputSent(at: .now, lockButton: false)
+            return receipt
+        } catch {
+            // Whatever failed after the press was asked for, the press may have happened.
+            guard pressed.value, (error as? CLIOutputFailure)?.code != "semanticPressUnconfirmed" else { throw error }
             throw CLIOutputFailure(code: "semanticPressUnconfirmed",
-                message: "The device accepted AXPress. AXe did not confirm the checkbox value change.")
+                message: "The press was sent and its result was not confirmed. Read the screen before acting again.")
         }
     }
+
+    private final class Pressed: @unchecked Sendable { var value = false }
 
     private static func boolean(_ value: String?) -> Bool? {
         switch value {
@@ -486,6 +506,9 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
             let state = try reader.focusAndValue(of: element)
             hit.focused = state.focused
             hit.value = state.value
+            let named = try reader.labelAndRole(of: element)
+            hit.label = named.label
+            hit.role = named.role
         case .value:
             let state = try reader.valueAndRange(of: element)
             hit.value = state.value
@@ -503,7 +526,15 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
             throw CLIOutputFailure(code: "treeUnavailable", message: "The device's accessibility connection closed before the point lookup.")
         }
         let budget = try ReadBudget(timeout: seconds)
-        let snapshot = try await session.snapshot(timeout: budget.remaining())
+        // The tree a lookup is asked of is the one last read. After input the device may push new ones
+        // and withdraw it (an iPad did after every key); a lookup then has nothing to ask and says so at
+        // once, and its caller reads the screen whole.
+        let snapshot: DeviceAccessibilitySnapshot
+        do {
+            snapshot = try await session.snapshot(timeout: min(0.3, budget.remaining()))
+        } catch {
+            throw CLIOutputFailure(code: "treeUnavailable", message: "The device's accessibility tree changed before the point lookup.")
+        }
         let archive = snapshot.archive, sequence = snapshot.sequence
         do {
             let value = try await PhysicalDeviceTrace.measure(acting ? "live.act" : "live.lookup") {
@@ -532,11 +563,10 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
 
     func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay, partial: Bool) async throws {
         let input = try agentInput()
-        // A held finger's later moves are checked against the display by the input owner itself.
-        if steps.first?.phase == .down {
-            guard try await input.display() == display else {
-                throw CLIOutputFailure(code: "screenChanged", message: "The physical display changed before the touch.")
-            }
+        // Before a touch goes down and before each later move of a held one: a fold or a turn while a
+        // slider is held must stop the drag, not send its next move at coordinates of the old screen.
+        guard try await input.display() == display else {
+            throw CLIOutputFailure(code: "screenChanged", message: "The physical display changed before the touch.")
         }
         try await input.perform(steps, on: display, allowPartial: partial, admissionDeadline: nil)
         lockRecheck.inputSent(at: .now, lockButton: false)

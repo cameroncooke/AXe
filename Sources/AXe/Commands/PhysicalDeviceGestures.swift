@@ -2,14 +2,21 @@ import Foundation
 
 /// Maps the CLI's logical gestures to the phone's contact phases.
 enum PhysicalDeviceGestures {
+    /// `expecting` is the display a path's points were worked out on: a path laid out inside an element is
+    /// refused when the display is no longer that one, as a tap by ID is.
     static func path(
         _ request: SelectedHIDPath,
         edge: PhysicalTouchEdge = .none,
-        on input: PhysicalDeviceInput
+        on input: PhysicalDeviceInput,
+        expecting measured: PhysicalDeviceDisplay? = nil
     ) async throws {
         try request.validate()
         try await wait(request.preDelay)
         let display = try await input.display()
+        if let measured, measured != display {
+            throw CLIOutputFailure(code: "screenChanged",
+                message: "The device display changed after the element was read, so nothing was sent. Read the screen again.")
+        }
         // The client sleeps both outer delays, as `perform(_:preDelay:postDelay:on:)` does: a post-delay
         // inside the broker operation would make an interrupt after the lift report an unknown outcome.
         var path = request
