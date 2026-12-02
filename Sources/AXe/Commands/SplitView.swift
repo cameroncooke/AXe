@@ -156,6 +156,17 @@ struct PadWindow: Equatable, Sendable {
         [CGPoint(x: frame.minX + 41, y: frame.minY + 54), CGPoint(x: frame.minX + 41, y: frame.minY + 32)]
     }
 
+    /// The frame of an element found at `point`, in the interface's coordinates. SpringBoard, which
+    /// draws the window controls and menus, reports frames in the panel's own portrait orientation, so on
+    /// a quarter-turned screen a frame that does not hold the point it was found at is turned.
+    static func interfaceFrame(_ frame: CGRect, holding point: CGPoint, quarterTurns: Int, screen: CGSize) -> CGRect {
+        guard quarterTurns == 1 || quarterTurns == 3, !frame.contains(point) else { return frame }
+        let turned = quarterTurns == 1
+            ? CGRect(x: screen.width - frame.maxY, y: frame.minX, width: frame.height, height: frame.width)
+            : CGRect(x: frame.minY, y: screen.height - frame.maxX, width: frame.height, height: frame.width)
+        return turned.contains(point) ? turned : frame
+    }
+
     /// The windows a tree names: each application, at its frame. When a tiled window has slid aside for
     /// the home screen, the tree is the home screen's, and the window is the card SpringBoard draws for
     /// it (`card:<bundle>:sceneID:...`, labelled with the app's name), which reaches past the side of the
@@ -445,16 +456,24 @@ struct SplitView: PhysicalDeviceCommand {
             return PadWindow.windows(in: try JSONDecoder().decode([AccessibilityElement].self, from: json), screen: screen)
         }
         func state() async throws -> SplitViewState { PadWindow.state(of: try await windows(), screen: screen) }
+        // Turned to landscape, the default display takes a point in the panel's own portrait coordinates;
+        // the measured display takes the interface's.
+        let rotation = observation.displayContext.rotation
+        let turned = rotation == .rot90 || rotation == .rot270
         func label(at point: CGPoint) async -> (identifier: String?, label: String?, frame: CGRect)? {
-            guard let element = try? await simulator.accessibilityElement(at: point, bootstrap: false) else { return nil }
+            let lookup = turned
+                ? try? await simulator.accessibilityElement(atLogicalPoint: point, observation: observation, bootstrap: false)
+                : try? await simulator.accessibilityElement(at: point, bootstrap: false)
+            guard let element = lookup else { return nil }
             defer { element.close() }
             guard let response = try? element.serialize(with: FBAccessibilityRequestOptions(nestedFormat: true,
                       keys: AccessibilityFetcher.accessibilityRequestKeys)),
                   let found = (response.elements as? [[String: Any]])?.first ?? (response.elements as? [String: Any]) else {
                 return nil
             }
-            return (found["AXUniqueId"] as? String, found["AXLabel"] as? String,
-                    NSRectFromString(found["AXFrame"] as? String ?? ""))
+            let frame = PadWindow.interfaceFrame(NSRectFromString(found["AXFrame"] as? String ?? ""), holding: point,
+                                                 quarterTurns: rotation == .rot90 ? 1 : rotation == .rot270 ? 3 : 0, screen: screen)
+            return (found["AXUniqueId"] as? String, found["AXLabel"] as? String, frame)
         }
         func touch(_ samples: [SplitViewStroke.Sample]) async throws {
             try await SplitViewStroke(samples: samples, fromBottomEdge: false).send(to: simulator, observation: observation)

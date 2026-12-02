@@ -58,7 +58,7 @@ struct AccessibilityFetcher {
         ) {
             if let point {
                 // The Duo's default display query has no translation object; read on its measured panel.
-                let observation = try await measuredDuoObservation(for: target)
+                let observation = try await measuredObservation(for: target)
                 let element: @MainActor (Bool) async throws -> FBAccessibilityElement = { bootstrap in
                     if let observation {
                         return try await target.accessibilityElement(atLogicalPoint: point.cgPoint,
@@ -77,7 +77,7 @@ struct AccessibilityFetcher {
             // control appears twice and the inner panel's are in native coordinates (#87). Each attempt
             // measures the active panel again, so a retry after a fold reads the new one.
             let frontmost: @MainActor (Bool) async throws -> FBAccessibilityElement = { bootstrap in
-                if let observation = try await measuredDuoObservation(for: target) {
+                if let observation = try await measuredObservation(for: target) {
                     return try await target.accessibilityElementForFrontmostApplication(displayID: observation.axDisplayID,
                         displayContext: observation.displayContext, bootstrap: bootstrap)
                 }
@@ -210,11 +210,31 @@ struct AccessibilityFetcher {
         }
     }
 
-    /// Nil for rigid devices, whose default display query already resolves points.
+    /// The measured display a read goes through: an iPhone Duo's active screen, or a rigid simulator's
+    /// screen while it is quarter-turned. Nil for a rigid simulator held upright, whose default display
+    /// query already resolves points.
+    ///
+    /// Measured on iPad and iPhone simulators (iOS 27.3) in landscape: the default display query takes
+    /// a point in the panel's own portrait coordinates, so `describe-ui --point` with a point of the
+    /// interface found another element, and SpringBoard's elements came back in portrait.
+    static func measuredObservation(for target: FBSimulator) async throws -> FBSimulatorHIDSessionObservation? {
+        if let duo = try await measuredDuoObservation(for: target) { return duo }
+        guard let report = try? await FBSimulatorDisplayInfoReader.read(for: target),
+              MirrorLitScreen.pick(from: report.rows.map(MirrorLitScreen.Row.init))?.quarterTurned == true else {
+            return nil
+        }
+        return try await settledObservation(for: target)
+    }
+
+    /// Nil for rigid devices.
     static func measuredDuoObservation(for target: FBSimulator) async throws -> FBSimulatorHIDSessionObservation? {
         guard target.device.deviceType?.identifier == "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo" else {
             return nil
         }
+        return try await settledObservation(for: target)
+    }
+
+    private static func settledObservation(for target: FBSimulator) async throws -> FBSimulatorHIDSessionObservation {
         // A read during a fold or rotation can see the screens change; read them again until they
         // settle, within the budget display reads use.
         let deadline = ProcessInfo.processInfo.systemUptime + DisplayTransition.settleBudgetSeconds

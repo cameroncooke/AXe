@@ -138,13 +138,13 @@ final class FBAXTranslationRequest {
       coverageGrid: nil,
       transform: pointFrameTransform(for: element)
     )
-    if options.includeSplitViewApplications, let translator, let displayContext, case .point(let native) = kind {
+    if options.includeSplitViewApplications, readsWindowedDevice, let translator {
+      elements = try movingToWindow(elements, keys: Self.serializerKeys(options), translator: translator)
+    } else if options.includeSplitViewApplications, let translator, let displayContext, case .point(let native) = kind {
       // The request carries the panel-native point; the panes are in interface coordinates.
       let point = FBAXPanelFrameTransform(context: displayContext)?.logicalPoint(native) ?? native
       elements = try movingToSplitViewPane(elements, at: point,
         bounds: CGRect(origin: .zero, size: displayContext.logicalSize), translator: translator)
-    } else if options.includeSplitViewApplications, readsWindowedDevice, let translator {
-      elements = try movingToWindow(elements, keys: Self.serializerKeys(options), translator: translator)
     }
     return buildResponse(elements: elements, serializationStart: serializationStart, frameCoverage: nil, additionalFrameCoverage: nil)
   }
@@ -183,11 +183,11 @@ final class FBAXTranslationRequest {
       seenPids: seenPids,
       panel: makePanelRead()
     )
-    if options.includeSplitViewApplications, options.nestedFormat, displayContext != nil, let translator {
+    if options.includeSplitViewApplications, options.nestedFormat, readsWindowedDevice, let translator {
+      mainAppElements = try mergingWindows(mainAppElements, root: element, keys: keys, translator: translator)
+    } else if options.includeSplitViewApplications, options.nestedFormat, displayContext != nil, let translator {
       mainAppElements = try mergingSplitView(mainAppElements, root: element,
         bounds: screenBounds, keys: keys, translator: translator)
-    } else if options.includeSplitViewApplications, options.nestedFormat, readsWindowedDevice, let translator {
-      mainAppElements = try mergingWindows(mainAppElements, root: element, keys: keys, translator: translator)
     }
 
     // Base coverage after the main traversal.

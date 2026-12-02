@@ -183,8 +183,14 @@ extension FBAXTranslationRequest {
   // MARK: - Windowed apps on an iPad
 
   /// Whether this request reads an iPad, where apps are windows. See `FBAXSplitView`.
+  ///
+  /// Held upright an iPad is read through its default display, with no display context. Turned to
+  /// landscape it is read through its measured display: measured on the iPad simulator (iPadOS 27.3), a
+  /// point lookup there takes the panel's own portrait coordinates, and SpringBoard reports its
+  /// elements, the scene cards among them, in the panel's own orientation, while apps report the
+  /// interface's. With a display context SpringBoard's frames are turned and points are converted.
   var readsWindowedDevice: Bool {
-    displayContext == nil && device?.deviceType?.identifier.contains("iPad") == true
+    device?.deviceType?.identifier.contains("iPad") == true
   }
 
   /// The applications on screen on an iPad, the frontmost first, each with its frames moved to where
@@ -199,7 +205,7 @@ extension FBAXTranslationRequest {
       .filter { $0.isApplicationElement && $0.pid != springBoard.pid && $0.pid != rootPID }
     var cards = frontmostWindowCard(springBoard: springBoard, translator: translator)
     guard let springBoardElement = splitViewElement(springBoard, translator: translator) else { return main }
-    let screen = springBoardElement.axFrame().size
+    let screen = displayContext?.logicalSize ?? springBoardElement.axFrame().size
     var trees: [[[String: Any]]] = [try droppingUnreachableWindows(main, application: root,
       offsets: [.zero] + cards.map(\.frame.origin), translator: translator)]
     var home: [[String: Any]]?
@@ -207,11 +213,11 @@ extension FBAXTranslationRequest {
       // The one card SpringBoard hands over is the frontmost app's; the rest are in its tree.
       let tree = try FBSimulatorAccessibilitySerializer.recursiveDescription(
         fromElement: springBoardElement, token: token, nestedFormat: true, keys: keys, collector: nil,
-        coverageGrid: nil, seenPids: nil, panel: nil)
+        coverageGrid: nil, seenPids: nil, panel: splitViewPanelRead())
       home = tree
       cards += FBAXSplitView.windowCards(in: tree)
       for object in others {
-        if let tree = try serializedApplication(object, keys: keys, translator: translator, panel: nil,
+        if let tree = try serializedApplication(object, keys: keys, translator: translator, panel: splitViewPanelRead(),
                                                 offsets: cards.map(\.frame.origin)) { trees.append(tree) }
       }
     }
@@ -221,13 +227,16 @@ extension FBAXTranslationRequest {
     // The frontmost app has slid off the screen, which shows the home screen: that is what can be used.
     let springBoardTree = try home ?? FBSimulatorAccessibilitySerializer.recursiveDescription(
       fromElement: springBoardElement, token: token, nestedFormat: true, keys: keys, collector: nil,
-      coverageGrid: nil, seenPids: nil, panel: nil)
+      coverageGrid: nil, seenPids: nil, panel: splitViewPanelRead())
     return springBoardTree + placed.applications
   }
 
   /// A point read's element on an iPad, moved to where its app's window is.
   func movingToWindow(_ elements: Any, keys: Set<FBAXKeys>, translator: AXPTranslator) throws -> Any {
-    guard case .point(let point) = kind, let object = try splitViewHit(point, translator: translator),
+    // The request carries the point as the panel takes it; `splitViewHit` takes the interface's.
+    guard case .point(let native) = kind,
+          let object = try splitViewHit(displayContext.flatMap(FBAXPanelFrameTransform.init(context:))?.logicalPoint(native) ?? native,
+                                        translator: translator),
           let application = splitViewObjects(attribute: 41, parameter: nil, of: object, translator: translator).first,
           application.isApplicationElement, let root = splitViewElement(application, translator: translator),
           let springBoard = try springBoardApplication(translator: translator), springBoard.pid != application.pid else {
@@ -241,7 +250,7 @@ extension FBAXTranslationRequest {
       origin = FBAXSplitView.windowOrigin(applicationLabel: label, size: size,
         cards: FBAXSplitView.windowCards(in: try FBSimulatorAccessibilitySerializer.recursiveDescription(
           fromElement: element, token: token, nestedFormat: true, keys: keys, collector: nil,
-          coverageGrid: nil, seenPids: nil, panel: nil)))
+          coverageGrid: nil, seenPids: nil, panel: splitViewPanelRead())))
     }
     guard let origin, origin != .zero else { return elements }
     if let many = elements as? [[String: Any]] { return many.map { FBAXSplitView.moved($0, by: origin) } }
@@ -352,7 +361,7 @@ extension FBAXTranslationRequest {
       .compactMap { splitViewElement($0, translator: translator) }
       .compactMap { card -> FBAXSplitView.WindowCard? in
         guard card.axIdentifier()?.hasPrefix(FBAXSplitView.cardPrefix) == true, let label = card.axLabel() else { return nil }
-        return (label, card.axFrame())
+        return (label, splitViewInterfaceFrame(card.axFrame()))
       }
   }
 

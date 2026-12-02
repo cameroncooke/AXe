@@ -258,6 +258,28 @@ struct SplitViewBoundApplicationTests {
     }
 }
 
+@Suite("iPad window menus in landscape")
+struct PadLandscapeFrameTests {
+    private static let screen = CGSize(width: 1210, height: 834)
+
+    @Test("A frame SpringBoard reports in portrait is turned to hold the point it was found at")
+    func interfaceFrame() {
+        // A menu item found at (300, 160) on a screen turned once: SpringBoard reports it in the 834 x 1210 panel.
+        let portrait = CGRect(x: 140, y: 880, width: 40, height: 60)
+        let found = PadWindow.interfaceFrame(portrait, holding: CGPoint(x: 300, y: 160), quarterTurns: 1, screen: Self.screen)
+        #expect(found == CGRect(x: 270, y: 140, width: 60, height: 40))
+        // Turned the other way the same portrait frame is elsewhere.
+        let other = PadWindow.interfaceFrame(portrait, holding: CGPoint(x: 910, y: 674), quarterTurns: 3, screen: Self.screen)
+        #expect(other == CGRect(x: 880, y: 654, width: 60, height: 40))
+        // An app's frame already holds the point, and an upright screen turns nothing.
+        let app = CGRect(x: 280, y: 150, width: 60, height: 40)
+        #expect(PadWindow.interfaceFrame(app, holding: CGPoint(x: 300, y: 160), quarterTurns: 1, screen: Self.screen) == app)
+        #expect(PadWindow.interfaceFrame(portrait, holding: CGPoint(x: 300, y: 160), quarterTurns: 0, screen: Self.screen) == portrait)
+        // A frame that holds the point neither way is left as it came.
+        #expect(PadWindow.interfaceFrame(portrait, holding: CGPoint(x: 5, y: 5), quarterTurns: 1, screen: Self.screen) == portrait)
+    }
+}
+
 @Suite("Rotating a one-screen simulator")
 struct RotateOneScreenTests {
     @Test("A quarter turn goes the way Simulator's Rotate menu does; an iPhone skips upside-down portrait")
