@@ -222,7 +222,8 @@ actor PhysicalDeviceBrokerOwner {
         let windowed = device?.model?.contains("iPad") == true
         let snapshot = try await Self.offPool(session) {
             try PhysicalAccessibility.project(archive, display: before, windowed: windowed) { request in
-                try Self.forward(request, to: session, timeout: min(1.5, budget.remaining()))
+                // An iPad's window lookup is optional: a slow answer must not use up the read's time.
+                try Self.forward(request, to: session, timeout: min(windowed ? 0.6 : 1.5, budget.remaining()))
             }
         }
         _ = try budget.remaining()

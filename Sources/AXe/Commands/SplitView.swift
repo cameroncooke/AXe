@@ -209,6 +209,8 @@ struct SplitView: PhysicalDeviceCommand {
         discussion: """
         left and right snap the app on screen to that half; the other half shows the home screen, and the next app opened there joins it. With the screen split: swap exchanges the halves, full gives one app the whole screen again, home sends one half back to the home screen, and pin joins the two apps so that they leave and return together until unpin. status prints what is on screen.
 
+        On an iPad simulator the same actions tile app windows: left, right, swap, full and status. home, pin and unpin are for the iPhone Duo.
+
         Examples:
           axe split-view left --udid <UDID>
           axe split-view swap --udid <UDID>
@@ -627,9 +629,11 @@ extension SplitViewStroke {
                 if step.delayAfter > 0 { try await Task.sleep(for: .seconds(step.delayAfter)) }
             }
         } catch {
-            // Lift the finger if the stroke stopped part way.
+            // Lift the finger if the stroke stopped part way. The lift goes out from a task of its own:
+            // a cancelled task sends nothing, and cancellation is one way a stroke stops.
             if let last = steps.last {
-                try? await FBSimulatorHIDEvent.touch(direction: .up, x: Double(last.point.x), y: Double(last.point.y)).sendAsync(on: hid)
+                let lift = FBSimulatorHIDEvent.touch(direction: .up, x: Double(last.point.x), y: Double(last.point.y))
+                await Task { @MainActor in try? await lift.sendAsync(on: hid) }.value
             }
             throw error
         }

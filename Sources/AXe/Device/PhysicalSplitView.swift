@@ -67,8 +67,18 @@ enum PhysicalSplitView {
             guard let card = cards.first(where: { abs($0.width - width) < 1 && abs($0.height - height) < 1 }),
                   abs(card.minX) >= 1 || abs(card.minY) >= 1 else { return root }
             let moved = applications.map { FBAXSplitView.moved($0, by: card.origin) }
+            // The element that answers at a control's new place must be that control: the same process and
+            // the frame the tree gave before the move. A tree that already had screen positions fails this.
             let probes = FBAXSplitView.elements(in: moved, within: card, limit: 4)
-            guard try probes.contains(where: { try hit(CGPoint(x: $0.frame.midX, y: $0.frame.midY))?.pid == $0.pid }) else {
+            guard try probes.contains(where: { probe in
+                guard let found = try hit(CGPoint(x: probe.frame.midX, y: probe.frame.midY)), found.pid == probe.pid else { return false }
+                let reported = probe.frame.offsetBy(dx: -card.minX, dy: -card.minY)
+                func same(_ frame: CGRect) -> Bool {
+                    abs(frame.minX - reported.minX) < 1 && abs(frame.minY - reported.minY) < 1
+                        && abs(frame.width - reported.width) < 1 && abs(frame.height - reported.height) < 1
+                }
+                return same(found.frame) || ((try? display.interfaceRect(fromNative: found.frame)).map(same) ?? false)
+            }) else {
                 return root
             }
             return try JSONSerialization.data(withJSONObject: moved, options: [.sortedKeys])

@@ -64,8 +64,27 @@ extension FBAXTranslationRequest {
 
   /// A point read's element moved to where its pane is. `point` is the interface point that was read.
   func movingToSplitViewPane(_ elements: Any, at point: CGPoint, bounds: CGRect, translator: AXPTranslator) throws -> Any {
-    guard let pane = try splitViewPanes(translator: translator, bounds: bounds)?.pane(containing: point),
-          pane.origin != .zero else { return elements }
+    guard let panes = try splitViewPanes(translator: translator, bounds: bounds),
+          let pane = panes.pane(containing: point), pane.origin != .zero else { return elements }
+    // A half that shows the home screen holds SpringBoard's own elements. Those are already where they
+    // are on the display, but in the panel's native orientation: an icon looked up at (700, 330) in the
+    // right half reported {248, 200, 87, 64}, which turned is {687, 248, 64, 87}.
+    let pid = ((elements as? [[String: Any]])?.first ?? elements as? [String: Any])?["pid"] as? NSNumber
+    if pid?.int32Value == panes.springBoard.pid {
+      func placed(_ element: [String: Any]) -> [String: Any] {
+        var element = element
+        if let frame = FBAXSplitView.rect(element["frame"]) {
+          let turned = splitViewInterfaceFrame(frame)
+          element["frame"] = ["x": turned.minX, "y": turned.minY, "width": turned.width, "height": turned.height]
+          if element["AXFrame"] != nil { element["AXFrame"] = NSStringFromRect(turned) }
+        }
+        if let children = element["children"] as? [[String: Any]] { element["children"] = children.map(placed) }
+        return element
+      }
+      if let many = elements as? [[String: Any]] { return many.map(placed) }
+      if let one = elements as? [String: Any] { return placed(one) }
+      return elements
+    }
     if let many = elements as? [[String: Any]] { return many.map { FBAXSplitView.moved($0, by: pane.origin) } }
     if let one = elements as? [String: Any] { return FBAXSplitView.moved(one, by: pane.origin) }
     return elements
@@ -161,9 +180,10 @@ extension FBAXTranslationRequest {
   /// every control listed once for each window at the same place, so a lookup by identifier found
   /// several. Only the live window answers a hit test, and the element that answers is the very
   /// element in the tree, so a window is kept when a hit test at one of its first controls returns that
-  /// control itself. Nothing is asked unless the app has two or more windows of some size, and nothing
-  /// is left out unless at least one of them is found to be live. `offsets` are where the app's own
-  /// frames may start on screen.
+  /// control itself, asked at up to six of its first controls that have a size. Nothing is asked unless
+  /// the app has two or more windows of some size, and none is left out unless another was confirmed.
+  /// So a window whose first controls are all covered by another window of the same app is left out
+  /// too; nothing in it could be touched. `offsets` are where the app's own frames may start on screen.
   private func droppingUnreachableWindows(_ tree: [[String: Any]], application: FBAXPlatformElement, offsets: [CGPoint],
                                           translator: AXPTranslator) throws -> [[String: Any]] {
     func size(_ element: [String: Any]) -> Int {
@@ -179,34 +199,40 @@ extension FBAXTranslationRequest {
     var live: Set<Int> = []
     for index in sizeable.sorted() {
       try Task.checkCancellation()
-      var controls: [FBAXPlatformElement] = []
+      // The window's first controls that have a size, six at most.
+      var controls: [(identity: FBSimulatorAXNativeIdentity, frame: CGRect)] = []
       var visited = 0
       func visit(_ element: FBAXPlatformElement) {
-        guard controls.count < 3, visited < 80 else { return }
+        guard controls.count < 6, visited < 120 else { return }
         visited += 1
         element.axSetBridgeDelegateToken(token)
         let below = element.axChildren()
-        if below.isEmpty { controls.append(element) } else { below.forEach(visit) }
+        guard below.isEmpty else { return below.forEach(visit) }
+        let frame = element.axFrame()
+        if frame.width > 0, frame.height > 0, let identity = element.axNativeIdentity() { controls.append((identity, frame)) }
       }
       visit(windows[index])
       search: for control in controls {
-        guard let identity = control.axNativeIdentity() else { continue }
-        let frame = control.axFrame()
-        guard frame.width > 0, frame.height > 0 else { continue }
         // An app's frames are the interface's; where a process reports the panel's own, the turned frame is tried too.
-        let frames = [frame] + (transform.map { [$0.logicalFrame(frame)] } ?? [])
+        let frames = [control.frame] + (transform.map { [$0.logicalFrame(control.frame)] } ?? [])
         for frame in frames { for offset in offsets {
           let point = CGPoint(x: frame.midX + offset.x, y: frame.midY + offset.y)
-          if let hit = try? splitViewHit(point, translator: translator),
-             splitViewElement(hit, translator: translator)?.axNativeIdentity() == identity {
+          // A point off the screen, which one of the offsets can give, is refused; that is not an answer.
+          let hit: AXPTranslationObject?
+          do { hit = try splitViewHit(point, translator: translator) } catch is CancellationError { throw CancellationError() } catch { continue }
+          if let hit, splitViewElement(hit, translator: translator)?.axNativeIdentity() == control.identity {
             live.insert(index)
             break search
           }
         } }
       }
     }
-    guard !live.isEmpty, live.count < sizeable.count else { return tree }
-    root["children"] = children.indices.filter { !sizeable.contains($0) || live.contains($0) }.map { children[$0] }
+    // A window is left out only when another of the app's windows was confirmed. An old scene's window
+    // keeps the size it had, which need not be the live one's: after split view ends the live window
+    // has the whole screen and the old ones are still half as wide.
+    let dropped = live.isEmpty ? [] : sizeable.subtracting(live)
+    guard !dropped.isEmpty else { return tree }
+    root["children"] = children.indices.filter { !dropped.contains($0) }.map { children[$0] }
     return [root]
   }
 

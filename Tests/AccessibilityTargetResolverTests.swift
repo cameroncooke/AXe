@@ -304,6 +304,24 @@ struct AccessibilityTargetResolverTests {
         #expect(left.applicationPID == 100 && left.inFrontmostApplication)
         let right = try AccessibilityTargetResolver.resolveElement(roots: roots, query: .id("volume"))
         #expect(right.applicationPID == 200 && !right.inFrontmostApplication)
+        // Two apps may use the same identifier for different things; a label that only one has still
+        // belongs to that one's process.
+        let shared = try decodeElements(
+            """
+            [
+              { "type": "Application", "pid": 100, "AXLabel": "Settings", "frame": { "x": 0, "y": 0, "width": 669, "height": 951 },
+                "children": [ { "type": "Button", "pid": 100, "AXUniqueId": "done", "AXLabel": "Save",
+                                "frame": { "x": 20, "y": 200, "width": 80, "height": 34 } } ] },
+              { "type": "Application", "pid": 200, "AXLabel": "Music", "frame": { "x": 0, "y": 0, "width": 669, "height": 951 },
+                "children": [ { "type": "Button", "pid": 200, "AXUniqueId": "done", "AXLabel": "Close",
+                                "frame": { "x": 502, "y": 200, "width": 80, "height": 34 } } ] }
+            ]
+            """
+        )
+        let close = try AccessibilityTargetResolver.resolveElement(roots: shared, query: .label("Close"))
+        #expect(close.applicationPID == 200 && !close.inFrontmostApplication)
+        let save = try AccessibilityTargetResolver.resolveElement(roots: shared, query: .label("Save"))
+        #expect(save.applicationPID == 100 && save.inFrontmostApplication)
         // One application, as always outside split view.
         let alone = try AccessibilityTargetResolver.resolveElement(roots: [roots[1]], query: .id("volume"))
         #expect(alone.applicationPID == 200 && alone.inFrontmostApplication)

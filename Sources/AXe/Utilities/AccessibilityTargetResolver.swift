@@ -107,13 +107,23 @@ struct AccessibilityTargetResolver {
         }
 
         // In split view the tree holds two applications; the match belongs to one of them.
-        let owners = roots.count > 1 ? roots.filter { contains(matchedElement, in: $0) } : roots
+        // The owner is the application of the match's process; two apps can use the same identifier, so
+        // looking the element up in each tree is only for a match that names no process.
+        let owners: [AccessibilityElement]
+        if roots.count < 2 {
+            owners = roots
+        } else if let pid = matchedElement.pid, roots.filter({ $0.pid == pid }).count == 1 {
+            owners = roots.filter { $0.pid == pid }
+        } else {
+            owners = roots.filter { contains(matchedElement, in: $0) }
+        }
         return AccessibilityMatch(
             element: matchedElement,
             selectorDescription: selectorDescription,
             applicationFrame: applicationFrame(from: owners.isEmpty ? roots : owners),
             applicationPID: applicationPID(from: owners),
-            inFrontmostApplication: roots.count < 2 || roots.first.map { contains(matchedElement, in: $0) } == true
+            inFrontmostApplication: roots.count < 2 || (owners.count == 1 && owners.first?.pid == roots.first?.pid
+                && roots.first?.pid != nil) || (owners.count != 1 && roots.first.map { contains(matchedElement, in: $0) } == true)
         )
     }
 
