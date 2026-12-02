@@ -124,7 +124,7 @@ final class SelectedSliderValueOperation {
             valueOutcome = try await perform(percent: percent)
         } catch { failure = String(describing: error) }
         // An unstructured task can release owned input even if the action was cancelled.
-        let finished = await Task { @MainActor in await self.cleanup() }.value
+        let finished = await PhaseTimer.measure("slider.cleanup") { await Task { @MainActor in await self.cleanup() }.value }
         if finished.cleanup == "uncertain" {
             failure = "Slider value cleanup is uncertain. Do not repeat input."
         }
@@ -178,8 +178,10 @@ final class SelectedSliderValueOperation {
         default: throw SliderValueFailure.rejected("Slider value requires an exact ID or label")
         }
         backend = reader
-        try await reader.prepare(operationID: operationID, deadline: deadline)
-        let initial = try await readNative(reader, phase: "initial", deadline: deadline)
+        try await PhaseTimer.measure("slider.prepare") { try await reader.prepare(operationID: operationID, deadline: deadline) }
+        let initial = try await PhaseTimer.measure("slider.initialRead") {
+            try await readNative(reader, phase: "initial", deadline: deadline)
+        }
         let domain = try initial.requireDomain()
         self.domain = domain
         let initialValue = try initial.requireValue()
@@ -199,32 +201,34 @@ final class SelectedSliderValueOperation {
         let helper = SliderPickupHelper(observation: observation, live: live,
             selectorKind: selectorKind, selectorValue: selectorValue, expectedPID: expectedPID, deadline: deadline)
         pickupHelper = helper
-        let admitted = try await helper.prepare(before: initial)
+        let admitted = try await PhaseTimer.measure("slider.pickup") { try await helper.prepare(before: initial) }
         let pickup = admitted.pickup
         // Keep the exact admitted DOWN; feedback starts at its effective native pixel.
         currentPoint = try canonicalPoint(pickup)
         guard frame.contains(currentPoint), admitted.hitFrame.contains(currentPoint) else {
             throw SliderValueFailure.rejected("Effective Slider pickup is outside the admitted hit frame")
         }
-        let confirmed = try await readNative(reader, phase: "beforePickup", deadline: deadline)
+        let confirmed = try await PhaseTimer.measure("slider.beforePickupRead") {
+            try await readNative(reader, phase: "beforePickup", deadline: deadline)
+        }
         try confirmed.requireSameTarget(as: initial, includeValue: true)
         try check(deadline: deadline)
         guard deadline - ProcessInfo.processInfo.systemUptime > 3 else {
             throw SliderValueFailure.rejected("Slider value has no release/readback reserve")
         }
-        let hid: FBSimulatorHIDSession
-        if let transportOwner {
-            hid = try await FBSimulatorHIDSession.open(for: simulator, observation: observation,
-                liveFreshnessProvider: bounded, transportOwner: transportOwner)
-        } else {
-            hid = try await FBSimulatorHIDSession.open(for: simulator, observation: observation,
+        let hid = try await PhaseTimer.measure("slider.hidOpen") { () async throws -> FBSimulatorHIDSession in
+            if let transportOwner {
+                return try await FBSimulatorHIDSession.open(for: simulator, observation: observation,
+                    liveFreshnessProvider: bounded, transportOwner: transportOwner)
+            }
+            return try await FBSimulatorHIDSession.open(for: simulator, observation: observation,
                 liveFreshnessProvider: bounded)
         }
         session = hid
         let guardOwner = SliderPickupAdmissionGuard(observation: observation, pickup: pickup) {
             try await helper.confirm(backend: reader)
         }
-        let down = try await hid.begin(at: pickup, admissionGuard: guardOwner)
+        let down = try await PhaseTimer.measure("slider.down") { try await hid.begin(at: pickup, admissionGuard: guardOwner) }
         guard down.outcome == .retained, down.enqueuedEventCount == 1,
               down.cleanup == .notNeeded, let token = down.token else {
             throw SliderValueFailure.rejected("Slider pickup did not return one retained contact")
@@ -237,13 +241,17 @@ final class SelectedSliderValueOperation {
         let trackSpan = Double(admitted.maximum.x - admitted.minimum.x)
         let pointsPerValue = trackSpan / (domain.maximum - domain.minimum)
         let pickupPoint = currentPoint
-        try await engage(token: token, frame: frame, initial: initial,
-            target: (requested, domain.tolerance), direction: direction, pointsPerValue: pointsPerValue)
+        try await PhaseTimer.measure("slider.engage") {
+            try await engage(token: token, frame: frame, initial: initial,
+                target: (requested, domain.tolerance), direction: direction, pointsPerValue: pointsPerValue)
+        }
         // Fast reads can only end engagement. The settled value then measures the lead; unless it
         // is already the target, which permits only the release, it is a full admission of the
         // screen and target that the first path is planned from.
-        let engaged = try await settledValue(initial: initial, released: false, deadline: deadline,
-            target: (requested, domain.tolerance))
+        let engaged = try await PhaseTimer.measure("slider.engagedSettle") {
+            try await settledValue(initial: initial, released: false, deadline: deadline,
+                target: (requested, domain.tolerance))
+        }
         let engagedValue = try engaged.requireValue()
         guard (engagedValue - initialValue) * direction > 0,
               (engagedValue - requested) * direction <= domain.tolerance else {
@@ -270,9 +278,12 @@ final class SelectedSliderValueOperation {
             // A full current-screen admission precedes each corrective path.
             // Strict fast feedback can end owned input, but cannot admit another path.
             let pathStart = currentPoint
-            try await movePath(to: next, token: token, frame: travel)
-            let sample = try await settledValue(initial: initial, released: false, deadline: deadline,
-                target: (requested, domain.tolerance))
+            let destination = next, bounds = travel
+            try await PhaseTimer.measure("slider.path") { try await movePath(to: destination, token: token, frame: bounds) }
+            let sample = try await PhaseTimer.measure("slider.pathSettle") {
+                try await settledValue(initial: initial, released: false, deadline: deadline,
+                    target: (requested, domain.tolerance))
+            }
             let value = try sample.requireValue()
             // Each settled sample measures the lead again; the bound follows the latest one.
             travel = travelBounds(frame: frame, lead: abs(currentPoint.x - pickupPoint.x)
@@ -360,16 +371,21 @@ final class SelectedSliderValueOperation {
                 proposedDistance: proposed, proposedNext: next)
         }
         guard reached else { throw SliderValueFailure.rejected("Slider target was not reached within its feedback paths") }
-        try await prepareRelease(token: token, frame: travel, initial: initial,
-            target: (requested, domain.tolerance), direction: direction)
-        let up = try await hid.end(token)
+        let releaseBounds = travel
+        try await PhaseTimer.measure("slider.release") {
+            try await prepareRelease(token: token, frame: releaseBounds, initial: initial,
+                target: (requested, domain.tolerance), direction: direction)
+        }
+        let up = try await PhaseTimer.measure("slider.up") { try await hid.end(token) }
         guard up.outcome == .endedAndDrained, !(await hid.status().hasRetainedContact) else {
             throw SliderValueFailure.rejected("Slider contact did not end and drain")
         }
         // Input has ended. One fixed deadline now covers read-only verification.
         let verificationDeadline = ProcessInfo.processInfo.systemUptime + 2
-        let stable = try await settledValue(initial: initial, released: true, deadline: verificationDeadline)
-        let final = try await readNative(reader, phase: "final", deadline: verificationDeadline, final: true)
+        let (stable, final) = try await PhaseTimer.measure("slider.verify") {
+            let stable = try await settledValue(initial: initial, released: true, deadline: verificationDeadline)
+            return (stable, try await readNative(reader, phase: "final", deadline: verificationDeadline, final: true))
+        }
         try final.requireSameTarget(as: stable, includeValue: false)
         finalValue = try final.requireValue()
         guard abs(try stable.requireValue() - requested) <= domain.tolerance,

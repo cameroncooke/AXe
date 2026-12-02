@@ -80,8 +80,10 @@ final class SliderPickupHelper {
             arguments += ["--binding", binding.path, "--binding-sha256",
                 SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()]
         }
-        let bytes = try await child.run(executable: executable, arguments: arguments,
-            directory: directory, name: name, environment: ProcessInfo.processInfo.environment, deadline: deadline)
+        let bytes = try await PhaseTimer.measure("slider.read." + phase) {
+            try await child.run(executable: executable, arguments: arguments,
+                directory: directory, name: name, environment: ProcessInfo.processInfo.environment, deadline: deadline)
+        }
         let saved = try Data(contentsOf: file)
         guard saved.count <= 1_048_576 else { throw SliderValueFailure.rejected("Slider read exceeds its bound") }
         let result = try JSONDecoder().decode(SliderPickupReadEvidence.self, from: bytes)
