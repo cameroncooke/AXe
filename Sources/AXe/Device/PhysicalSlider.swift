@@ -34,6 +34,8 @@ struct PhysicalSlider {
     /// A held move is sent as points this far apart at most, this long apart, as on a simulator.
     private static let stepPoints = 6.0
     private static let stepSeconds = 0.012
+    /// Points either side of the end point that the finger visits before it rests there.
+    private static let settling: [CGFloat] = [-1, 1, -0.67, 0.67, -0.34, 0.34, 0]
     /// A held slider's value reaches a lookup a little after the finger stops.
     private static let settleSeconds = 0.3
     private static let timeLimit = 40.0
@@ -84,6 +86,7 @@ struct PhysicalSlider {
                     throw Failure("The slider did not reach the value within \(Int(Self.timeLimit)) seconds")
                 }
                 try Task.checkCancellation()
+                PhysicalDeviceTrace.note("slider.step", "\(step)")
                 switch step {
                 case let .press(from, to):
                     if placeUnknown.value {
@@ -125,6 +128,7 @@ struct PhysicalSlider {
                 }
                 try await Task.sleep(for: .seconds(Self.settleSeconds))
                 let value = try await settled(after: last, final: lifted)
+                PhysicalDeviceTrace.note("slider.read", "\(value.map { String(format: "%.4f", $0) } ?? "none") \(lifted ? "lifted" : "held") \(readsWhole.value ? "whole" : "lookup")")
                 last = value
                 lifted = false
                 step = plan.next(reading: value)
@@ -284,11 +288,18 @@ struct PhysicalSlider {
             return PhysicalTouchStep(points: [CGPoint(x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part)],
                                      phase: .move, delayAfter: stepSeconds)
         }
-        // The finger rests where it stopped before the value is read, and says so: a slider's value in
-        // the accessibility tree is the one from before the contact's last event (measured on the
-        // simulator, where it read up to 3 % behind without them), so the end point is sent again.
-        if let last = steps.last {
-            steps += Array(repeating: last, count: SliderFrameDrag.restingEvents)
+        // The finger settles where it stopped before the value is read. A slider's value follows the
+        // finger several touch events late (an iPhone Duo on iOS 27.3: after a drag of 100 to 230
+        // points the value read with the finger still down was 3 to 9 % short of where the lift then
+        // left it, and holding still for two seconds changed nothing). The same point sent again does
+        // not help: a touch that has not moved is no event. So the finger closes on the end point in
+        // smaller and smaller steps either side of it, each a real move.
+        if distance > 0 {
+            let along = CGVector(dx: (to.x - from.x) / distance, dy: (to.y - from.y) / distance)
+            for offset in settling {
+                steps.append(PhysicalTouchStep(points: [CGPoint(x: to.x + along.dx * offset, y: to.y + along.dy * offset)],
+                                               phase: .move, delayAfter: stepSeconds))
+            }
         }
         steps[steps.count - 1].delayAfter = 0.05
         return steps
