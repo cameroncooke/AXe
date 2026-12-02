@@ -41,6 +41,7 @@ public final class FBAXBoundApplication: @unchecked Sendable {
   private var applications: [OnScreen] = []
   private var names: [Int32: String?] = [:]
   private var windowsChecked = false
+  private var cards: [FBAXSplitView.WindowCard]?
   private var staleWindows: Set<FBSimulatorAXNativeIdentity> = []
 
   /// A record bound to `pid`, or with none to the application that is frontmost at the first read.
@@ -58,6 +59,14 @@ public final class FBAXBoundApplication: @unchecked Sendable {
     let name = read()
     lock.withLock { names[pid] = .some(name) }
     return name
+  }
+
+  /// SpringBoard's scene cards on an iPad, read once in an operation.
+  func windowCards(read: () -> [FBAXSplitView.WindowCard]) -> [FBAXSplitView.WindowCard] {
+    if let known = lock.withLock({ cards }) { return known }
+    let found = read()
+    lock.withLock { cards = found }
+    return found
   }
 
   /// Binds the frontmost application when none was given. Returns the bound process.
@@ -103,6 +112,27 @@ public final class FBAXBoundApplication: @unchecked Sendable {
       guard pid == boundPID else { return frame }
       return FBAXSplitView.placed(frame, inHalfAt: origin, display: display)
     }
+  }
+
+  /// A frame the bound application reported, as a place on the display: moved to the corner of its
+  /// half of split view or of its window. Unchanged before a request has found the application.
+  /// For a caller that reads the application's elements itself instead of through a snapshot.
+  public func onDisplay(_ frame: CGRect) -> CGRect {
+    lock.withLock {
+      guard resolved else { return frame }
+      return FBAXSplitView.placed(frame, inHalfAt: origin, display: display)
+    }
+  }
+
+  /// A point the bound application reported, as a place on the display.
+  public func onDisplay(_ point: CGPoint) -> CGPoint {
+    lock.withLock { resolved ? CGPoint(x: point.x + origin.x, y: point.y + origin.y) : point }
+  }
+
+  /// Whether an element is one of the bound application's windows that nothing on screen belongs to
+  /// (see `leaveOut`), which a caller walking the application's elements itself passes over.
+  public func isLeftOut(_ identity: FBSimulatorAXNativeIdentity) -> Bool {
+    lock.withLock { staleWindows.contains(identity) }
   }
 
   /// `frame` as the current operation's bound application has it on screen; unchanged with none.

@@ -86,6 +86,7 @@ extension FBAXTranslationRequest {
   func boundApplication(for frontmost: AXPTranslationObject?, translator: AXPTranslator) -> AXPTranslationObject? {
     guard let binding = FBAXBoundApplication.current, let frontmost, frontmost.pid > 0 else { return frontmost }
     let bound = binding.bind(frontmost: frontmost.pid)
+    if readsWindowedDevice { return boundWindow(for: frontmost, bound: bound, binding: binding, translator: translator) }
     guard displayCanSplit, let displayContext,
           let panes = try? splitViewPanes(translator: translator,
                                           bounds: CGRect(origin: .zero, size: displayContext.logicalSize)) else {
@@ -124,6 +125,68 @@ extension FBAXTranslationRequest {
     binding.place(at: origin, display: displayContext.logicalSize, applications: applications)
     if let target, target.pid != springBoard { leaveOutStaleWindows(of: target, binding: binding, translator: translator) }
     return target ?? frontmost
+  }
+
+  /// The bound application on an iPad, where apps are windows (see `FBAXSplitView`): the frontmost
+  /// application, or another that SpringBoard names as on screen, with the corner of its window recorded
+  /// for its frames. Measured on the iPad Air simulator (iPadOS 27.3) with two windows tiled side by
+  /// side: the frontmost application stays the one it was when the windows change sides, so the bound
+  /// application can be in either window and need not be the frontmost.
+  ///
+  /// The frontmost application's window comes from the one scene card SpringBoard hands over. Any
+  /// other's is among the cards in SpringBoard's own elements, which are walked for it once in an
+  /// operation; the application is asked for afresh at every request.
+  private func boundWindow(for frontmost: AXPTranslationObject, bound: Int32, binding: FBAXBoundApplication,
+                           translator: AXPTranslator) -> AXPTranslationObject {
+    let display = displayContext?.logicalSize ?? .zero
+    func unplaced(_ object: AXPTranslationObject) -> AXPTranslationObject {
+      binding.place(at: .zero, display: display, applications: [])
+      return object
+    }
+    guard let springBoard = try? springBoardApplication(translator: translator), springBoard.pid != frontmost.pid else {
+      return unplaced(frontmost)
+    }
+    var target = frontmost
+    if bound != frontmost.pid {
+      // An application that is not on screen leaves the frontmost one, which the caller finds is not its process.
+      guard let other = splitViewObjects(attribute: 63, parameter: FBAXSplitView.onScreenApplicationsAttribute,
+                                         of: springBoard, translator: translator)
+        .first(where: { $0.isApplicationElement && $0.pid == bound }) else { return unplaced(frontmost) }
+      target = other
+    }
+    guard let root = splitViewElement(target, translator: translator) else { return unplaced(target) }
+    let size = root.axFrame().size
+    let label = root.axLabel()
+    var origin = target.pid == frontmost.pid
+      ? FBAXSplitView.windowOrigin(applicationLabel: label, size: size,
+                                   cards: frontmostWindowCard(springBoard: springBoard, translator: translator))
+      : nil
+    if origin == nil {
+      let cards = binding.windowCards { self.windowCards(springBoard: springBoard, translator: translator) }
+      origin = FBAXSplitView.windowOrigin(applicationLabel: label, size: size, cards: cards)
+    }
+    binding.place(at: origin ?? .zero, display: display, applications: [])
+    leaveOutStaleWindows(of: target, binding: binding, translator: translator)
+    return target
+  }
+
+  /// Every scene card among SpringBoard's elements, found by identifier. A card's own elements are not read.
+  private func windowCards(springBoard: AXPTranslationObject, translator: AXPTranslator) -> [FBAXSplitView.WindowCard] {
+    guard let root = splitViewElement(springBoard, translator: translator) else { return [] }
+    var cards: [FBAXSplitView.WindowCard] = []
+    var visited = 0
+    func visit(_ element: FBAXPlatformElement) {
+      guard visited < FBAXSplitView.windowReadLimit else { return }
+      visited += 1
+      element.axSetBridgeDelegateToken(token)
+      if element.axIdentifier()?.hasPrefix(FBAXSplitView.cardPrefix) == true, let label = element.axLabel() {
+        cards.append((label, splitViewInterfaceFrame(element.axFrame())))
+        return
+      }
+      element.axChildren().forEach(visit)
+    }
+    visit(root)
+    return cards
   }
 
   /// Once in a bound operation, finds the windows the bound application keeps from before split view
