@@ -161,12 +161,15 @@ struct Tap: PhysicalDeviceCommand {
         }
         try selectedInput.validate()
         if semanticPress {
-            guard selectedInput.mode == .selected, elementID != nil, elementLabel == nil, elementValue == nil,
+            guard elementID != nil, elementLabel == nil, elementValue == nil,
                   pointX == nil, pointY == nil, preDelay == nil, postDelay == nil else {
-                throw ValidationError("--semantic-press requires selected input, one exact --id and no coordinates, label, value or delays.")
+                throw ValidationError("--semantic-press requires one exact --id and no coordinates, label, value or delays.")
             }
         }
-        if selectedInput.mode == .selected {
+        // A semantic press always goes through the owned input session, on the active screen unless
+        // --screen-id and --screen-uuid name one: the same command as on a physical device, where it
+        // never needed --input-mode selected.
+        if selectedInput.mode == .selected || semanticPress {
             guard tapStyle == nil || (!semanticPress && (tapStyle == .physical || tapStyle == .simulator || tapStyle == .automatic)) else {
                 throw ValidationError("Selected ordinary tap supports omitted style, physical, simulator or automatic. Semantic press rejects explicit styles.")
             }
@@ -464,9 +467,11 @@ struct Tap: PhysicalDeviceCommand {
             return
         }
         if try await runOnDeviceIfTargeted() { return }
-        if selectedInput.mode == .selected {
+        if selectedInput.mode == .selected || semanticPress {
             // The broker confirms a semantic press's value change before it reports success.
-            try SelectedHIDBroker.printResponse(SelectedHIDBroker.send(selectedRequest(), simulatorUDID: simulatorUDID),
+            var owned = self
+            owned.selectedInput.mode = .selected
+            try SelectedHIDBroker.printResponse(SelectedHIDBroker.send(owned.selectedRequest(), simulatorUDID: simulatorUDID),
                 verbose: selectedOutput.verbose)
             return
         }

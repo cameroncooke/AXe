@@ -21,8 +21,14 @@ struct SelectedAXSemanticPressTests {
         #expect(decoded.ax?.kind == .semanticPress && decoded.ax?.selectorValue == "feature.switch")
     }
 
-    @Test func legacyAndCoordinatePressAreRejected() {
-        for args in [["--udid", "TEST", "--id", "feature.switch", "--semantic-press"],
+    /// A plain semantic press needs no --input-mode selected: it is the same command as on a device.
+    @Test func plainPressIsAccepted() throws {
+        let command = try Tap.parse(["--udid", "TEST", "--id", "feature.switch", "--semantic-press"])
+        #expect(command.semanticPress && command.selectedInput.mode == .legacy)
+    }
+
+    @Test func coordinateAndLabelPressAreRejected() {
+        for args in [
             selected + ["-x", "20", "-y", "30", "--semantic-press"],
             selected + ["--label", "Switch", "--semantic-press"],
             selected + ["--id", "feature.switch", "--semantic-press", "--post-delay", "0"]] {
