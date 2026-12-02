@@ -199,6 +199,7 @@ The Duo's inner screen can show two apps side by side in landscape (`axe split-v
 - Keys go to the field that has focus. To type in the other half, capture it and use `type --focus` on its field.
 - Capture the home screen's half by SpringBoard's PID to get its icons as refs; tapping one opens that app in the half. Capture again afterwards: the half has a new owner.
 - A PID that is in neither half fails with `observationFailed` (a read) or `contextChanged` (an action) and sends nothing.
+- Two tiled windows on an iPad simulator work the same way: the left window's app is the frontmost one, and `--expected-pid` captures and acts on the right window's, `slider` included. There is no `capture.splitView` there; plain `describe-ui` lists both applications with their PIDs.
 - After `axe split-view swap`, or any change of layout, capture again. An app that takes several windows opens a new one when it changes sides and may show a different page.
 
 ### Limits
@@ -518,7 +519,7 @@ axe slider --agent --udid <UDID> --snapshot-id <UUID> --ref <REF> --endpoint min
 - The row does not prove native domain or adjustment support; the request checks both before acting.
 - Before the first adjustment the native worker checks the cached screen, current app/display context, slider identity, label, frame, value and readiness. Each fresh full tree checks slider identity and inherited visibility by the same snapshot rules as target rows. Every read and adjustment rechecks the owned native slider.
 - Only an adjustment returned by this operation may change the original cached value; the next action still checks its expected current value and the original numeric domain.
-- No fallback to a coordinate drag.
+- No fallback to a coordinate drag for a native slider. A Slider with no native range (value "80%", range 0 to 0) is dragged along its frame instead and answers with `action.sliderValue`: [sliders without a native range](slider-reference.md#sliders-without-a-native-range).
 - Limits: 20 actions within 15 seconds; settled endpoint reads at 0.6 and 5 seconds.
 - `action.slider` reports the semantic action count, delivery, endpoint and bounded numeric samples. Zero HID events does not mean zero semantic adjustments. An endpoint already reached can complete with zero actions.
 - Native adjustment and the app response are separate; verify the app value and callback.
