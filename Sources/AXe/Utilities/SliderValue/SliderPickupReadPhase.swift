@@ -144,13 +144,86 @@ private struct SliderPickupGenericRead {
     let root: AXPMacPlatformElement
     let target: AXPMacPlatformElement
     let bridge: String
+    /// The frame as the application reports it, from its own half's or window's corner.
+    let rawFrame: CGRect
+    /// The frame as a place on the display.
     let frame: CGRect
     let token: SliderPickupReadToken
     let values: [SliderPickupReadAttribute]
 }
 
+/// What the phases of one read process share: the loaded frameworks and the simulator set.
+@MainActor private final class SliderPickupReadSession {
+    private var control: FBSimulatorControl?
+
+    func simulator(udid: UUID) throws -> FBSimulator {
+        if control == nil {
+            let logger = FBControlCoreLoggerFactory.systemLoggerWriting(toStderr: true, withDebugLogging: false)
+            FBControlCoreGlobalConfiguration.defaultLogger = logger
+            try FBSimulatorControlFrameworkLoader.xcodeFrameworks.loadPrivateFrameworks(logger)
+            control = try FBSimulatorControl.withConfiguration(FBSimulatorControlConfiguration(
+                deviceSetPath: try SimulatorDeviceSet.path(), logger: logger, reporter: SliderPickupReadReporter()))
+        }
+        guard let simulator = control?.set.allSimulators.first(where: { UUID(uuidString: $0.udid) == udid }) else {
+            throw SliderPickupReadError.rejected("Explicit device is not booted")
+        }
+        return simulator
+    }
+}
+
 enum SliderPickupReadPhase {
+    /// The reads keep to the application they were given, as the operation that started them does:
+    /// in either half of an iPhone Duo's split view, or in a window of its own on an iPad. A task-local
+    /// record does not cross into this process, so the phase makes its own for the same process.
+    ///
+    /// `--serve --pid <PID>` runs the phases of one pickup in this one process: each line on standard
+    /// input is one phase's arguments as a JSON array, answered by that phase's result on one line of
+    /// standard output. A phase that fails ends the process with status 2, as a single phase does,
+    /// and the end of input ends it with status 0. Every phase still acquires and closes its own
+    /// application root and reads the device context before and after; what the phases share is the
+    /// process, its simulator set and the bound application's record.
     @MainActor static func run(arguments args: [String]) async {
+        let serving = args.first == "--serve"
+        let pid = zip(args, args.dropFirst()).first { $0.0 == "--pid" }.flatMap { Int32($0.1) }
+        guard !serving || (args.count == 3 && pid != nil) else {
+            FileHandle.standardError.write(Data("Serving requires exactly --serve --pid <PID>\n".utf8))
+            exit(2)
+        }
+        let session = SliderPickupReadSession()
+        await FBAXBoundApplication.$current.withValue(FBAXBoundApplication(pid: pid)) {
+            guard serving else { exit(await phase(arguments: args, session: session) ? 0 : 2) }
+            while let line = await Task.detached(operation: { readLine(strippingNewline: true) }).value {
+                guard let request = try? JSONDecoder().decode([String].self, from: Data(line.utf8)),
+                      zip(request, request.dropFirst()).first(where: { $0.0 == "--pid" }).flatMap({ Int32($0.1) }) == pid else {
+                    FileHandle.standardError.write(Data("Invalid phase request\n".utf8))
+                    exit(2)
+                }
+                guard await phase(arguments: request, session: session) else { exit(2) }
+            }
+            exit(0)
+        }
+    }
+
+    /// A frame or point the bound application reported, as a place on the display.
+    private static func onDisplay(_ frame: CGRect) -> CGRect { FBAXBoundApplication.current?.onDisplay(frame) ?? frame }
+
+    /// The application that is frontmost on the display now.
+    @MainActor private static func frontmostPID(_ translator: AXPTranslator, display: UInt32, bridge: String) -> Int32? {
+        translator.frontmostApplication(withDisplayId: display, bridgeDelegateToken: bridge)?.pid
+    }
+
+    /// The frontmost application at the start of a phase's own reads. It is the bound application, or
+    /// the bound application is beside it on screen: `readGeneric` has just required that the root a
+    /// bound request answered with is the bound process. Later checks require the same frontmost process.
+    @MainActor private static func admittedFrontmostPID(_ translator: AXPTranslator, display: UInt32, bridge: String) throws -> Int32 {
+        guard let frontmost = frontmostPID(translator, display: display, bridge: bridge), frontmost > 0 else {
+            throw SliderPickupReadError.rejected("Frontmost PID unavailable")
+        }
+        return frontmost
+    }
+
+    /// One phase. Writes its result to its file and to standard output; true when it is complete and sealed.
+    @MainActor private static func phase(arguments args: [String], session: SliderPickupReadSession) async -> Bool {
         var result = SliderPickupReadEvidence()
         var output: URL?
         var ownedOutput = false
@@ -199,7 +272,17 @@ enum SliderPickupReadPhase {
                     throw SliderPickupReadError.rejected("Shared read-only deadline exceeded")
                 }
             }
-            func mark(_ phase: String) throws { result.phase = phase; try persist(result, destination) }
+            // The step a phase has reached is kept on disk for whoever finds a phase that never returned.
+            // Steps are written at once, except progress through the application's elements, which
+            // is written at most every 50 ms: two writes for each element took half of a tree walk.
+            var lastProgressWrite = 0.0
+            func mark(_ phase: String) throws {
+                result.phase = phase
+                let now = ProcessInfo.processInfo.systemUptime
+                guard !phase.contains("-node-") || now - lastProgressWrite >= 0.05 else { return }
+                lastProgressWrite = now
+                try persist(result, destination)
+            }
             guard ["native", "geometry"].contains(phase) || fields["--binding"] == nil && fields["--binding-sha256"] == nil else {
                 throw SliderPickupReadError.rejected("The point phase cannot use a previous binding")
             }
@@ -214,12 +297,8 @@ enum SliderPickupReadPhase {
                 }
                 result.bindingSHA256 = fields["--binding-sha256"]
             }
-            let logger = FBControlCoreLoggerFactory.systemLoggerWriting(toStderr: true, withDebugLogging: false)
-            FBControlCoreGlobalConfiguration.defaultLogger = logger
-            try FBSimulatorControlFrameworkLoader.xcodeFrameworks.loadPrivateFrameworks(logger)
-            let control = try FBSimulatorControl.withConfiguration(FBSimulatorControlConfiguration(deviceSetPath: try SimulatorDeviceSet.path(), logger: logger, reporter: SliderPickupReadReporter()))
-            guard let simulator = control.set.allSimulators.first(where: { UUID(uuidString: $0.udid) == udid }),
-                  simulator.state == .booted else { throw SliderPickupReadError.rejected("Explicit device is not booted") }
+            let simulator = try session.simulator(udid: udid)
+            guard simulator.state == .booted else { throw SliderPickupReadError.rejected("Explicit device is not booted") }
             let reader = FBSimulatorNativeContextReader(simulator: simulator, screenID: screenID, screenUniqueID: screenUUID)
             try check(); try mark("before-context")
             let before = try await reader.read()
@@ -243,8 +322,10 @@ enum SliderPickupReadPhase {
             result.point = SliderPickupReadPoint(x: pointX, y: pointY)
             result.nativePoint = SliderPickupReadPoint(x: nativePoint.x, y: nativePoint.y)
             try check()
+            let commands = FBSimulatorAccessibilityCommands(simulator: simulator)
+            // Set when the bound application is not the frontmost one; see the check before the final context.
+            var besideFrontmost = false
             if phase == "target" {
-                let commands = FBSimulatorAccessibilityCommands(simulator: simulator)
                 let app = try await commands.accessibilityElementForFrontmostApplication(displayID: observation.axDisplayID, displayContext: observation.displayContext)
                 root = app
                 let generic = try readGeneric(app, pid: pid, selectorKind: selectorKind, selectorValue: selectorValue, prefix: "target", includeValues: true, check: check, mark: mark)
@@ -255,7 +336,6 @@ enum SliderPickupReadPhase {
                 app.close(); root = nil; result.initialRootClosed = true
             } else if phase == "point" {
                 // This process never creates an independent XCUI device/client.
-                let commands = FBSimulatorAccessibilityCommands(simulator: simulator)
                 try mark("before-AXP-root-acquire")
                 let app = try await commands.accessibilityElementForFrontmostApplication(displayID: observation.axDisplayID, displayContext: observation.displayContext)
                 root = app
@@ -269,6 +349,8 @@ enum SliderPickupReadPhase {
                 guard generic.frame.contains(point) else { throw SliderPickupReadError.rejected("SliderPickupReadPoint outside current Slider frame") }
                 try check(); try mark("before-fresh-point-token")
                 let translator = unsafeBitCast(AXPTranslator.sharedInstance() as AnyObject, to: AXPTranslator.self)
+                let frontmost = try admittedFrontmostPID(translator, display: observation.axDisplayID, bridge: generic.bridge)
+                besideFrontmost = frontmost != pid
                 guard let hitTranslation = translator.object(at: nativePoint, displayId: observation.axDisplayID,
                     bridgeDelegateToken: generic.bridge), hitTranslation.pid == pid else {
                     throw SliderPickupReadError.rejected("Fresh point translation or PID differs")
@@ -278,7 +360,7 @@ enum SliderPickupReadPhase {
                       let hitToken = try simulatorToken(hit, pid: pid) else {
                     throw SliderPickupReadError.rejected("Fresh point native identity unavailable")
                 }
-                let hitFrame = hit.accessibilityFrame()
+                let hitFrame = onDisplay(hit.accessibilityFrame())
                 guard [hitFrame.minX, hitFrame.minY, hitFrame.width, hitFrame.height].allSatisfy(\.isFinite),
                       hitFrame.width > 0, hitFrame.height > 0, hitFrame.contains(point), generic.frame.contains(hitFrame) else {
                     throw SliderPickupReadError.rejected("Fresh Group frame is not finite, contained and at the explicit point")
@@ -296,8 +378,7 @@ enum SliderPickupReadPhase {
                           result.pointElementEqualsTarget == false else { throw SliderPickupReadError.rejected("Point is neither selected Slider nor distinct Group") }
                     result.pointKind = "distinctGroup"
                 }
-                guard translator.frontmostApplication(withDisplayId: observation.axDisplayID,
-                        bridgeDelegateToken: generic.bridge)?.pid == pid else {
+                guard frontmostPID(translator, display: observation.axDisplayID, bridge: generic.bridge) == frontmost else {
                     throw SliderPickupReadError.rejected("Fresh point identity or frontmost PID changed")
                 }
                 let final = try readGeneric(app, pid: pid, selectorKind: selectorKind, selectorValue: selectorValue,
@@ -321,7 +402,6 @@ enum SliderPickupReadPhase {
                       binding.finalSelectedFrame == saved, binding.finalSelectedToken == token else {
                     throw SliderPickupReadError.rejected("Read phase requires a sealed current target binding")
                 }
-                let commands = FBSimulatorAccessibilityCommands(simulator: simulator)
                 let app = try await commands.accessibilityElementForFrontmostApplication(displayID: observation.axDisplayID, displayContext: observation.displayContext)
                 root = app
                 let generic = try readGeneric(app, pid: pid, selectorKind: selectorKind, selectorValue: selectorValue,
@@ -332,10 +412,11 @@ enum SliderPickupReadPhase {
                     throw SliderPickupReadError.rejected("Fresh AXP target differs from sealed binding")
                 }
                 let translator = unsafeBitCast(AXPTranslator.sharedInstance() as AnyObject, to: AXPTranslator.self)
+                let frontmost = try admittedFrontmostPID(translator, display: observation.axDisplayID, bridge: generic.bridge)
+                besideFrontmost = frontmost != pid
                 func current() throws {
                     try check()
-                    guard translator.frontmostApplication(withDisplayId: observation.axDisplayID,
-                        bridgeDelegateToken: generic.bridge)?.pid == pid else {
+                    guard frontmostPID(translator, display: observation.axDisplayID, bridge: generic.bridge) == frontmost else {
                         throw SliderPickupReadError.rejected("Frontmost PID changed during native read")
                     }
                 }
@@ -347,7 +428,7 @@ enum SliderPickupReadPhase {
                 result.windowContextID = window; result.genericAttributes = generic.values
                 if phase == "geometry" {
                     result.attributes = try SliderPickupRawAttributes.read(simulator: simulator, target: generic.target,
-                        frame: generic.frame, deadline: deadline, check: current)
+                        frame: generic.rawFrame, deadline: deadline, check: current)
                 } else {
                     guard binding.point == result.point, binding.nativePoint == result.nativePoint,
                           let expectedHit = binding.pointToken, let expectedFrame = binding.pointFrame,
@@ -360,7 +441,7 @@ enum SliderPickupReadPhase {
                         throw SliderPickupReadError.rejected("Fresh native point object unavailable")
                     }
                     guard try simulatorToken(hit, pid: pid) == expectedHit,
-                          SliderPickupReadRect(hit.accessibilityFrame()) == expectedFrame,
+                          SliderPickupReadRect(onDisplay(hit.accessibilityFrame())) == expectedFrame,
                           hit.accessibilityRole()?.rawValue == binding.pointRole,
                           hit.isEqual(generic.target) == binding.pointElementEqualsTarget else {
                         throw SliderPickupReadError.rejected("Fresh native point differs from sealed point")
@@ -399,6 +480,15 @@ enum SliderPickupReadPhase {
                 result.finalNativeToken = final.token
                 app.close(); root = nil; result.initialRootClosed = true; result.axpOwnerClosed = true
             }
+            if besideFrontmost {
+                // The frontmost process has not changed; ask once more for the bound application itself,
+                // which answers only while it is still on screen.
+                try check(); try mark("before-bound-application-recheck")
+                let again = try await commands.accessibilityElementForFrontmostApplication(displayID: observation.axDisplayID, displayContext: observation.displayContext)
+                let answered = (Mirror(reflecting: again).children.first { $0.label == "element" }?.value as? AXPMacPlatformElement)?.translation?.pid
+                again.close()
+                guard answered == pid else { throw SliderPickupReadError.rejected("The application left the screen during the phase") }
+            }
             try check(); try mark("before-final-context")
             let after = try await reader.read(); result.finalContext = after
             guard try after.observation.sessionObservation() == observation else { throw SliderPickupReadError.rejected("Context changed during phase") }
@@ -429,7 +519,7 @@ enum SliderPickupReadPhase {
             let data = try JSONEncoder().encode(result)
             FileHandle.standardOutput.write(data + Data("\n".utf8))
         } catch { FileHandle.standardError.write(Data((String(describing: error) + "\n").utf8)); exit(2) }
-        exit(complete ? 0 : 2)
+        return complete
     }
 
     @MainActor private static func simulatorToken(_ target: AXPMacPlatformElement, pid: Int32) throws -> SliderPickupReadToken? {
@@ -455,7 +545,7 @@ enum SliderPickupReadPhase {
             guard let token = try simulatorToken(node, pid: pid), tokens.insert(token).inserted,
                   !kept.contains(where: { $0.isEqual(node) }) else { throw SliderPickupReadError.rejected("Native AXP parent identity missing or cyclic") }
             kept.append(node)
-            let frame = node.accessibilityFrame(), equalsSelected = node.isEqual(selected)
+            let frame = onDisplay(node.accessibilityFrame()), equalsSelected = node.isEqual(selected)
             guard [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite),
                   frame.width > 0, frame.height > 0, frame.contains(point),
                   try SliderPickupReadNative.window(node) == window else {
@@ -533,7 +623,8 @@ enum SliderPickupReadPhase {
             if matches { found.append(node) }
             try mark(prefix + ":children-node-" + String(index))
             guard let children = node.accessibilityChildren() as? [AXPMacPlatformElement] else { throw SliderPickupReadError.rejected("Generic children unavailable") }
-            for child in children { try walk(child, depth: depth + 1) }
+            // An application keeps a window from before split view moved it; nothing on screen is in it.
+            for child in children where !isLeftOut(child) { try walk(child, depth: depth + 1) }
         }
         try walk(nativeRoot, depth: 0)
         guard found.count == 1, let target = found.first else { throw SliderPickupReadError.rejected("Generic target is not unique") }
@@ -545,7 +636,8 @@ enum SliderPickupReadPhase {
               target.isAccessibilityEnabled(), !target.isAccessibilityHidden() else { throw SliderPickupReadError.rejected("Generic target is not an enabled visible Slider") }
         try check()
         try mark(prefix + ":target-frame")
-        let frame = target.accessibilityFrame()
+        let rawFrame = target.accessibilityFrame()
+        let frame = onDisplay(rawFrame)
         guard [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite),
               frame.width > 0, frame.height > 0 else { throw SliderPickupReadError.rejected("Generic slider frame unavailable") }
         try check()
@@ -566,7 +658,14 @@ enum SliderPickupReadPhase {
             }
         }
         try check()
-        return SliderPickupGenericRead(root: nativeRoot, target: target, bridge: bridge, frame: frame, token: token, values: values)
+        return SliderPickupGenericRead(root: nativeRoot, target: target, bridge: bridge, rawFrame: rawFrame, frame: frame,
+            token: token, values: values)
+    }
+
+    private static func isLeftOut(_ element: AXPMacPlatformElement) -> Bool {
+        guard let binding = FBAXBoundApplication.current, let translation = element.translation,
+              translation.pid > 0, translation.objectID > 0 else { return false }
+        return binding.isLeftOut(FBSimulatorAXNativeIdentity(pid: translation.pid, objectID: translation.objectID))
     }
 
     private static func persist(_ result: SliderPickupReadEvidence, _ file: URL, first: Bool = false) throws {

@@ -4,7 +4,8 @@ import Darwin
 import Foundation
 import FBSimulatorControl
 
-/// One owned six-phase pickup. Each short-lived read process closes its native owners.
+/// One owned six-phase pickup. The phases run in one short-lived read process, which closes its
+/// native owners after each phase and has exited before the pickup's input begins.
 /// Raw scrubber coordinates select a search point only; exact native identity admits DOWN.
 @MainActor
 final class SliderPickupHelper {
@@ -67,7 +68,7 @@ final class SliderPickupHelper {
         let name = String(format: "read-%02d-%@", readPhases, phase)
         let file = directory.appendingPathComponent(name + ".json")
         let remaining = deadline - ProcessInfo.processInfo.systemUptime
-        var arguments = ["slider-read-worker", "--phase", phase, "--read-id", readID.uuidString,
+        var arguments = ["--phase", phase, "--read-id", readID.uuidString,
             "--remaining-budget-seconds", String(remaining), "--udid", observation.simulatorUDID,
             "--boot", observation.bootIdentity, "--screen-id", String(observation.screenID),
             "--screen-uuid", observation.screenUniqueID, "--pid", String(expectedPID),
@@ -81,8 +82,8 @@ final class SliderPickupHelper {
                 SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()]
         }
         let bytes = try await PhaseTimer.measure("slider.read." + phase) {
-            try await child.run(executable: executable, arguments: arguments,
-                directory: directory, name: name, environment: ProcessInfo.processInfo.environment, deadline: deadline)
+            try await child.run(executable: executable, arguments: arguments, pid: expectedPID,
+                directory: directory, environment: ProcessInfo.processInfo.environment, deadline: deadline)
         }
         let saved = try Data(contentsOf: file)
         guard saved.count <= 1_048_576 else { throw SliderValueFailure.rejected("Slider read exceeds its bound") }
@@ -254,6 +255,9 @@ final class SliderPickupHelper {
     func close() async -> Bool {
         guard await child.close() else { return false }
         guard let directory else { return true }
+        // The last read has answered: the read process ends here, before the contact goes down.
+        try await child.finish(deadline: deadline)
+        try check()
         do {
             try FileManager.default.removeItem(at: directory)
             self.directory = nil

@@ -158,8 +158,11 @@ enum SliderPickupRawAttributes {
                 state: "returned", objectType: String(describing: type(of: value)), rawJSON: String(decoding: bytes, as: UTF8.self),
                 error: nil, objectiveCType: (value as? NSValue).map { String(cString: $0.objCType) }, rawDescription: nil)
         }
+        // The application gives the scrubber's ends from its own half's or window's corner, as it gives
+        // its frames; they are returned as places on the display.
+        func onDisplay(_ point: CGPoint) -> CGPoint { FBAXBoundApplication.current?.onDisplay(point) ?? point }
         return try [captured("kAXXCAttributeAbsoluteValue", value: absolute),
-            captured("kAXXCAttributeMinScrubberPosition", value: minimumRaw, point: minimum),
-            captured("kAXXCAttributeMaxScrubberPosition", value: maximumRaw, point: maximum)]
+            captured("kAXXCAttributeMinScrubberPosition", value: minimumRaw, point: onDisplay(minimum)),
+            captured("kAXXCAttributeMaxScrubberPosition", value: maximumRaw, point: onDisplay(maximum))]
     }
 }

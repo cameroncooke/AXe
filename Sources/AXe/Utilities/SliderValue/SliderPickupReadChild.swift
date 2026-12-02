@@ -1,7 +1,8 @@
 import Darwin
 import Foundation
 
-/// Owns read-only child phases and the host descendants that it observes.
+/// Owns the read-only process of one pickup, which runs its phases one after another, and the host
+/// descendants that it observes.
 @MainActor
 final class SliderPickupReadChild {
     enum Failure: Error { case rejected(String) }
@@ -65,13 +66,24 @@ final class SliderPickupReadChild {
         return Darwin.kill(-group, 0) == -1 && errno == ESRCH
     }
 
-    func run(executable: URL, arguments: [String], directory: URL, name: String,
-             environment: [String: String], deadline: Double) async throws -> Data {
-        guard process == nil, ProcessInfo.processInfo.systemUptime < deadline else {
-            throw Failure.rejected("Read child is active or the action deadline expired")
+    /// The read process's standard input, one phase request to a line.
+    private var requests: FileHandle?
+    private var stdoutURL: URL?
+    private var stderrURL: URL?
+    /// Bytes of the process's standard output already returned as answers.
+    private var answered = 0
+
+    private func checkSize() throws {
+        for file in [stdoutURL, stderrURL].compactMap({ $0 }) {
+            let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard size <= 1_048_576 else { throw Failure.rejected("Read phase output exceeds 1 MiB") }
         }
-        let stdoutURL = directory.appendingPathComponent(name + ".stdout")
-        let stderrURL = directory.appendingPathComponent(name + ".stderr")
+    }
+
+    /// Starts the one process that runs every read phase of this pickup.
+    private func start(executable: URL, pid: Int32, directory: URL, environment: [String: String]) throws {
+        let stdoutURL = directory.appendingPathComponent("reads.stdout")
+        let stderrURL = directory.appendingPathComponent("reads.stderr")
         let outFD = open(stdoutURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         guard outFD >= 0 else { throw Failure.rejected("Cannot create read stdout") }
         let errFD = open(stderrURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
@@ -79,49 +91,94 @@ final class SliderPickupReadChild {
         let out = FileHandle(fileDescriptor: outFD, closeOnDealloc: true)
         let err = FileHandle(fileDescriptor: errFD, closeOnDealloc: true)
         defer { try? out.close(); try? err.close() }
-        func checkSize() throws {
-            for file in [stdoutURL, stderrURL] {
-                let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                guard size <= 1_048_576 else { throw Failure.rejected("Read phase output exceeds 1 MiB") }
-            }
-        }
+        let input = Pipe()
         let child = Process()
-        child.executableURL = executable; child.arguments = arguments
-        child.environment = environment; child.standardInput = FileHandle.nullDevice
+        child.executableURL = executable
+        child.arguments = ["slider-read-worker", "--serve", "--pid", String(pid)]
+        child.environment = environment; child.standardInput = input
         child.standardOutput = out; child.standardError = err
         try child.run()
+        try? input.fileHandleForReading.close()
         process = child; leader = identity(child.processIdentifier)
-        descendants = [:]; signals = []; receipt = nil
+        requests = input.fileHandleForWriting
+        // A request written after the process has gone is an error to handle, not a signal.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        self.stdoutURL = stdoutURL; self.stderrURL = stderrURL
+        descendants = [:]; signals = []; receipt = nil; answered = 0
         let ownGroup = getpgid(child.processIdentifier) == child.processIdentifier
         group = ownGroup ? child.processIdentifier : nil
+        guard ownGroup, leader != nil else { throw Failure.rejected("Read child has no separate identified process group") }
+    }
+
+    /// The next whole line of the process's standard output, if it has written one.
+    private func nextAnswer() throws -> Data? {
+        guard let stdoutURL else { return nil }
+        let handle = try FileHandle(forReadingFrom: stdoutURL)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(answered))
+        guard let data = try handle.read(upToCount: 1_048_577), let end = data.firstIndex(of: 10) else { return nil }
+        answered += end - data.startIndex + 1
+        return data[data.startIndex..<end]
+    }
+
+    /// Runs one read phase in the pickup's read process, which is started for the first. The
+    /// process is the boundary a read can be stopped at: a phase that has not answered by the action
+    /// deadline is killed with its process, and the pickup fails before any input.
+    func run(executable: URL, arguments: [String], pid: Int32, directory: URL,
+             environment: [String: String], deadline: Double) async throws -> Data {
+        guard ProcessInfo.processInfo.systemUptime < deadline else {
+            throw Failure.rejected("The action deadline expired before a read phase")
+        }
         do {
-            guard ownGroup, leader != nil else { throw Failure.rejected("Read child has no separate identified process group") }
-            while child.isRunning {
+            if process == nil { try start(executable: executable, pid: pid, directory: directory, environment: environment) }
+            guard let child = process, let requests, child.isRunning else {
+                throw Failure.rejected("Read phase failed; no input or replay")
+            }
+            var request = try JSONEncoder().encode(arguments)
+            request.append(10)
+            try requests.write(contentsOf: request)
+            var polls = 0
+            while true {
                 try Task.checkCancellation()
                 guard ProcessInfo.processInfo.systemUptime < deadline else {
                     throw Failure.rejected("The shared action deadline expired during a read phase")
                 }
-                try captureDescendants(); try checkSize()
-                try await Task.sleep(nanoseconds: 50_000_000)
+                if let answer = try nextAnswer() {
+                    try captureDescendants(); try checkSize()
+                    guard !answer.isEmpty else { throw Failure.rejected("Read phase returned no bounded result") }
+                    return answer
+                }
+                // A phase that fails ends the process; its last line, if any, was returned above.
+                guard child.isRunning else { throw Failure.rejected("Read phase failed; no input or replay") }
+                if polls % 5 == 0 { try captureDescendants(); try checkSize() }
+                polls += 1
+                try await Task.sleep(nanoseconds: 10_000_000)
             }
-            child.waitUntilExit()
-            try captureDescendants(); try checkSize()
-            guard child.terminationReason == .exit, child.terminationStatus == 0 else {
-                throw Failure.rejected("Read phase failed; no input or replay")
-            }
-            guard await close() else { throw Failure.rejected("Read child cleanup is incomplete") }
-            try checkSize()
-            let data = try Data(contentsOf: stdoutURL)
-            guard !data.isEmpty, data.count <= 1_048_576 else { throw Failure.rejected("Read phase returned no bounded result") }
-            return data
         } catch {
             _ = await close()
             throw error
         }
     }
 
+    /// Ends the read process after its last phase. It must have gone, cleanly and with everything it
+    /// started, before the pickup's input begins.
+    func finish(deadline: Double) async throws {
+        guard let child = process else { return }
+        try? requests?.close()
+        requests = nil
+        let until = min(deadline, ProcessInfo.processInfo.systemUptime + 2)
+        while child.isRunning, ProcessInfo.processInfo.systemUptime < until {
+            await Task.detached { try? await Task.sleep(nanoseconds: 5_000_000) }.value
+        }
+        let clean = !child.isRunning && child.terminationReason == .exit && child.terminationStatus == 0
+        try? captureDescendants()
+        guard await close(), clean else { throw Failure.rejected("Read child did not end cleanly") }
+    }
+
     func close() async -> Bool {
         guard let child = process else { return true }
+        try? requests?.close()
+        requests = nil
         try? captureDescendants()
         let stages: [(Int32, Double)] = [(SIGTERM, 3), (SIGKILL, 3)]
         for (number, wait) in stages {
@@ -150,6 +207,7 @@ final class SliderPickupReadChild {
             processGroupAbsent: absent, signals: signals)
         guard !child.isRunning, descendantsExited, absent else { return false }
         process = nil; group = nil; leader = nil; descendants = [:]
+        stdoutURL = nil; stderrURL = nil; answered = 0
         return true
     }
 }
