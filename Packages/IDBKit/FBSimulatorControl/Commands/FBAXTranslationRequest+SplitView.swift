@@ -277,12 +277,26 @@ extension FBAXTranslationRequest {
   /// new scene for an app that supports several windows as it moves to the right half, and the app goes
   /// on listing the old scene's window. Reminders went from 142 elements to 218 to 294 over two swaps,
   /// every control listed once for each window at the same place, so a lookup by identifier found
-  /// several. Only the live window answers a hit test, and the element that answers is the very
-  /// element in the tree, so a window is kept when a hit test at one of its first controls returns that
-  /// control itself, asked at up to six of its first controls that have a size. Nothing is asked unless
-  /// the app has two or more windows of some size, and none is left out unless another was confirmed.
-  /// So a window whose first controls are all covered by another window of the same app is left out
-  /// too; nothing in it could be touched. `offsets` are where the app's own frames may start on screen.
+  /// several. Only the live window answers a hit test, and the app lists the live scene's window before
+  /// the old ones: after one, two and three swaps and after split view ended, the live window was
+  /// first each time. So an old scene's window is one where lookups at its controls are answered by
+  /// elements of a window listed before it and never by one of its own.
+  ///
+  /// A live window can fail a lookup for ordinary reasons, and must not be left out for it. Measured on
+  /// the same simulator:
+  /// - With the text menu showing (Select, Select All, AutoFill), the menu's window holds 26 to 36
+  ///   elements, and a lookup at one of its labels answers the button the label is in, not the label.
+  /// - A page scrolled under the keyboard has controls the keyboard answers for.
+  /// - With PencilKit's tool options open, the tool picker's window covers the whole screen and answers
+  ///   for every control of the app's main window, which is listed before it.
+  ///
+  /// So a window is kept as soon as a lookup at one of its controls answers any element of that window,
+  /// controls being asked across the window and only where they are on screen. It is left out only when
+  /// it was read whole and at least three lookups were answered by elements of windows listed before
+  /// it (see `FBAXSplitView.isOldSceneWindow`); a lookup that finds nothing is no evidence. A window
+  /// covered by one listed after it, as the main window is by the tool picker's, is kept. Nothing is
+  /// asked unless the app has two or more windows of some size, and none is left out unless another
+  /// was confirmed. `offsets` are where the app's own frames may start on screen.
   private func droppingUnreachableWindows(_ tree: [[String: Any]], application: FBAXPlatformElement, offsets: [CGPoint],
                                           translator: AXPTranslator) throws -> [[String: Any]] {
     func size(_ element: [String: Any]) -> Int {
@@ -300,46 +314,88 @@ extension FBAXTranslationRequest {
     return [root]
   }
 
-  /// Which of an application's windows, of those with some size, nothing on screen belongs to. None
-  /// unless another was confirmed (see `droppingUnreachableWindows`).
+  /// Which of an application's windows, of those with some size, are an old scene's (see
+  /// `droppingUnreachableWindows` and `FBAXSplitView.isOldSceneWindow`). None unless another window
+  /// was confirmed as on screen.
   private func unreachableWindows(_ windows: [FBAXPlatformElement], sizeable: Set<Int>, offsets: [CGPoint],
                                   translator: AXPTranslator) throws -> Set<Int> {
     let transform = displayContext.flatMap(FBAXPanelFrameTransform.init(context:))
+    let screen = displayContext.map { CGRect(origin: .zero, size: $0.logicalSize) }
     var live: Set<Int> = []
+    // A window none of whose looked-up controls answered for it, with what answered instead.
+    var unanswered: [(index: Int, answers: [FBSimulatorAXNativeIdentity], readWhole: Bool)] = []
     for index in sizeable.sorted() {
       try Task.checkCancellation()
-      // The window's first controls that have a size, six at most.
-      var controls: [(identity: FBSimulatorAXNativeIdentity, frame: CGRect)] = []
-      var visited = 0
-      func visit(_ element: FBAXPlatformElement) {
-        guard controls.count < 6, visited < 120 else { return }
+      let pid = windows[index].axTranslationPid
+      // Every element of the window that was read, and what answered where its controls are.
+      var members: Set<FBSimulatorAXNativeIdentity> = []
+      var answers: [FBSimulatorAXNativeIdentity] = []
+      var confirmed = false, visited = 0, controls = 0
+      func visit(_ element: FBAXPlatformElement) throws {
+        guard !confirmed, visited < FBAXSplitView.windowReadLimit else { return }
         visited += 1
         element.axSetBridgeDelegateToken(token)
+        let identity = element.axNativeIdentity()
+        if let identity {
+          members.insert(identity)
+          // The answer at an earlier control was this element, which lies over that control.
+          if answers.contains(identity) { confirmed = true; return }
+        }
         let below = element.axChildren()
-        guard below.isEmpty else { return below.forEach(visit) }
+        guard below.isEmpty else { return try below.forEach(visit) }
         let frame = element.axFrame()
-        if frame.width > 0, frame.height > 0, let identity = element.axNativeIdentity() { controls.append((identity, frame)) }
-      }
-      visit(windows[index])
-      search: for control in controls {
+        guard identity != nil, frame.width > 0, frame.height > 0 else { return }
         // An app's frames are the interface's; where a process reports the panel's own, the turned frame is tried too.
-        let frames = [control.frame] + (transform.map { [$0.logicalFrame(control.frame)] } ?? [])
-        for frame in frames { for offset in offsets {
-          let point = CGPoint(x: frame.midX + offset.x, y: frame.midY + offset.y)
-          // A point off the screen, which one of the offsets can give, is refused; that is not an answer.
+        let frames = [frame] + (transform.map { [$0.logicalFrame(frame)] } ?? [])
+        let points = frames.flatMap { frame in offsets.map { CGPoint(x: frame.midX + $0.x, y: frame.midY + $0.y) } }
+          .filter { screen?.contains($0) ?? true }
+        guard !points.isEmpty else { return }
+        defer { controls += 1 }
+        guard FBAXSplitView.asksControl(controls) else { return }
+        for point in points {
+          // A point the display refuses is not an answer, and neither is a lookup that finds nothing.
           let hit: AXPTranslationObject?
           do { hit = try splitViewHit(point, translator: translator) } catch is CancellationError { throw CancellationError() } catch { continue }
-          if let hit, splitViewElement(hit, translator: translator)?.axNativeIdentity() == control.identity {
-            live.insert(index)
-            break search
-          }
-        } }
+          // Another process there, the other half's app or the home screen, says nothing about this window.
+          guard let hit, hit.pid == pid, let answer = splitViewElement(hit, translator: translator)?.axNativeIdentity() else { continue }
+          if members.contains(answer) { confirmed = true; return }
+          answers.append(answer)
+        }
+      }
+      try visit(windows[index])
+      if confirmed { live.insert(index) }
+      else { unanswered.append((index, answers, visited < FBAXSplitView.windowReadLimit)) }
+    }
+    guard !live.isEmpty else { return [] }
+    // The elements of the windows listed before a window, read once and only when a window needs them.
+    var read: [Int: Set<FBSimulatorAXNativeIdentity>] = [:]
+    func elements(ofWindow index: Int) -> Set<FBSimulatorAXNativeIdentity> {
+      if let known = read[index] { return known }
+      var found: Set<FBSimulatorAXNativeIdentity> = []
+      var visited = 0
+      func visit(_ element: FBAXPlatformElement) {
+        guard visited < FBAXSplitView.windowReadLimit else { return }
+        visited += 1
+        element.axSetBridgeDelegateToken(token)
+        if let identity = element.axNativeIdentity() { found.insert(identity) }
+        element.axChildren().forEach(visit)
+      }
+      visit(windows[index])
+      read[index] = found
+      return found
+    }
+    var old: Set<Int> = []
+    for window in unanswered where window.readWhole && window.answers.count >= FBAXSplitView.oldSceneAnswers {
+      try Task.checkCancellation()
+      var fromEarlier = 0
+      for answer in window.answers where (0..<window.index).contains(where: { elements(ofWindow: $0).contains(answer) }) {
+        fromEarlier += 1
+      }
+      if FBAXSplitView.isOldSceneWindow(answersFromEarlierWindows: fromEarlier, readWhole: window.readWhole) {
+        old.insert(window.index)
       }
     }
-    // A window is left out only when another of the app's windows was confirmed. An old scene's window
-    // keeps the size it had, which need not be the live one's: after split view ends the live window
-    // has the whole screen and the old ones are still half as wide.
-    return live.isEmpty ? [] : sizeable.subtracting(live)
+    return old
   }
 
   /// SpringBoard's application element, reached from the status bar, which is SpringBoard's. The clock

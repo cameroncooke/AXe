@@ -83,6 +83,27 @@ public enum FBAXSplitView {
     return true
   }
 
+  /// How many of a window's elements are read to decide whether it is an old scene's.
+  public static let windowReadLimit = 600
+
+  /// Whether the control with this place among a window's on-screen controls is looked up: the first
+  /// four, then ever further apart, twelve in the first 145, so that a window whose first controls
+  /// are under a keyboard or a menu is still asked about controls elsewhere.
+  public static func asksControl(_ index: Int) -> Bool { [0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144].contains(index) }
+
+  /// How many lookups at a window's controls must be answered from a window listed before it.
+  public static let oldSceneAnswers = 3
+
+  /// Whether a window none of whose looked-up controls answered for it is an old scene's window, kept
+  /// in the app's list after split view moved the app (see `droppingUnreachableWindows`).
+  ///
+  /// It is only with evidence: the window was read whole, so an answer from outside it is known to be
+  /// from outside, and at least three lookups were answered by elements of windows the app lists
+  /// before it, where the live scene's window is.
+  public static func isOldSceneWindow(answersFromEarlierWindows: Int, readWhole: Bool) -> Bool {
+    readWhole && answersFromEarlierWindows >= oldSceneAnswers
+  }
+
   /// Which process has each half, or nil for a half that shows the home screen.
   ///
   /// `frontmost` is the frontmost application's process, `other` the other application SpringBoard

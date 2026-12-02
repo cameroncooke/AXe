@@ -299,3 +299,23 @@ struct RotateOneScreenTests {
         #expect(Rotate.turned(from: 90, left: false, isPad: true)?.orientation == .portrait)
     }
 }
+
+@Suite("Old scene windows")
+struct OldSceneWindowTests {
+    @Test("A window is an old scene's only when it was read whole and three lookups were answered from windows listed before it")
+    func evidence() {
+        #expect(FBAXSplitView.isOldSceneWindow(answersFromEarlierWindows: 3, readWhole: true))
+        // The main window under PencilKit's tool options: every answer is from the picker's window, listed after it.
+        #expect(!FBAXSplitView.isOldSceneWindow(answersFromEarlierWindows: 0, readWhole: true))
+        // Two answers from an earlier window are what a control or two under another window gives.
+        #expect(!FBAXSplitView.isOldSceneWindow(answersFromEarlierWindows: 2, readWhole: true))
+        // An answer may belong to a part of the window that was not read.
+        #expect(!FBAXSplitView.isOldSceneWindow(answersFromEarlierWindows: 6, readWhole: false))
+    }
+
+    @Test("Controls are looked up across a window, not only at its start")
+    func spread() {
+        let asked = (0..<FBAXSplitView.windowReadLimit).filter(FBAXSplitView.asksControl)
+        #expect(asked == [0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144])
+    }
+}
