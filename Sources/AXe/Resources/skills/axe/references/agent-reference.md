@@ -188,6 +188,19 @@ Gesture and path guards have their own typed codes (for example `swipeHitChanged
 - `--expected-pid <PID>` adds an assertion: it must be positive and match that owner; zero and negative reject. It does not launch an app or retarget an old ref.
 - After Home or opening another app, capture again. Never transfer an old ref to the new owner. App, layout and field-focus changes keep their refusal rules.
 
+### Split view on the iPhone Duo
+
+The Duo's inner screen can show two apps side by side in landscape (`axe split-view`). A capture still holds one app.
+
+- A capture's `splitView` is present while the screen is split and names both halves: `{"left": {"pid": 57759, "name": "AxePlayground"}, "right": {"pid": 57789, "name": "Settings"}}`. A half that shows the home screen has `"home": true`, SpringBoard's PID and no name.
+- Without `--expected-pid` the capture holds the frontmost app: the left half's, or the right half's when the left shows the home screen. `capture.pid` says which.
+- For the other half, capture with its PID: `axe describe-ui --agent --udid <UDID> --expected-pid <PID>`. Its rows, refs and frames are that app's, where they are on screen.
+- Every ref action then goes to that half, from that snapshot: `tap`, `type` (also `--focus`), `swipe`, `drag`, `touch`, `key`, `key-sequence`, `key-combo`, `gesture double-tap`, `gesture pinch`, `slider`, `tap --semantic-press` and `batch`. A selector tap needs the PID as well: `axe tap --agent --udid <UDID> --id <ID> --expected-pid <PID>`.
+- Keys go to the field that has focus. To type in the other half, capture it and use `type --focus` on its field.
+- Capture the home screen's half by SpringBoard's PID to get its icons as refs; tapping one opens that app in the half. Capture again afterwards: the half has a new owner.
+- A PID that is in neither half fails with `observationFailed` (a read) or `contextChanged` (an action) and sends nothing.
+- After `axe split-view swap`, or any change of layout, capture again. An app that takes several windows opens a new one when it changes sides and may show a different page.
+
 ### Limits
 
 | Item | Limit |

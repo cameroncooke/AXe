@@ -364,6 +364,26 @@ struct SelectedHIDResponse: Codable, Sendable {
     var readingContinuation: AgentModeCapture? = nil
     /// Present only when the request set `timing`. Dropped first when a response is too large.
     var timing: PhaseTimingPayload? = nil
+    /// What an iPhone Duo's split view showed when a read or input that names an application looked:
+    /// the left half and the right, or empty with no split view. Nil when nothing looked.
+    var splitView: [SelectedSplitViewHalf]? = nil
+}
+
+/// One half of an iPhone Duo's split view. A half that shows the home screen is SpringBoard's.
+struct SelectedSplitViewHalf: Codable, Sendable, Equatable {
+    let pid: Int32
+    let name: String?
+    let home: Bool?
+
+    init(pid: Int32, name: String?, home: Bool = false) {
+        self.pid = pid
+        self.name = name
+        self.home = home ? true : nil
+    }
+
+    init(_ half: FBAXBoundApplication.OnScreen) {
+        self.init(pid: half.pid, name: half.name, home: half.isHomeScreen)
+    }
 }
 
 struct SelectedHIDContext: Codable, Sendable, Equatable {

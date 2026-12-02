@@ -389,6 +389,19 @@ struct AgentModeCapture: Codable, Sendable {
     var scrollPreview: AgentModeScrollPreview? = nil
     /// Present when the capture read hosted web pages: how many `w` rows it found, or why not.
     var webContent: AgentModeWebContentState? = nil
+    /// The two halves of an iPhone Duo's split view, when the screen is split. `applicationPID` is the
+    /// half this capture holds; a capture that names the other half's process holds that one.
+    var splitView: AgentModeSplitView? = nil
+}
+
+struct AgentModeSplitView: Codable, Sendable, Equatable {
+    let left: SelectedSplitViewHalf
+    let right: SelectedSplitViewHalf
+
+    init?(_ halves: [SelectedSplitViewHalf]?) {
+        guard let halves, halves.count == 2 else { return nil }
+        left = halves[0]; right = halves[1]
+    }
 }
 
 /// What a capture's web read found.

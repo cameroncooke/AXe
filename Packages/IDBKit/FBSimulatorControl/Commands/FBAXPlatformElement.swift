@@ -24,7 +24,11 @@ import Foundation
 /// callers, and folds in the `objc_msgSend`-forcing `as AnyObject` reads, the
 /// `accessibilityAttributeValue:` traits reflection, and the children casting.
 protocol FBAXPlatformElement: AnyObject {
+  /// The element's frame on the display. Under a bound operation, an element of the bound
+  /// application in split view's right half is moved there (see `FBAXBoundApplication`).
   func axFrame() -> NSRect
+  /// The frame as the guest reported it.
+  func axReportedFrame() -> NSRect
   func axRole() -> String?
   func axLabel() -> String?
   func axValue() -> Any?
@@ -65,13 +69,15 @@ protocol FBAXPlatformElement: AnyObject {
   func axDisplayID() -> UInt32?
 }
 
-// Test doubles and other adapters do not report a display.
+// Test doubles and other adapters do not report a display, and report frames as they are.
 extension FBAXPlatformElement {
   func axDisplayID() -> UInt32? { nil }
+  func axReportedFrame() -> NSRect { axFrame() }
 }
 
 extension AXPMacPlatformElement: FBAXPlatformElement {
-  func axFrame() -> NSRect { accessibilityFrame() }
+  func axFrame() -> NSRect { FBAXBoundApplication.placed(accessibilityFrame(), pid: axTranslationPid) }
+  func axReportedFrame() -> NSRect { accessibilityFrame() }
   func axRole() -> String? { accessibilityRole()?.rawValue }
   func axLabel() -> String? { accessibilityLabel() }
   func axValue() -> Any? { accessibilityValue() }
@@ -126,7 +132,7 @@ extension AXPMacPlatformElement: FBAXPlatformElement {
   }
 
   func axChildren() -> [FBAXPlatformElement] {
-    (accessibilityChildren() ?? []).compactMap { $0 as? FBAXPlatformElement }
+    FBAXBoundApplication.live((accessibilityChildren() ?? []).compactMap { $0 as? FBAXPlatformElement }) { $0.axNativeIdentity() }
   }
 
   func axPerformPress() -> Bool { accessibilityPerformPress() }
@@ -156,7 +162,8 @@ extension AXPMacPlatformElement: FBAXPlatformElement {
   func axNativeIdentityChildren() -> FBAXNativeIdentityChildren {
     guard let raw = accessibilityChildren() else { return .init(elements: [], reason: "nilChildren") }
     let children = raw.compactMap { $0 as? FBAXPlatformElement }
-    return .init(elements: children, reason: children.count == raw.count ? nil : "unsupportedChildType")
+    return .init(elements: FBAXBoundApplication.live(children) { $0.axNativeIdentity() },
+                 reason: children.count == raw.count ? nil : "unsupportedChildType")
   }
 
   var axTranslationPid: pid_t { translation?.pid ?? 0 }

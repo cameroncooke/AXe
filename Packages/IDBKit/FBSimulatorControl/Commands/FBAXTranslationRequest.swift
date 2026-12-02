@@ -45,6 +45,8 @@ final class FBAXTranslationRequest {
   var collector: FBAccessibilityProfilingCollector?
   var logger: FBControlCoreLogger?
   var translator: AXPTranslator?
+  /// The dispatcher that routes this request's reads, set when it takes the request.
+  weak var dispatcher: FBAXTranslationDispatcher?
 
   /// Per-request timeout (seconds) applied to each synchronous CoreSimulator
   /// accessibility XPC round-trip. `0` (or negative) is "wait nothing". There is
@@ -77,10 +79,37 @@ final class FBAXTranslationRequest {
   func perform(withTranslator translator: AXPTranslator) -> AXPTranslationObject? {
     switch kind {
     case .frontmostApplication:
-      return translator.frontmostApplication(withDisplayId: pointDisplayID, bridgeDelegateToken: token)
+      let frontmost = translator.frontmostApplication(withDisplayId: pointDisplayID, bridgeDelegateToken: token)
+      // Under a bound operation this is the bound application, which split view can show in either half.
+      guard FBAXBoundApplication.current != nil else { return frontmost }
+      return resolvingBoundApplication(frontmost, translator: translator)
     case .point(let point):
+      // A point's frames are placed as the bound application's are, so its half must be known first.
+      if let binding = FBAXBoundApplication.current, !binding.isResolved {
+        _ = resolvingBoundApplication(
+          translator.frontmostApplication(withDisplayId: pointDisplayID, bridgeDelegateToken: token), translator: translator)
+      }
       return translator.object(at: point, displayId: pointDisplayID, bridgeDelegateToken: token)
     }
+  }
+
+  /// Split view is looked up through a request of its own. This one can carry a gate that admits
+  /// only the reads its operation declared, or one that stops the operation at the first read that
+  /// finds nothing, and the lookups are neither.
+  private func resolvingBoundApplication(_ frontmost: AXPTranslationObject?, translator: AXPTranslator) -> AXPTranslationObject? {
+    guard let dispatcher else { return frontmost }
+    let probe = FBAXTranslationRequest(kind: .frontmostApplication, pointDisplayID: pointDisplayID, displayContext: displayContext)
+    probe.device = device
+    probe.translator = translator
+    probe.acquisitionBudget = acquisitionBudget
+    probe.requestTimeoutSeconds = requestTimeoutSeconds
+    dispatcher.pushRequest(probe)
+    defer {
+      dispatcher.popRequest(probe)
+      frontmost?.bridgeDelegateToken = token
+    }
+    frontmost?.bridgeDelegateToken = probe.token
+    return probe.boundApplication(for: frontmost, translator: translator)
   }
 
   /// Serializes the resolved element into a response. The frontmost-application

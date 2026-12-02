@@ -59,6 +59,7 @@ final class FBAXTranslationDispatcher: NSObject, AXPTranslationTokenDelegateHelp
     try Task.checkCancellation()
     request.device = simulator.device
     request.translator = self.translator
+    request.dispatcher = self
     self.pushRequest(request)
     var transferred = false
     defer { if !transferred { self.popRequest(request) } }
@@ -107,7 +108,7 @@ final class FBAXTranslationDispatcher: NSObject, AXPTranslationTokenDelegateHelp
 
   // MARK: - Private
 
-  private func pushRequest(_ request: FBAXTranslationRequest) {
+  func pushRequest(_ request: FBAXTranslationRequest) {
     lock.lock()
     defer { lock.unlock() }
     tokenToRequest[request.token] = request

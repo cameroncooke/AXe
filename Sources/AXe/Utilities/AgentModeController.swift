@@ -27,6 +27,8 @@ final class AgentModeController {
     let owner: SelectedHIDOwner
     private let discoverDisplay: DisplayDiscovery
     var record: Record?
+    /// Split view's halves as the latest read or input found them; empty with no split view.
+    private var splitView: [SelectedSplitViewHalf]?
     private var sequence = 0
     private(set) var isBusy = false
     /// Whether this request's reads also read hosted web pages. Set per request by `perform`.
@@ -719,10 +721,18 @@ final class AgentModeController {
             brokerID: owner.brokerID, outcome: native.outcome, token: nil,
             enqueuedEventCount: native.enqueuedEventCount, cleanup: native.cleanup, error: nil, context: native.context)
         response.quarantine = native.quarantine
-        response.agent = AgentModeResult(capture: capture, action: action, cache: cache,
+        response.agent = AgentModeResult(capture: placed(capture, after: native), action: action, cache: cache,
             context: native.context, quarantine: native.quarantine, observation: observation,
             detail: detail, nextSteps: nextSteps)
         return response
+    }
+
+    /// The capture with split view's two halves, as the latest read or input found them.
+    private func placed(_ capture: AgentModeCapture?, after native: SelectedHIDResponse?) -> AgentModeCapture? {
+        if let measured = native?.splitView { splitView = measured }
+        guard var capture else { return nil }
+        capture.splitView = AgentModeSplitView(splitView)
+        return capture
     }
 
     func failure(_ request: SelectedHIDRequest, _ error: AgentModeFailure,
@@ -744,7 +754,7 @@ final class AgentModeController {
         } else {
             recoverySteps = ["Run describe-ui --agent for a fresh snapshot of the frontmost application. Input was not replayed."]
         }
-        response.agent = AgentModeResult(error: publicError, capture: capture, action: action,
+        response.agent = AgentModeResult(error: publicError, capture: placed(capture, after: native), action: action,
             batch: request.agentBatch.map { AgentBatchReceipt(totalSteps: $0.steps.count,
                 completedSteps: 0, steps: [], stoppedAt: 1) },
             cache: cache ?? AgentModeCacheState(status: "invalidated", reason: publicError.code, requiresRefresh: true),

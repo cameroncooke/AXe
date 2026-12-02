@@ -104,6 +104,7 @@ enum AgentOutputProjection {
         capture["screen"] = source["context"].map(screen)
         // An unknown keyboard state proves nothing, so only a likely visible keyboard is reported.
         if let keyboard = source["keyboard"]?["state"], keyboard.stringValue != "unknown" { capture["keyboard"] = keyboard }
+        if let splitView = source["splitView"], !isAbsentOrNull(splitView) { capture["splitView"] = splitView }
 
         let targets = source["targets"]?.arrayValue ?? []
         let scroll = source["scroll"]?.arrayValue ?? []

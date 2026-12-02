@@ -83,6 +83,30 @@ public enum FBAXSplitView {
     return true
   }
 
+  /// Which process has each half, or nil for a half that shows the home screen.
+  ///
+  /// `frontmost` is the frontmost application's process, `other` the other application SpringBoard
+  /// names as on screen, and `inLeading` and `inTrailing` the processes a lookup found in the middle of
+  /// each half. The frontmost application is the left half's app, and the right half's when the left
+  /// shows the home screen. A lookup that finds the frontmost application in one half only settles
+  /// it; one that finds something else there, a keyboard or a web page's process, settles nothing,
+  /// and the frontmost application then has the left half unless the home screen does.
+  public static func halves(frontmost: Int32, other: Int32?, springBoard: Int32,
+                            inLeading: Int32?, inTrailing: Int32?) -> (leading: Int32?, trailing: Int32?) {
+    guard frontmost != springBoard else { return (nil, nil) }
+    let frontmostIsTrailing = (inTrailing == frontmost && inLeading != frontmost)
+      || (inLeading == springBoard && inTrailing != springBoard)
+    return frontmostIsTrailing ? (other, frontmost) : (frontmost, other)
+  }
+
+  /// A frame an app in split view reported, as a place on the display: moved to its half's corner.
+  /// The application's own frame, which it reports as the whole display, stays, as does a
+  /// structural element's zero frame.
+  public static func placed(_ frame: CGRect, inHalfAt origin: CGPoint, display: CGSize) -> CGRect {
+    guard origin != .zero, frame != .zero, !(frame.origin == .zero && frame.size == display) else { return frame }
+    return frame.offsetBy(dx: origin.x, dy: origin.y)
+  }
+
   /// The applications on screen in split view, the left (or upper) one first, each with its frames moved
   /// to where its pane is.
   ///

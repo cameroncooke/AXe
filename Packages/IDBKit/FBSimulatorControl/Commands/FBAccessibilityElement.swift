@@ -447,10 +447,10 @@ final class FBAXButtonLeafAdmission {
       guard let rawChildren = node.accessibilityChildren(), rawChildren.count <= 1024 else {
         throw FBSimulatorAXTargetError.targetMismatch
       }
-      let children = try rawChildren.map { child -> AXPMacPlatformElement in
+      let children = FBAXBoundApplication.live(try rawChildren.map { child -> AXPMacPlatformElement in
         guard let value = child as? AXPMacPlatformElement else { throw FBSimulatorAXTargetError.targetMismatch }
         return value
-      }
+      }) { $0.axNativeIdentity() }
       if node.axIdentifier() == identifier { matches.append(Match(element: node, path: path, children: children)) }
       var next = ancestors; next.insert(identity)
       for (index, child) in children.enumerated() {

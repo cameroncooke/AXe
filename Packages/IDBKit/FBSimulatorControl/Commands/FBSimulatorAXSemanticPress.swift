@@ -159,12 +159,12 @@ final class FBAXSemanticPressSelection {
       }, readChildren: { node in
         guard let children = node.accessibilityChildren() else { return nil }
         guard children.count <= 1024 else { throw FBAXPressError.rejected("Semantic target edge limit") }
-        return try children.map { child in
+        return FBAXBoundApplication.live(try children.map { child -> AXPMacPlatformElement in
           guard let typed = child as? AXPMacPlatformElement else {
             throw FBAXPressError.rejected("Unsupported semantic target child")
           }
           return typed
-        }
+        }) { $0.axNativeIdentity() }
       })
     guard let role = FBAXSemanticPressRole(axRole: native.axRole()) else {
       throw FBAXPressError.rejected("Semantic target is not a native CheckBox or Button")

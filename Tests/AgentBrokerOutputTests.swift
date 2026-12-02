@@ -136,6 +136,34 @@ struct AgentBrokerOutputTests {
         #expect(buttonText.isDisjoint(with: refs))
     }
 
+    @Test("A capture in split view names both halves, and none without one")
+    func captureNamesSplitViewHalves() throws {
+        let button = fixture(type: "Button", id: "button.primary", label: "Press", children: [])
+        let (snapshot, context) = try makeSnapshot([button])
+        var capture = snapshot.capture(id: UUID(), sequence: 1, udid: "fixture",
+            request: AgentModeRequest(kind: .describe), applicationPID: 1234,
+            context: context, unchanged: false, expiresIn: 60)
+        func projected() throws -> CLIOutputValue? {
+            let canonical = try JSONDecoder().decode(CLIOutputValue.self, from: JSONEncoder().encode(capture))
+            let result = CLIOutputValue.object(["schema": .string("axe.output.agent-result"),
+                "schemaVersion": .string("1"), "didError": .bool(false),
+                "data": .object(["capture": canonical])])
+            return try AgentOutputProjection.project(result, view: .reading)["data"]?["capture"]
+        }
+        #expect(try projected()?["splitView"] == nil)
+        // A read that found no split view, or half of one, says nothing.
+        #expect(AgentModeSplitView([]) == nil)
+        #expect(AgentModeSplitView([.init(pid: 1234, name: "Notes")]) == nil)
+        capture.splitView = AgentModeSplitView([.init(pid: 1234, name: "Notes"), .init(pid: 77, name: nil, home: true)])
+        let split = try #require(try projected()?["splitView"])
+        #expect(split["left"]?["pid"]?.scalarText == "1234")
+        #expect(split["left"]?["name"]?.stringValue == "Notes")
+        #expect(split["left"]?["home"] == nil)
+        #expect(split["right"]?["pid"]?.scalarText == "77")
+        #expect(split["right"]?["home"]?.scalarText == "true")
+        #expect(split["right"]?["name"] == nil)
+    }
+
     @Test("The first page previews at most four cached scroll refs without changing its rows")
     func cachedScrollPreviewKeepsCanonicalPages() throws {
         let buttons = (1...70).map { fixture(type: "Button", id: "button.\($0)", label: "Button \($0)") }

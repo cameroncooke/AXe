@@ -56,7 +56,18 @@ final class SelectedHIDOwner {
 
     /// The owner decides success: a result that misses its contract returns as a failure.
     func perform(_ incoming: SelectedHIDRequest, batchTap: (any AgentOwnedTapAdmission)? = nil) async -> SelectedHIDResponse {
-        SelectedHIDContract.checked(await performRequest(incoming, batchTap: batchTap), for: incoming)
+        guard incoming.ax != nil || incoming.keyboard != nil || incoming.agentAdmission != nil else {
+            return SelectedHIDContract.checked(await performRequest(incoming, batchTap: batchTap), for: incoming)
+        }
+        // A read or input that names its application keeps to it for the whole call, in either half of
+        // an iPhone Duo's split view; one that names none keeps to the app that is frontmost at its start.
+        let pid = incoming.agentAdmission?.expectedPID ?? incoming.ax?.expectedPID ?? incoming.keyboard?.expectedPID
+        let bound = FBAXBoundApplication(pid: pid)
+        var response = await FBAXBoundApplication.$current.withValue(bound) {
+            SelectedHIDContract.checked(await performRequest(incoming, batchTap: batchTap), for: incoming)
+        }
+        response.splitView = bound.splitView?.map(SelectedSplitViewHalf.init)
+        return response
     }
 
     private func performRequest(_ incoming: SelectedHIDRequest,

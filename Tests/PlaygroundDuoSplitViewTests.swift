@@ -80,6 +80,55 @@ struct SplitViewSession {
         try #require(roots.lazy.compactMap { UIStateParser.findElement(in: $0, withIdentifier: identifier) }.first,
             "No element \(identifier) in the tree.")
     }
+
+    /// One agent command's reply in the compact form an agent reads.
+    func agent(_ arguments: [String], allowFailure: Bool = false) async throws -> AgentReply {
+        let output = try await app.run(arguments + ["--agent", "--view", "reading"], allowFailure: allowFailure)
+        let line = output.output.split(separator: "\n").last { $0.hasPrefix("{") } ?? ""
+        let reply = try JSONDecoder().decode(AgentReply.self, from: Data(line.utf8))
+        if !allowFailure { try #require(!reply.didError, "\(arguments) failed: \(reply.error?.code ?? output.output)") }
+        return reply
+    }
+
+    /// A capture of the app that is frontmost, or of the one with this process.
+    func capture(pid: Int32? = nil) async throws -> AgentReply.Capture {
+        try #require(try await agent(["describe-ui"] + (pid.map { ["--expected-pid", String($0)] } ?? [])).data.capture)
+    }
+}
+
+/// The compact reply of an agent command, as far as the split-view checks read it.
+struct AgentReply: Decodable {
+    struct Half: Decodable, Equatable {
+        let pid: Int32
+        let name: String?
+        let home: Bool?
+    }
+    struct SplitView: Decodable, Equatable {
+        let left: Half
+        let right: Half
+    }
+    struct Capture: Decodable {
+        let snapshotID: String
+        let pid: Int32
+        let rows: [String]
+        let splitView: SplitView?
+
+        /// The ref of the row with this label, and with this action when one is named.
+        func ref(_ label: String, action: String? = nil) throws -> String {
+            for row in rows {
+                let fields = row.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                guard fields.count >= 4, fields[3] == label else { continue }
+                if let action, !fields[1].split(separator: ",").map(String.init).contains(action) { continue }
+                return fields[0]
+            }
+            throw TestError.unexpectedState("No row labelled \(label) in \(rows.count) rows.")
+        }
+    }
+    struct Payload: Decodable { let capture: Capture? }
+    struct Failure: Decodable { let code: String }
+    let didError: Bool
+    let data: Payload
+    let error: Failure?
 }
 
 /// Split view on the Duo's inner screen: the command, the read of both apps, and input in each half.
@@ -245,6 +294,83 @@ struct PlaygroundDuoSplitViewTests {
                 #expect(refused.exitCode != 0 && refused.output.contains("rejectedBeforeInput"))
                 #expect(try documents.read().slider == before.slider)
             }
+
+            let after = try await session.splitView(["full", side])
+            #expect(!after.split)
+        }
+    }
+
+    @Test("Agent mode reads and acts on the app in each half", arguments: ["left", "right"])
+    func agent(side: String) async throws {
+        try await withDuoPlaygroundScreen(pose: .open, rotation: 90) {
+            let session = try SplitViewSession()
+            let pid = try await session.app.open("duo-controls", readyID: "feature.tap")
+            try await session.leaveSplitView()
+            _ = try await session.splitView([side])
+
+            // With the home screen in the other half the app is frontmost wherever it is, and the capture
+            // says which half holds what.
+            let alone = try await session.capture()
+            #expect(alone.pid == pid)
+            let halves = try #require(alone.splitView)
+            let (own, other) = side == "left" ? (halves.left, halves.right) : (halves.right, halves.left)
+            #expect(own == .init(pid: pid, name: SplitViewSession.playground, home: nil))
+            #expect(other.home == true && other.name == nil)
+
+            try await session.launch("com.apple.Preferences")
+            _ = try await session.bothApplications()
+            // A capture that names no app holds the left half's; either half's app is read by its process.
+            let unnamed = try await session.capture()
+            let split = try #require(unnamed.splitView)
+            #expect(split.left.name == (side == "left" ? SplitViewSession.playground : SplitViewSession.settings))
+            #expect(split.right.name == (side == "left" ? SplitViewSession.settings : SplitViewSession.playground))
+            #expect(unnamed.pid == split.left.pid)
+            let settingsPID = side == "left" ? split.right.pid : split.left.pid
+            let settings = try await session.capture(pid: settingsPID)
+            #expect(settings.pid == settingsPID && settings.splitView == split)
+            #expect(settings.rows.count > 5 && !settings.rows.contains { $0.contains("|Tap counter|") })
+
+            let documents = try await PlaygroundDocumentReader<PlaygroundControlsDocument>(
+                udid: session.app.udid, pid: pid, fileName: "state.json")
+            let owner = ["--expected-pid", String(pid)]
+            /// An agent action on the row with this label, from a capture made now, proved by the app's record.
+            func check(_ name: String, _ command: [String], on label: String?, action: String? = nil,
+                       _ passed: @escaping (PlaygroundControlsDocument, PlaygroundControlsDocument) -> Bool) async throws {
+                let before = try documents.read()
+                var arguments = command + owner
+                if let label {
+                    let shot = try await session.capture(pid: pid)
+                    #expect(shot.pid == pid)
+                    arguments += ["--snapshot-id", shot.snapshotID, "--ref", try shot.ref(label, action: action)]
+                }
+                _ = try await session.agent(arguments)
+                _ = try await documents.waitFor("agent \(name) in the \(side) half") { passed(before, $0) && $0.activeWindowTouches == 0 }
+            }
+            try await check("tap --ref", ["tap"], on: "Tap counter") { $1.count("tap") == $0.count("tap") + 1 }
+            try await check("tap --id", ["tap", "--id", "feature.tap"], on: nil) { $1.count("tap") == $0.count("tap") + 1 }
+            try await check("tap --ref on a switch", ["tap"], on: "Switch control", action: "tap") { $1.switchOn != $0.switchOn }
+            try await check("tap --semantic-press", ["tap", "--semantic-press", "--id", "feature.switch"], on: nil) { $1.switchOn != $0.switchOn }
+            try await check("swipe --ref", ["swipe", "--direction", "up", "--distance", "0.3"], on: "feature.mainScroll", action: "swipe") {
+                $1.pageOffsetY > $0.pageOffsetY + 20
+            }
+            try await check("touch --ref", ["touch", "--down", "--up", "--delay", "0.7"], on: "Gesture pad") {
+                $1.count("longPress") == $0.count("longPress") + 1
+            }
+            try await check("gesture pinch --ref", ["gesture", "pinch", "--radius", "24", "--scale", "1.5"], on: "Gesture pad") {
+                $1.pinchScale > 1.2 && $1.pinchScale != $0.pinchScale
+            }
+            try await check("show the text field", ["tap"], on: "Show text") { _, _ in true }
+            try await check("type --focus --ref", ["type", "Duo agent 27", "--focus"], on: "Text entry", action: "tap") {
+                $1.text == "Duo agent 27"
+            }
+            try await check("key --ref", ["key", "42"], on: "Text entry", action: "typeText") { $1.text == "Duo agent 2" }
+            try await check("dismiss the keyboard", ["tap"], on: "Dismiss keyboard") { !$1.textFocused }
+
+            // A process that is in neither half is refused, and nothing is sent.
+            let before = try documents.read()
+            let stranger = try await session.agent(["tap", "--id", "feature.tap", "--expected-pid", String(pid + 1)], allowFailure: true)
+            #expect(stranger.didError)
+            #expect(try documents.read().count("tap") == before.count("tap"))
 
             let after = try await session.splitView(["full", side])
             #expect(!after.split)

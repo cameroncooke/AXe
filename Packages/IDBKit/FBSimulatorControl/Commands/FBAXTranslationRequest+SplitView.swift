@@ -62,6 +62,96 @@ extension FBAXTranslationRequest {
       })
   }
 
+  /// Whether this request reads a panel of a device with two, which is where split view is.
+  private var readsFoldingDevice: Bool {
+    guard pointDisplayID != 0, let device else { return false }
+    return FBAXIntegratedPanelCatalog.panels(for: device).count >= 2
+  }
+
+  /// Whether this request's display can show split view: a landscape panel of a device with two.
+  private var displayCanSplit: Bool {
+    guard let displayContext, displayContext.logicalSize.width > displayContext.logicalSize.height else { return false }
+    return readsFoldingDevice
+  }
+
+  /// What a request for the frontmost application answers with under a bound operation (see
+  /// `FBAXBoundApplication`): the bound application when split view shows it, in either half, and
+  /// otherwise the frontmost one, which the caller then finds is not the process it wanted. The half
+  /// the bound application is in is recorded for its frames.
+  ///
+  /// Measured on the iPhone Duo simulator (iOS 27.3): the frontmost application is the left half's app,
+  /// and the right half's when the left shows the home screen. Whose half is whose comes from a lookup
+  /// in the middle of each; when that settles nothing, a keyboard or another process being there, the
+  /// frontmost application has the left half unless the home screen does.
+  func boundApplication(for frontmost: AXPTranslationObject?, translator: AXPTranslator) -> AXPTranslationObject? {
+    guard let binding = FBAXBoundApplication.current, let frontmost, frontmost.pid > 0 else { return frontmost }
+    let bound = binding.bind(frontmost: frontmost.pid)
+    guard displayCanSplit, let displayContext,
+          let panes = try? splitViewPanes(translator: translator,
+                                          bounds: CGRect(origin: .zero, size: displayContext.logicalSize)) else {
+      binding.place(at: .zero, display: displayContext?.logicalSize ?? .zero, applications: [])
+      // An app keeps the window it had in split view after split view has ended, and when the screen turns.
+      if readsFoldingDevice, bound == frontmost.pid { leaveOutStaleWindows(of: frontmost, binding: binding, translator: translator) }
+      return frontmost
+    }
+    let springBoard = panes.springBoard.pid
+    let others = splitViewObjects(attribute: 63, parameter: FBAXSplitView.onScreenApplicationsAttribute,
+                                  of: panes.springBoard, translator: translator)
+      .filter { $0.isApplicationElement && $0.pid != springBoard && $0.pid != frontmost.pid }
+    func owner(_ pane: CGRect) -> Int32? {
+      (try? splitViewHit(CGPoint(x: pane.midX, y: pane.midY), translator: translator))??.pid
+    }
+    // Each half holds an app or the home screen, which is SpringBoard's.
+    let home = panes.springBoard
+    let placed = FBAXSplitView.halves(frontmost: frontmost.pid, other: others.first?.pid, springBoard: springBoard,
+                                      inLeading: owner(panes.leading), inTrailing: owner(panes.trailing))
+    let apps = [frontmost] + others.prefix(1)
+    let leading = apps.first { $0.pid == placed.leading }, trailing = apps.first { $0.pid == placed.trailing }
+    func half(_ object: AXPTranslationObject?, _ pane: CGRect, isLeading: Bool) -> FBAXBoundApplication.OnScreen {
+      let shown = object ?? home
+      // SpringBoard's own name is a single space.
+      let name = binding.name(of: shown.pid) {
+        let label = splitViewElement(shown, translator: translator)?.axLabel()?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return label?.isEmpty == false ? label : nil
+      }
+      return .init(pid: shown.pid, pane: pane, isLeading: isLeading, name: name, isHomeScreen: object == nil)
+    }
+    let applications = [half(leading, panes.leading, isLeading: true), half(trailing, panes.trailing, isLeading: false)]
+    // The home screen's elements are SpringBoard's and are already where they are on the display.
+    let shown = [leading, trailing].compactMap { $0 } + (applications.contains(where: \.isHomeScreen) ? [home] : [])
+    let target = shown.first { $0.pid == bound }
+    let origin = target.flatMap { target in applications.first { $0.pid == target.pid && !$0.isHomeScreen } }?.pane.origin ?? .zero
+    binding.place(at: origin, display: displayContext.logicalSize, applications: applications)
+    if let target, target.pid != springBoard { leaveOutStaleWindows(of: target, binding: binding, translator: translator) }
+    return target ?? frontmost
+  }
+
+  /// Once in a bound operation, finds the windows the bound application keeps from before split view
+  /// moved it (see `droppingUnreachableWindows`), which every later read of its children then leaves
+  /// out. An operation that walks the app's elements for a control would otherwise find it twice.
+  private func leaveOutStaleWindows(of application: AXPTranslationObject, binding: FBAXBoundApplication,
+                                    translator: AXPTranslator) {
+    guard binding.beginWindowCheck(), let root = splitViewElement(application, translator: translator) else { return }
+    let windows = root.axChildren()
+    guard windows.count >= 2 else { return }
+    // A window counts once it holds ten elements; counting stops there.
+    func count(_ element: FBAXPlatformElement, into total: inout Int) {
+      guard total < 10 else { return }
+      total += 1
+      element.axSetBridgeDelegateToken(token)
+      for child in element.axChildren() { count(child, into: &total) }
+    }
+    let sizeable = Set(windows.indices.filter { index in
+      var total = 0
+      count(windows[index], into: &total)
+      return total >= 10
+    })
+    // The bound application's frames are already places on the display.
+    guard sizeable.count >= 2,
+          let stale = try? unreachableWindows(windows, sizeable: sizeable, offsets: [.zero], translator: translator) else { return }
+    binding.leaveOut(windows: Set(stale.compactMap { windows[$0].axNativeIdentity() }))
+  }
+
   /// A point read's element moved to where its pane is. `point` is the interface point that was read.
   func movingToSplitViewPane(_ elements: Any, at point: CGPoint, bounds: CGRect, translator: AXPTranslator) throws -> Any {
     guard let panes = try splitViewPanes(translator: translator, bounds: bounds),
@@ -195,6 +285,16 @@ extension FBAXTranslationRequest {
     application.axSetBridgeDelegateToken(token)
     let windows = application.axChildren()
     guard windows.count == children.count else { return tree }
+    let dropped = try unreachableWindows(windows, sizeable: sizeable, offsets: offsets, translator: translator)
+    guard !dropped.isEmpty else { return tree }
+    root["children"] = children.indices.filter { !dropped.contains($0) }.map { children[$0] }
+    return [root]
+  }
+
+  /// Which of an application's windows, of those with some size, nothing on screen belongs to. None
+  /// unless another was confirmed (see `droppingUnreachableWindows`).
+  private func unreachableWindows(_ windows: [FBAXPlatformElement], sizeable: Set<Int>, offsets: [CGPoint],
+                                  translator: AXPTranslator) throws -> Set<Int> {
     let transform = displayContext.flatMap(FBAXPanelFrameTransform.init(context:))
     var live: Set<Int> = []
     for index in sizeable.sorted() {
@@ -230,10 +330,7 @@ extension FBAXTranslationRequest {
     // A window is left out only when another of the app's windows was confirmed. An old scene's window
     // keeps the size it had, which need not be the live one's: after split view ends the live window
     // has the whole screen and the old ones are still half as wide.
-    let dropped = live.isEmpty ? [] : sizeable.subtracting(live)
-    guard !dropped.isEmpty else { return tree }
-    root["children"] = children.indices.filter { !dropped.contains($0) }.map { children[$0] }
-    return [root]
+    return live.isEmpty ? [] : sizeable.subtracting(live)
   }
 
   /// SpringBoard's application element, reached from the status bar, which is SpringBoard's. The clock

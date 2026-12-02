@@ -1,4 +1,5 @@
 import ArgumentParser
+import FBSimulatorControl
 import Foundation
 import Testing
 @testable import AXe
@@ -214,3 +215,45 @@ struct SplitViewPadTests {
     }
 }
 
+
+@Suite("Split view halves for a bound application")
+struct SplitViewBoundApplicationTests {
+    private static let display = CGSize(width: 951, height: 669)
+    private static let right = CGPoint(x: 482, y: 0)
+
+    @Test("The frontmost application has the left half, and the right when the home screen has the left")
+    func halves() {
+        // Measured on the iPhone Duo simulator: Playground 57759, Settings 57789, SpringBoard 57439.
+        let (app, other, home): (Int32, Int32, Int32) = (57759, 57789, 57439)
+        func halves(_ other: Int32?, _ leading: Int32?, _ trailing: Int32?) -> [Int32?] {
+            let found = FBAXSplitView.halves(frontmost: app, other: other, springBoard: home, inLeading: leading, inTrailing: trailing)
+            return [found.leading, found.trailing]
+        }
+        #expect(halves(other, app, other) == [app, other])
+        // The home screen in a half: that half is nobody's.
+        #expect(halves(nil, app, home) == [app, nil])
+        #expect(halves(nil, home, app) == [nil, app])
+        // A keyboard or a web page's process in the middle of a half settles nothing.
+        #expect(halves(other, 999, other) == [app, other])
+        #expect(halves(other, nil, nil) == [app, other])
+        #expect(halves(nil, home, 999) == [nil, app])
+        // The frontmost application found in the right half only is there, whatever the other half holds.
+        #expect(halves(other, other, app) == [other, app])
+        // Both halves showing the home screen hold no app.
+        let none = FBAXSplitView.halves(frontmost: home, other: nil, springBoard: home, inLeading: home, inTrailing: home)
+        #expect(none.leading == nil && none.trailing == nil)
+    }
+
+    @Test("A right-half frame moves to the half's corner; the app's own frame and an empty one stay")
+    func placed() {
+        let frame = CGRect(x: 20, y: 100, width: 200, height: 44)
+        #expect(FBAXSplitView.placed(frame, inHalfAt: Self.right, display: Self.display) == CGRect(x: 502, y: 100, width: 200, height: 44))
+        #expect(FBAXSplitView.placed(frame, inHalfAt: .zero, display: Self.display) == frame)
+        let application = CGRect(origin: .zero, size: Self.display)
+        #expect(FBAXSplitView.placed(application, inHalfAt: Self.right, display: Self.display) == application)
+        #expect(FBAXSplitView.placed(.zero, inHalfAt: Self.right, display: Self.display) == .zero)
+        // A window that fills its half is not the application's frame.
+        let window = CGRect(x: 0, y: 0, width: 469, height: 669)
+        #expect(FBAXSplitView.placed(window, inHalfAt: Self.right, display: Self.display).minX == 482)
+    }
+}

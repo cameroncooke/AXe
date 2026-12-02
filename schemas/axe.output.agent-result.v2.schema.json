@@ -62,6 +62,24 @@
         "requiresRefresh": { "const": true }
       }
     },
+    "splitView": {
+      "description": "Present while an iPhone Duo's inner screen is split: the two halves. The capture holds the half whose pid is the capture's own; pass the other half's pid as --expected-pid to capture that one.",
+      "type": "object",
+      "required": ["left", "right"],
+      "properties": {
+        "left": { "$ref": "#/$defs/splitViewHalf" },
+        "right": { "$ref": "#/$defs/splitViewHalf" }
+      }
+    },
+    "splitViewHalf": {
+      "type": "object",
+      "required": ["pid"],
+      "properties": {
+        "pid": { "type": "integer", "minimum": 1 },
+        "name": { "description": "The app's name. Absent for the home screen.", "type": "string" },
+        "home": { "description": "Present when the half shows the home screen; pid is then SpringBoard's.", "const": true }
+      }
+    },
     "screen": {
       "description": "[screenID, logicalWidth, logicalHeight, rotationDegrees] of the selected display.",
       "type": "array",
@@ -106,6 +124,7 @@
           "description": "Present when keyboard evidence shows a likely visible keyboard. Absence does not prove the keyboard is hidden.",
           "const": "likelyVisible"
         },
+        "splitView": { "$ref": "#/$defs/splitView" },
         "rows": {
           "type": "array",
           "items": { "$ref": "#/$defs/row" }

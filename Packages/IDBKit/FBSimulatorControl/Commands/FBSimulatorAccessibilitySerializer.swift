@@ -405,8 +405,12 @@ struct FBAXElementAttributes {
     return (value as? NSNumber)?.boolValue ?? read()
   }
 
-  func rawFrame() -> NSRect { (batch?["AXFrame"] as? NSValue)?.rectValue ?? element.axFrame() }
-  func frame() -> NSRect { frameTransform.map { $0.logicalFrame(rawFrame()) } ?? rawFrame() }
+  /// The frame as the guest reported it.
+  func rawFrame() -> NSRect { (batch?["AXFrame"] as? NSValue)?.rectValue ?? element.axReportedFrame() }
+  /// The frame on the display: oriented, and under a bound operation moved to the application's half.
+  func frame() -> NSRect {
+    FBAXBoundApplication.placed(frameTransform.map { $0.logicalFrame(rawFrame()) } ?? rawFrame(), pid: element.axTranslationPid)
+  }
   func role() -> String? { string("AXRole") { element.axRole() } }
   func label() -> String? { string("AXDescription") { element.axLabel() } }
   func value() -> Any? {
@@ -435,13 +439,14 @@ struct FBAXElementAttributes {
 
   func children() -> [FBAXPlatformElement] {
     guard let raw = batch?["AXChildren"] as? [Any] else { return element.axChildren() }
-    return raw.compactMap { $0 as? FBAXPlatformElement }
+    return FBAXBoundApplication.live(raw.compactMap { $0 as? FBAXPlatformElement }) { $0.axNativeIdentity() }
   }
 
   /// The batched answer lists a leaf's children as an empty array, as the individual read does.
   func nativeIdentityChildren() -> FBAXNativeIdentityChildren {
     guard let raw = batch?["AXChildren"] as? [Any] else { return element.axNativeIdentityChildren() }
     let elements = raw.compactMap { $0 as? FBAXPlatformElement }
-    return .init(elements: elements, reason: elements.count == raw.count ? nil : "unsupportedChildType")
+    return .init(elements: FBAXBoundApplication.live(elements) { $0.axNativeIdentity() },
+                 reason: elements.count == raw.count ? nil : "unsupportedChildType")
   }
 }
