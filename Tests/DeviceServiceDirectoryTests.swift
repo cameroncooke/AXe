@@ -150,3 +150,22 @@ struct DeviceServicePortStoreTests {
         #expect(store.port(udid: "00008103-000000000000801E", tunnel: try DeviceTunnelAddress("fd77:197:3d4d::1")) == nil)
     }
 }
+
+@Suite("Devices known to have one built-in display")
+struct DeviceSingleDisplayStoreTests {
+    @Test("A device is remembered once it has reported one built-in display, whatever its identifier's case")
+    func remembers() throws {
+        let store = DeviceSingleDisplayStore(fileURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("axe-display-store-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("device-single-display.json"))
+        defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
+        #expect(!store.contains("00008140-000415942291401C"))
+        try store.remember("00008140-000415942291401c")
+        try store.remember("00008140-000415942291401C")
+        #expect(store.contains("00008140-000415942291401C"))
+        // An iPhone Duo is never saved, so it is asked for its active display every time.
+        #expect(!store.contains("00008160-001844641E280036"))
+        let saved = try JSONDecoder().decode([String].self, from: Data(contentsOf: store.fileURL))
+        #expect(saved == ["00008140-000415942291401C"])
+    }
+}

@@ -158,10 +158,14 @@ struct Screenshot: AsyncParsableCommand {
         }
         // A device with several built-in displays (an iPhone Duo) must be asked for the active one by ID.
         // Other devices are asked for their default display, as before, even if the display read fails.
+        // A device that has once reported a single built-in display is not asked again.
+        let singleDisplay = DeviceSingleDisplayStore.shared
         func activeDisplay() async throws -> String? {
             do {
-                return try await directory.readDisplay(deviceIdentifier: inspection.device.identifier,
+                let display = try await directory.readDisplay(deviceIdentifier: inspection.device.identifier,
                     coreDeviceVersion: coreDeviceVersion, timeout: 8).screenshotDisplayUniqueID
+                if display == nil { try? singleDisplay.remember(inspection.device.identifier) }
+                return display
             } catch let failure as CLIOutputFailure {
                 throw failure
             } catch {
@@ -169,7 +173,7 @@ struct Screenshot: AsyncParsableCommand {
                 return nil
             }
         }
-        let display = try await activeDisplay()
+        let display = singleDisplay.contains(inspection.device.identifier) ? nil : try await activeDisplay()
         let screenshotData = try await directory.captureScreenshot(displayUniqueID: display,
             deviceIdentifier: inspection.device.identifier, coreDeviceVersion: coreDeviceVersion
         )
