@@ -30,8 +30,10 @@ enum PlaygroundMediaProcess {
             let executable = try #require(child.executable)
             let arguments = try #require(child.arguments)
             try #require(URL(fileURLWithPath: executable).lastPathComponent == "simctl")
-            try #require(arguments.count >= 6 && arguments[1] == "io" && arguments[3] == "screenshot")
-            try #require(arguments[4].hasPrefix("--display=") && arguments[5].hasSuffix("/capture.png"))
+            // AXe names the simulator's device set ahead of the subcommand: simctl --set <path> io ...
+            let io = Array(arguments.count > 2 && arguments[1] == "--set" ? arguments.dropFirst(3) : arguments.dropFirst(1))
+            try #require(io.count >= 5 && io[0] == "io" && io[2] == "screenshot")
+            try #require(io[3].hasPrefix("--display=") && io[4].hasSuffix("/capture.png"))
         }
         return receipt
     }

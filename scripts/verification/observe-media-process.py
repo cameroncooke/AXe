@@ -297,9 +297,11 @@ def main():
                         continue
                     row.update(detailed)
                     argv = row.get("arguments", [])
+                    # AXe names the simulator's device set ahead of the subcommand: simctl --set <path> io ...
+                    io = argv[3:] if argv[1:2] == ["--set"] else argv[1:]
                     capture = Path(row.get("executable", "")).name == "simctl" and (
-                        len(argv) >= 6 and argv[1] == "io" and argv[2] == udid and argv[3] == "screenshot"
-                        and argv[4].startswith("--display=") and argv[5].endswith("/capture.png"))
+                        len(io) >= 5 and io[0] == "io" and io[1] == udid and io[2] == "screenshot"
+                        and io[3].startswith("--display=") and io[4].endswith("/capture.png"))
                     if capture:
                         if cli_exit is not None or not live_root():
                             raise RuntimeError("CLI exited before the target child could be signalled")
