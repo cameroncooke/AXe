@@ -167,10 +167,16 @@ def plain():
         check('gesture scroll-down --inside-label (pad)', lambda: axe('gesture', 'scroll-down', '--inside-label', 'Gesture pad', '--distance', '0.8'),
               lambda b, a: count('pan')(b, a) and a['panY'] > 40 and abs(a['panX']) <= 3)
     else:
+        # In a tall iPad window the whole page fits and cannot scroll: there the stroke itself is judged,
+        # by the app's record of where the finger went down and came up.
+        def stroke(b, a, up):
+            moved = a['windowLastY'] - a['windowFirstY']
+            return (len(a['windowTouchTrace']) > len(b['windowTouchTrace']) and abs(a['windowLastX'] - a['windowFirstX']) <= 3
+                    and (moved < -60 if up else moved > 60))
         check('gesture scroll-up --inside (page)', lambda: axe('gesture', 'scroll-up', '--inside-id', 'feature.mainScroll', '--distance', '0.2'),
-              lambda b, a: a['pageOffsetY'] > b['pageOffsetY'] + 20)
+              lambda b, a: a['pageOffsetY'] > b['pageOffsetY'] + 20 or stroke(b, a, True))
         check('gesture scroll-down --inside (page)', lambda: axe('gesture', 'scroll-down', '--inside-id', 'feature.mainScroll', '--distance', '0.2'),
-              lambda b, a: a['pageOffsetY'] < b['pageOffsetY'] - 20)
+              lambda b, a: a['pageOffsetY'] < b['pageOffsetY'] - 20 or stroke(b, a, False))
     quiet(lambda: axe('tap', '--id', 'feature.showList')); time.sleep(.8)
     if not options.device:
         check('gesture scroll-up --inside-id (list)', lambda: axe('gesture', 'scroll-up', '--inside-id', 'feature.list', '--distance', '0.5'),

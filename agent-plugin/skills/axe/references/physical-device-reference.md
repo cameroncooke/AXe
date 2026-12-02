@@ -34,7 +34,7 @@ axe tap --udid "$DEVICE_UDID" --semantic-press --id "$CHECKBOX_ID"
 - `--semantic-press`: exact ID of a visible native checkbox. AXe checks the native reply and the changed Boolean, then prints `Switch <id>: off -> on`; JSON `{identifier, before, after}`; `--verbose` prints the full receipt. Uncertain outcome: read the screen before any more input.
 - Coordinate taps, swipes, drags, draws, gestures, touch, rotation, typing, key commands, `slider`, buttons, batches, `displays` and `settings` (except status bar overrides) use the same hardware UDID.
 - The tree is the app's accessibility elements only, and only those on screen: no scroll views or groups (20 elements where a simulator lists 316). A container's ID names nothing. `gesture scroll-up --inside-id` takes one of those elements, or `--inside-label "<App name>"` for the app's whole area.
-- `slider --id <id> --value <0-100>` drags the knob with one held finger and reads the value back after each move; it takes 4 to 10 s and lands within 1 % of the range.
+- `slider --id <id> --value <0-100>` drags the knob with one held finger and reads the value back after each move; it takes 4 to 19 s and lands within 0.5 % of the range, or within 1.5 points of finger travel on a short slider where that is more (2.5 % on a slider 60 points long).
 - `type`: focus the field first. Up to 256 UTF-8 bytes per command, US key layout; other characters fail with `invalidArguments`.
 - Standalone `touch` needs both `--down` and `--up`. A batch can hold a contact across steps and releases it on exit.
 - Lock button needs `--allow-lock`, and a person to unlock the device again. A batch refuses input after its own lock step and re-checks the lock after a quiet gap of 25 s or more.
@@ -52,7 +52,7 @@ Same commands, refs, refusal codes and replies as on a simulator ([agent-referen
 
 - Slow reads. A capture takes about 3.5 s and an action 5 to 7 s, because the device takes 1.3 to 2.1 s to send its tree and an action reads before and after its input. Batch steps you are sure of.
 - One scroll area per app. The device's tree has no scroll views, so the capture has a single `swipe` row covering the app's elements. `swipe --ref` on it scrolls whatever is under its middle.
-- Refs follow the element's type, ID and label, plus the text in its row, not its place: a ref's control is found again after a scroll, and a list's identical buttons keep their own rows. Controls that are identical even so are told apart by their frames; capture again before acting on one after anything moved.
+- Refs follow the element's type, ID and label, plus the text in its row, not its place: a ref's control is found again after a scroll, and a list's identical buttons keep their own rows. A control whose row text changed (a stepper beside its count) has a new ref after the change: use the capture the action returned. Controls that are identical even with their row text are told apart by place and end with any change of text on screen.
 - Only what is on screen is listed. Scroll, then capture again, to reach the rest.
 - `--web` is refused (`unsupportedOnDevice`); take a screenshot to read a page.
 - `fieldNotFocused`: the field lost the keyboard's focus before or during typing. Tap the field, then type from that reply's capture.
