@@ -99,6 +99,7 @@ final class SelectedSliderValueOperation {
     private var finalValue: Double?
     private var nativeTarget: Double?
     private var domain: FBSimulatorSliderDomain?
+    private var tolerance: Double?
     private(set) var requiresExternalRecovery = false
 
     init(simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation,
@@ -141,7 +142,7 @@ final class SelectedSliderValueOperation {
             reason: failure.map { String($0.prefix(1024)) },
             delivery: delivery,
             requestedPercent: percent, initialValue: initialValue, finalValue: finalValue, nativeTarget: nativeTarget,
-            domainMinimum: domain?.minimum, domainMaximum: domain?.maximum, tolerance: domain?.tolerance,
+            domainMinimum: domain?.minimum, domainMaximum: domain?.maximum, tolerance: tolerance ?? domain?.tolerance,
             moves: moveCount, pickupReadPhases: pickupHelper?.readPhases ?? 0,
             elapsedSeconds: ProcessInfo.processInfo.systemUptime - started,
             nativeReadDiagnostic: failure == nil ? nil : readDiagnostics.failureSnapshot())
@@ -188,11 +189,16 @@ final class SelectedSliderValueOperation {
         self.initialValue = initialValue
         let requested = try domain.nativeValue(percent: percent)
         nativeTarget = requested
+        let scale = CGFloat(observation.displayContext.scale)
         guard initial.node.enabled == true, initial.node.hidden == false,
-              let frame = initial.node.frame, frame.width > frame.height else {
+              let reported = initial.node.frame, reported.width > reported.height else {
             throw SliderValueFailure.rejected("Slider value requires an enabled visible horizontal Slider")
         }
-        if abs(initialValue - requested) <= domain.tolerance {
+        // The contact's points are on the pixel grid; so are the frame's edges once rounding is taken out.
+        let frame = SliderPixelGrid.snapped(reported, scale: scale)
+        let tolerance = SliderPixelGrid.tolerance(domain: domain, width: frame.width, scale: scale)
+        self.tolerance = tolerance
+        if abs(initialValue - requested) <= tolerance {
             let final = try await readNative(reader, phase: "alreadyAtValueFinal", deadline: deadline, final: true)
             try final.requireSameTarget(as: initial, includeValue: true)
             finalValue = try final.requireValue()
@@ -243,23 +249,23 @@ final class SelectedSliderValueOperation {
         let pickupPoint = currentPoint
         try await PhaseTimer.measure("slider.engage") {
             try await engage(token: token, frame: frame, initial: initial,
-                target: (requested, domain.tolerance), direction: direction, pointsPerValue: pointsPerValue)
+                target: (requested, tolerance), direction: direction, pointsPerValue: pointsPerValue)
         }
         // Fast reads can only end engagement. The settled value then measures the lead; unless it
         // is already the target, which permits only the release, it is a full admission of the
         // screen and target that the first path is planned from.
         let engaged = try await PhaseTimer.measure("slider.engagedSettle") {
             try await settledValue(initial: initial, released: false, deadline: deadline,
-                target: (requested, domain.tolerance))
+                target: (requested, tolerance))
         }
         let engagedValue = try engaged.requireValue()
         guard (engagedValue - initialValue) * direction > 0,
-              (engagedValue - requested) * direction <= domain.tolerance else {
+              (engagedValue - requested) * direction <= tolerance else {
             throw SliderValueFailure.rejected("Slider value reversed or passed the target while engaging; no replay")
         }
         let lead = abs(currentPoint.x - pickupPoint.x) - CGFloat(abs(engagedValue - initialValue) * pointsPerValue)
         var travel = travelBounds(frame: frame, lead: lead, direction: direction)
-        var reached = abs(engagedValue - requested) <= domain.tolerance
+        var reached = abs(engagedValue - requested) <= tolerance
         var next = currentPoint
         if !reached {
             let initialDistance = 0.5 * trackSpan * (requested - engagedValue) / (domain.maximum - domain.minimum)
@@ -282,7 +288,7 @@ final class SelectedSliderValueOperation {
             try await PhaseTimer.measure("slider.path") { try await movePath(to: destination, token: token, frame: bounds) }
             let sample = try await PhaseTimer.measure("slider.pathSettle") {
                 try await settledValue(initial: initial, released: false, deadline: deadline,
-                    target: (requested, domain.tolerance))
+                    target: (requested, tolerance))
             }
             let value = try sample.requireValue()
             // Each settled sample measures the lead again; the bound follows the latest one.
@@ -312,12 +318,12 @@ final class SelectedSliderValueOperation {
                 continue
             }
             guard (value - previous.value) * direction > 0,
-                  (value - initialValue) * direction >= -domain.tolerance,
-                  (value - requested) * direction <= domain.tolerance else {
+                  (value - initialValue) * direction >= -tolerance,
+                  (value - requested) * direction <= tolerance else {
                 readDiagnostics.recordFeedbackDecision("rejectedProgressCheck")
                 throw SliderValueFailure.rejected("Slider value stalled, reversed or passed the target; no replay")
             }
-            if abs(value - requested) <= domain.tolerance {
+            if abs(value - requested) <= tolerance {
                 readDiagnostics.recordFeedbackDecision("reached")
                 reached = true; break
             }
@@ -374,7 +380,7 @@ final class SelectedSliderValueOperation {
         let releaseBounds = travel
         try await PhaseTimer.measure("slider.release") {
             try await prepareRelease(token: token, frame: releaseBounds, initial: initial,
-                target: (requested, domain.tolerance), direction: direction)
+                target: (requested, tolerance), direction: direction)
         }
         let up = try await PhaseTimer.measure("slider.up") { try await hid.end(token) }
         guard up.outcome == .endedAndDrained, !(await hid.status().hasRetainedContact) else {
@@ -388,8 +394,8 @@ final class SelectedSliderValueOperation {
         }
         try final.requireSameTarget(as: stable, includeValue: false)
         finalValue = try final.requireValue()
-        guard abs(try stable.requireValue() - requested) <= domain.tolerance,
-              abs(try final.requireValue() - requested) <= domain.tolerance else {
+        guard abs(try stable.requireValue() - requested) <= tolerance,
+              abs(try final.requireValue() - requested) <= tolerance else {
             throw SliderValueFailure.rejected("Released Slider value differs from the requested value")
         }
         guard !(await hid.status().hasRetainedContact) else {

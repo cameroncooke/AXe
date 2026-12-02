@@ -222,12 +222,8 @@ struct Slider: AsyncParsableCommand {
         // Numeric endpoints use the verified semantic endpoint route where the owned route is
         // available, as selected and agent modes do. Elsewhere they keep the existing HID drag,
         // so an endpoint never adds a refusal that the drag did not have.
-        // The slider route reads the frontmost application, which in split view is the left one, and
-        // a plain drag does not set a value closely enough to confirm it.
-        guard initialMatch.inFrontmostApplication else {
-            throw CLIError(errorDescription: "The slider is in the right pane of a split view, and slider works in the left pane only. Run `axe split-view swap` first, or drag with coordinates. No input was sent.",
-                code: .rejectedBeforeInput)
-        }
+        // The owned route is bound to the match's application by process, so the slider can be in
+        // either half of split view or in any window on an iPad.
         let ownedDisplay: ActivePanelIdentity?
         if endpoint != nil {
             ownedDisplay = try? await OrdinaryBrokerInput.captureSliderDisplay(
@@ -238,12 +234,15 @@ struct Slider: AsyncParsableCommand {
         } else {
             ownedDisplay = nil
         }
+        // The owned route says how closely it set the value; a short slider has fewer values than 0.07 % apart.
+        var tolerance = Self.valueTolerance
         if let display = ownedDisplay {
             guard let expectedPID = initialMatch.applicationPID, expectedPID > 0 else {
                 throw CLIError(errorDescription: "Slider requires one current frontmost application PID before input.", code: .rejectedBeforeInput)
             }
-            try await performOwnedSlider(endpoint: endpoint, targetNormalized: targetNormalized,
+            let verified = try await performOwnedSlider(endpoint: endpoint, targetNormalized: targetNormalized,
                 display: display, expectedPID: expectedPID, resolvedIdentifier: resolvedIdentifier, logger: logger)
+            tolerance = max(tolerance, verified ?? 0)
         } else {
             let dragPlan = try makeDragPlan(
                 for: initialMatch.element,
@@ -262,6 +261,7 @@ struct Slider: AsyncParsableCommand {
         let observedValue = try await pollObservedSliderValue(
             query: query,
             targetNormalized: targetNormalized,
+            tolerance: tolerance,
             logger: logger
         )
         guard observedValue.isWithinTolerance else {
@@ -273,6 +273,7 @@ struct Slider: AsyncParsableCommand {
     }
 
     /// One owned-route request: a semantic endpoint, or an interior value with native feedback.
+    /// Returns the tolerance the route verified the value to, as a fraction of the range, when it gave one.
     private func performOwnedSlider(
         endpoint: FBSimulatorSliderEndpoint?,
         targetNormalized: Double,
@@ -280,7 +281,7 @@ struct Slider: AsyncParsableCommand {
         expectedPID: Int32,
         resolvedIdentifier: String?,
         logger: AxeLogger
-    ) async throws {
+    ) async throws -> Double? {
         // Keep the raw selector for discovery and polling. Bind native input to its resolved ID.
         let selectorKind: SelectedAXRequest.SelectorKind = resolvedIdentifier != nil || elementID != nil ? .id : .label
         let selectorValue = resolvedIdentifier ?? elementID ?? elementLabel
@@ -312,6 +313,9 @@ struct Slider: AsyncParsableCommand {
         }
     }
 
+        guard let value = response.ax?.sliderValue, let tolerance = value.tolerance,
+              let minimum = value.domainMinimum, let maximum = value.domainMaximum, maximum > minimum else { return nil }
+        return tolerance / (maximum - minimum)
     private func performSliderDrag(_ dragPlan: SliderDragPlan, logger: AxeLogger) async throws {
         let physicalPoints = try await OrientationAwareCoordinates.translateBatch(
             points: [dragPlan.logicalStart, dragPlan.logicalEnd],
@@ -351,6 +355,7 @@ struct Slider: AsyncParsableCommand {
         targetNormalized: Double,
         logger: AxeLogger
     ) async throws -> SliderObservedValue {
+        tolerance: Double,
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(Self.verificationTimeout)
         var lastObservedValue: SliderObservedValue?
@@ -363,7 +368,7 @@ struct Slider: AsyncParsableCommand {
                 match: match,
                 rawValue: rawValue,
                 normalizedValue: normalizedValue,
-                isWithinTolerance: abs(normalizedValue - targetNormalized) <= Self.valueTolerance
+                isWithinTolerance: abs(normalizedValue - targetNormalized) <= tolerance + 1e-9
             )
             if observedValue.isWithinTolerance {
                 try await Task.sleep(for: .seconds(Self.verificationStabilityDelay))
@@ -377,7 +382,7 @@ struct Slider: AsyncParsableCommand {
                     match: stableMatch,
                     rawValue: stableRawValue,
                     normalizedValue: stableNormalizedValue,
-                    isWithinTolerance: abs(stableNormalizedValue - targetNormalized) <= Self.valueTolerance
+                    isWithinTolerance: abs(stableNormalizedValue - targetNormalized) <= tolerance + 1e-9
                 )
                 if stableObservedValue.isWithinTolerance {
                     return stableObservedValue

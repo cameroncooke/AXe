@@ -169,25 +169,31 @@ final class SliderPickupHelper {
               fraction.doubleValue.isFinite, (0...1).contains(fraction.doubleValue) else {
             throw SliderValueFailure.rejected("Raw value cannot form a bounded search candidate")
         }
-        let minimum = try rawPoint("kAXXCAttributeMinScrubberPosition")
-        let maximum = try rawPoint("kAXXCAttributeMaxScrubberPosition")
-        let raw = CGPoint(x: minimum.x + (maximum.x - minimum.x) * CGFloat(fraction.doubleValue),
-            y: minimum.y + (maximum.y - minimum.y) * CGFloat(fraction.doubleValue))
-        guard let frame = before.node.frame, minimum.x < maximum.x, minimum.y == maximum.y,
-              [raw.x, raw.y, minimum.x, maximum.x].allSatisfy({ $0.isFinite }),
-              minimum.x >= frame.minX, maximum.x <= frame.maxX,
-              minimum.y >= frame.minY, minimum.y < frame.maxY else {
-            throw SliderValueFailure.rejected("Slider value input requires contained horizontal scrubber geometry")
-        }
-        // A raw endpoint may equal maxX, which is outside CGRect's half-open bounds. Clamp to the
-        // first and last native pixels inside the frame: the owned path snaps every point to that
-        // pixel grid, so a half-pixel candidate next to maxX would round onto maxX itself.
-        // The candidate is only a search point. It never admits DOWN.
         let scale = CGFloat(observation.displayContext.scale)
         guard scale.isFinite, scale > 0 else { throw SliderValueFailure.rejected("Display pixel scale is invalid") }
-        let low = ceil(frame.minX * scale) / scale
-        let high = (ceil(frame.maxX * scale) - 1) / scale
-        guard scale.isFinite, scale > 0, low <= high else { throw SliderValueFailure.rejected("Slider has no contained pixel search point") }
+        // The frame and the scrubber's ends are compared on the pixel grid the contact moves on.
+        let minimum = SliderPixelGrid.snapped(try rawPoint("kAXXCAttributeMinScrubberPosition"), scale: scale)
+        let maximum = SliderPixelGrid.snapped(try rawPoint("kAXXCAttributeMaxScrubberPosition"), scale: scale)
+        let raw = CGPoint(x: minimum.x + (maximum.x - minimum.x) * CGFloat(fraction.doubleValue),
+            y: minimum.y + (maximum.y - minimum.y) * CGFloat(fraction.doubleValue))
+        let subpixel: CGFloat = 1e-6
+        guard let frame = before.node.frame.map({ SliderPixelGrid.snapped($0, scale: scale) }),
+              minimum.x < maximum.x, minimum.y == maximum.y,
+              [raw.x, raw.y, minimum.x, maximum.x].allSatisfy({ $0.isFinite }),
+              minimum.x >= frame.minX - subpixel, maximum.x <= frame.maxX + subpixel,
+              minimum.y >= frame.minY - subpixel, minimum.y < frame.maxY else {
+            throw SliderValueFailure.rejected("Slider value input requires contained horizontal scrubber geometry")
+        }
+        // A raw endpoint may equal maxX, which is outside CGRect's half-open bounds, and the owned
+        // path snaps every point to the pixel grid, so a half-pixel candidate next to maxX would
+        // round onto maxX itself. Clamp to pixels inside the frame, leaving out the frame's own first
+        // and last pixel: in split view's right half the frame is placed from the corner of a pane
+        // that is known to a pixel either way. Measured on the iPhone Duo simulator (iOS 27.3): a
+        // slider placed at 506.33 to 843.33 answered lookups from 506.0 to 842.67 and not at 843.0.
+        // The candidate is only a search point. It never admits DOWN.
+        let low = (SliderPixelGrid.boundary(atOrAfter: frame.minX, scale: scale) + 1) / scale
+        let high = (SliderPixelGrid.boundary(atOrAfter: frame.maxX, scale: scale) - 2) / scale
+        guard low <= high else { throw SliderValueFailure.rejected("Slider has no contained pixel search point") }
         let candidate = CGPoint(x: min(max(raw.x, low), high), y: raw.y)
         guard frame.contains(candidate) else { throw SliderValueFailure.rejected("Scrubber search candidate is outside the Slider") }
         let (point, pointFile) = try await readPhase("point", point: candidate)
@@ -198,7 +204,7 @@ final class SliderPickupHelper {
               parent.windowContextID == window, parent.nativeToken == token,
               parent.pointToken == point.pointToken, parent.pointFrame == point.pointFrame,
               let hit = point.pointFrame else { throw SliderValueFailure.rejected("Search point has no exact native Slider proof") }
-        let hitFrame = CGRect(x: hit.x, y: hit.y, width: hit.width, height: hit.height)
+        let hitFrame = SliderPixelGrid.snapped(CGRect(x: hit.x, y: hit.y, width: hit.width, height: hit.height), scale: scale)
         let centre: CGPoint
         if point.pointKind == "directSlider" {
             guard parent.status == "NATIVE_DIRECT_SLIDER_PHASE_COMPLETE_MATCHED", parent.directSliderVerified,
@@ -249,15 +255,15 @@ final class SliderPickupHelper {
         guard readPhases == 6, deadline - ProcessInfo.processInfo.systemUptime > 3 else {
             throw SliderValueFailure.rejected("Slider pickup has no release/readback reserve")
         }
+        // The last read has answered: the read process ends here, before the contact goes down.
+        try await child.finish(deadline: deadline)
+        try check()
         self.prepared = nil
     }
 
     func close() async -> Bool {
         guard await child.close() else { return false }
         guard let directory else { return true }
-        // The last read has answered: the read process ends here, before the contact goes down.
-        try await child.finish(deadline: deadline)
-        try check()
         do {
             try FileManager.default.removeItem(at: directory)
             self.directory = nil

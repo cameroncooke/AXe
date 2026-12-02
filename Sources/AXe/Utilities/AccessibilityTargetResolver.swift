@@ -53,8 +53,8 @@ struct AccessibilityMatch {
     let selectorDescription: String
     let applicationFrame: AccessibilityElement.Frame?
     let applicationPID: Int32?
-    /// False for the second application of a split view. The frontmost application, which the owned
-    /// accessibility route reads, is the first one.
+    /// False for the second application of a split view; the frontmost application is the first one.
+    /// An owned accessibility route reaches either by `applicationPID`.
     let inFrontmostApplication: Bool
 
     init(element: AccessibilityElement, selectorDescription: String,
