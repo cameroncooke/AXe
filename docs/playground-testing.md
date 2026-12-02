@@ -74,6 +74,18 @@ The focus-and-type suites belong to both the agent and keyboard groups and run o
 
 The Duo core group has 20 explicit core cases, 217 expanded cases, eight selected client-exit cases, three raw/selected input handover cases and the twenty drawing, zoom, PencilKit sketch and gesture cases that every device runs. The ordinary iPhone also checks cold-broker admission. Agent checks include the Photos permission buttons and slider input during folding and rotation.
 
+## One sweep for every context
+
+`scripts/verification/input-sweep.py` runs every input command against the Playground's Duo Controls page and judges each by the app's own record of what it received (`Documents/state.json`), never by AXe's output. It is the same script on a simulator and on a physical device, for plain commands and for agent mode, so a command that works in one context and not in another shows as a failed line.
+
+```sh
+python3 scripts/verification/input-sweep.py --udid <UDID> --mode plain --label sim-duo-right --axe .build/debug/axe --out <dir>
+python3 scripts/verification/input-sweep.py --udid <UDID> --mode agent --pid --label sim-duo-right --axe .build/debug/axe --out <dir>
+python3 scripts/verification/input-sweep.py --udid <HARDWARE UDID> --device --mode agent --label duo-device --axe .build/debug/axe --out <dir>
+```
+
+Open the Playground on its Duo Controls page first (`--launch-arg screen=duo-controls`) and arrange the layout to be checked: full screen, a half of split view, an iPad window. `--pid` names the Playground's process in every agent capture, which the right half of split view and an iPad's second window need. `--device` reads the record with `devicectl`; install the Playground on the device as `make e2e-devices` does. `--only a,b` runs the checks whose names contain one of those. On a device, whose tree has no scroll views, the scroll-inside checks use the gesture pad and the agent's swipe uses the app's one scroll area. Do not rebuild AXe while a device sweep runs: the device broker refuses a different build.
+
 ## Physical devices
 
 The physical-device checks are opt-in and separate from `make e2e`:

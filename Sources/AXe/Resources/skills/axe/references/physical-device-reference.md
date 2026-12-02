@@ -52,7 +52,7 @@ Same commands, refs, refusal codes and replies as on a simulator ([agent-referen
 
 - Slow reads. A capture takes about 3.5 s and an action 5 to 7 s, because the device takes 1.3 to 2.1 s to send its tree and an action reads before and after its input. Batch steps you are sure of.
 - One scroll area per app. The device's tree has no scroll views, so the capture has a single `swipe` row covering the app's elements. `swipe --ref` on it scrolls whatever is under its middle.
-- Refs follow the element's type, ID and label, not its place, so a ref's control is found again after a scroll. Two controls with the same type, ID and label are told apart by order only: read their values or frames before choosing.
+- Refs follow the element's type, ID and label, plus the text in its row, not its place: a ref's control is found again after a scroll, and a list's identical buttons keep their own rows. Controls that are identical even so are told apart by their frames; capture again before acting on one after anything moved.
 - Only what is on screen is listed. Scroll, then capture again, to reach the rest.
 - `--web` is refused (`unsupportedOnDevice`); take a screenshot to read a page.
 - `fieldNotFocused`: the field lost the keyboard's focus before or during typing. Tap the field, then type from that reply's capture.

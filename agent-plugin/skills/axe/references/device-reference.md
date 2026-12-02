@@ -159,7 +159,7 @@ Selector taps (HID, strict target validation):
 - `tap --value <text>`: case-sensitive text match after trimming surrounding whitespace (`true` ≠ `TRUE`, `1.0` ≠ `1`). Not with coordinates, another selector or `--semantic-press`.
 - Tap routes on other devices are unchanged.
 
-Semantic press, native `CheckBox` or `Button`: `tap --semantic-press --id <ID>` with selected options. Physical devices take a `CheckBox` only.
+Semantic press, native `CheckBox` or `Button`: `tap --semantic-press --id <ID>`, with or without selected options (it always uses the owned input session). Physical devices take a `CheckBox` only.
 
 - Coordinates, labels, values, delays and explicit styles reject. Needs the inspected host image; no HID or mouse fallback.
 - CheckBox success: `switchValueChangedObserved`, a fresh same-target Boolean change within the original 8-second budget. Reply and delivery stay separate.

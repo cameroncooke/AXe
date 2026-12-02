@@ -137,7 +137,7 @@ Branch on `error.code`. A refusal that sent no input (`enqueuedEventCount` 0, no
 | `inputIncomplete` | Input started but did not finish. | Do not repeat it. Read the screen and check `enqueuedEventCount`. |
 | `cleanupUncertain` | AXe could not confirm the touch or key was released. | Send no input until you have followed the quarantine recovery steps. |
 | `responseTooLarge` | The reply was too large; input may have been sent. | Read the screen; do not repeat the input. |
-| `notBooted`, `targetNotFound` | The simulator is shut down, or no simulator has the UDID. | Boot it or fix the UDID. Agent mode does not run on physical devices. |
+| `notBooted`, `targetNotFound` | The simulator is shut down, or no simulator has the UDID. | Boot it or fix the UDID. A physical device takes its hardware UDID from `axe list-devices`. |
 | `invalidExpectedPID` | `--expected-pid` was zero or negative. | Omit it, or pass the positive PID from a capture. |
 | `nativeActionFailed` | Any other, untyped native failure. | Check the action receipt; do not repeat input that reports sent events. |
 
@@ -177,7 +177,7 @@ Gesture and path guards have their own typed codes (for example `swipeHitChanged
 - Never replay completed, partial or uncertain input. Nothing is replayed or rolled back automatically.
 - Boot, display, hinge, rotation and geometry checks run during input; owned touches and keys are released when input is interrupted.
 - A ref, identity or hit failure never falls back to coordinates, semantic selectors or AXPress.
-- AXPress is sent only when asked: `tap --agent --semantic-press` with one `--ref` (and its snapshot) or one exact `--id`, on a simulator. The control needs a unique accessibility ID (`pressNeedsID` otherwise) and a native Button or CheckBox role. The reply's action is `press` with `buttonPressAccepted` or `switchValueChangedObserved`, zero HID events and the replacement capture.
+- AXPress is sent only when asked: `tap --agent --semantic-press` with one `--ref` (and its snapshot) or one exact `--id`. On a physical device the control must be a switch or checkbox. The control needs a unique accessibility ID (`pressNeedsID` otherwise) and a native Button or CheckBox role. The reply's action is `press` with `buttonPressAccepted` or `switchValueChangedObserved`, zero HID events and the replacement capture.
 - Reads and input are separate OS operations: there is no atomic recipient guarantee.
 - Only `tap` and `type` run inside `batch`; every other agent action rejects batch use.
 
@@ -197,7 +197,7 @@ The Duo's inner screen can show two apps side by side in landscape (`axe split-v
 - For the other half, capture with its PID: `axe describe-ui --agent --udid <UDID> --expected-pid <PID>`. Its rows, refs and frames are that app's, where they are on screen.
 - Every ref action then goes to that half, from that snapshot: `tap`, `type` (also `--focus`), `swipe`, `drag`, `touch`, `key`, `key-sequence`, `key-combo`, `gesture double-tap`, `gesture pinch`, `slider`, `tap --semantic-press` and `batch`. A selector tap needs the PID as well: `axe tap --agent --udid <UDID> --id <ID> --expected-pid <PID>`.
 - Keys go to the field that has focus. To type in the other half, capture it and use `type --focus` on its field.
-- Capture the home screen's half by SpringBoard's PID to get its icons as refs; tapping one opens that app in the half. Capture again afterwards: the half has a new owner.
+- On a simulator, capture the home screen's half by SpringBoard's PID to get its icons as refs; tapping one opens that app in the half. Capture again afterwards: the half has a new owner.
 - A PID that is in neither half fails with `observationFailed` (a read) or `contextChanged` (an action) and sends nothing.
 - Two tiled windows on an iPad simulator work the same way: the left window's app is the frontmost one, and `--expected-pid` captures and acts on the right window's, `slider` included. There is no `capture.splitView` there; plain `describe-ui` lists both applications with their PIDs.
 - After `axe split-view swap`, or any change of layout, capture again. An app that takes several windows opens a new one when it changes sides and may show a different page.
