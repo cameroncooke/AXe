@@ -143,6 +143,15 @@ extension FBAXTranslationRequest {
       binding.place(at: .zero, display: display, applications: [])
       return object
     }
+    // The frontmost application with the whole screen is where its own frames say it is, and nothing
+    // is looked up for it: a read of it costs what it did before windows were read. Turned to
+    // landscape, an application's own frame can keep its upright size.
+    if bound == frontmost.pid, display.width > 0, display.height > 0,
+       let size = splitViewElement(frontmost, translator: translator)?.axFrame().size,
+       (size.width >= display.width - 1 && size.height >= display.height - 1)
+        || (size.width >= display.height - 1 && size.height >= display.width - 1) {
+      return unplaced(frontmost)
+    }
     guard let springBoard = try? springBoardApplication(translator: translator), springBoard.pid != frontmost.pid else {
       return unplaced(frontmost)
     }
