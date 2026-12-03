@@ -429,6 +429,8 @@ actor SelectedAXSizeGuard: FBSimulatorHIDInputAdmissionGuard {
     private(set) var result: SelectedAXResult
     /// True when the point lookup before input found no element at the target's point at all, as for
     /// a control a pinned toolbar or the keyboard hides: the target is covered, not the display changed.
+    /// An empty answer to the application lookups around it is not this: the app or display may have
+    /// changed, and stays `displayChanged`.
     private(set) var nothingAtPoint = false
     init(operation: FBSimulatorAXTargetOperation, result: SelectedAXResult, deadline: DispatchTime,
          automaticStyle: SelectedTapStyle? = nil, agentAdmission: AgentModeAdmission? = nil) {
@@ -441,9 +443,9 @@ actor SelectedAXSizeGuard: FBSimulatorHIDInputAdmissionGuard {
         try agentAdmission?.validateContext(observation)
         do {
             try await operation.validate(observation: observation, firstEvent: firstEvent)
-        } catch let failure as FBAccessibilityError {
-            if case .noTranslationObject = failure { nothingAtPoint = true }
-            throw failure
+        } catch FBSimulatorAXTargetError.nothingAtPoint {
+            nothingAtPoint = true
+            throw FBSimulatorAXTargetError.nothingAtPoint
         }
         guard let receipt = await operation.validationReceipt() else {
             throw SelectedHIDFailure.invalid("Missing selected target validation receipt")

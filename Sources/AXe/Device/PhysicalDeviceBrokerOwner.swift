@@ -42,6 +42,12 @@ struct PhysicalLockRecheck: Sendable {
     mutating func operationFailed() {
         lastSent = nil
     }
+
+    /// A readiness read failed: neither earlier input nor the lease's start vouches for the device now.
+    mutating func readinessFailed() {
+        lastSent = nil
+        lastInput = nil
+    }
 }
 
 /// The worker retains device connections across leases. End releases all input owned by the lease.
@@ -55,6 +61,8 @@ actor PhysicalDeviceBrokerOwner {
     private var heldRead: HeldRead?
     /// The readiness read a lease started beside its work; see `begin`.
     private var pendingReadiness: Task<CoreDevice, Error>?
+    /// What that read failed with, kept until the lease ends.
+    private var readinessFailure: Error?
     private var lockRecheck = PhysicalLockRecheck()
     /// Agent mode's table and executor, made on the first agent request.
     private var agent: PhysicalAgentSession?
@@ -66,6 +74,7 @@ actor PhysicalDeviceBrokerOwner {
     }
 
     func begin() async throws {
+        readinessFailure = nil
         tunnelHold?.ensureRunning()
         if let input, lockRecheck.coversNewLease(at: .now), await input.acceptsInput { return }
         let listed: CoreDevice
@@ -101,17 +110,22 @@ actor PhysicalDeviceBrokerOwner {
     /// Waits for the readiness read a lease started beside its work, and fails as `begin` would have
     /// when it found the device locked or not ready. Input and every answer wait for it.
     private func settleReadiness() async throws {
+        // A failed readiness read fails everything after it in the lease, as `begin` would have.
+        if let readinessFailure { throw readinessFailure }
         guard let pending = pendingReadiness else { return }
-        pendingReadiness = nil
         do {
             let current = try await pending.value
+            pendingReadiness = nil
             if let input, await input.matchesReadyDevice(current) { return }
             // The device's connection changed under this lease: the next lease connects afresh.
             await closeConnections()
             throw CLIOutputFailure(code: "deviceBrokerUnavailable",
                 message: "The device's connection changed during this command, so nothing more was sent. Run the command again.")
         } catch {
-            lockRecheck.operationFailed()
+            pendingReadiness = nil
+            readinessFailure = error
+            // No input in this lease or the next vouches for the device until readiness is read again.
+            lockRecheck.readinessFailed()
             throw error
         }
     }
@@ -240,6 +254,7 @@ actor PhysicalDeviceBrokerOwner {
     func end() async throws {
         pendingReadiness?.cancel()
         pendingReadiness = nil
+        readinessFailure = nil
         guard let input else { return }
         do {
             try await input.finishClient()

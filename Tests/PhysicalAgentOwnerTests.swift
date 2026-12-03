@@ -236,6 +236,19 @@ struct PhysicalAgentOwnerTests {
         #expect(harness.device.reads > reads)
     }
 
+    @Test("A kept read is not confirmed by a control whose label is only part of the one captured")
+    func keptReadShorterLabel() async throws {
+        let harness = try Harness()
+        harness.device.keep(true)
+        let capture = try await harness.capture()
+        // "Tap counter" becomes "Tap": same size, same identifier, a label the old one contains.
+        harness.device.relabel("Tap")
+        let response = await harness.send(AgentModeRequest(kind: .tap, snapshotID: capture.snapshotID,
+                                                           ref: try Harness.ref(capture, "Tap counter")))
+        #expect(response.agent?.didError == true)
+        #expect(harness.device.touches.isEmpty && harness.device.state.taps == 0)
+    }
+
     @Test("A control another process covers is refused with nothing sent")
     func covered() async throws {
         let harness = try Harness()

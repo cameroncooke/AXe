@@ -143,9 +143,6 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
 
     /// How old a kept read may be for an input whose target is confirmed live at its touch point.
     static let confirmedCheckAge: Duration = .seconds(20)
-    /// How old a kept read may be for keys, which have no touch point to confirm: the read that ended
-    /// the focus tap of `type --focus`, a moment before.
-    static let keysCheckAge: Duration = .seconds(2)
 
     private func read(pid: Int32?, context: inout SelectedHIDContext?, check: Duration? = nil) async throws -> Screen {
         let started = currentTime
@@ -301,9 +298,9 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         guard let hit, case .clear = PhysicalAgentTree.cover(of: node, at: point, hit: hit, in: screen.application) else {
             return false
         }
-        let label = hit.label ?? ""
-        let expected = node.label ?? ""
-        return label == expected || (!label.isEmpty && expected.contains(label))
+        // The whole label, not a part of it: a button relabelled from "Delete draft" to "Delete" is
+        // another control. A target whose own title answers the lookup reads the screen again.
+        return (hit.label ?? "") == (node.label ?? "") && (hit.identifier ?? "") == (node.identifier ?? "")
     }
 
     // MARK: - Accessibility press
@@ -493,7 +490,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             (field, measured) = known
             context = measured
         } else {
-            let screen = try await read(request, pid: pid, context: &context, check: Self.keysCheckAge)
+            let screen = try await read(request, pid: pid, context: &context)
             let snapshot = try screen.snapshot()
             let node = try snapshot.match(target: keyboard.fieldTarget)
             try request.agentAdmission?.target?.validate(node, allowingValueChange: false,

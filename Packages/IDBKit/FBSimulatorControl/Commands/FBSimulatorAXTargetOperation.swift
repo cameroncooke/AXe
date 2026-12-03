@@ -14,6 +14,9 @@ public enum FBSimulatorAXTargetError: Error, Sendable {
   case busy, closed, alreadyValidated, invalidPoint, wrongFirstEvent
   case wrongPID(expected: Int32, actual: Int32)
   case targetMismatch, frameChanged
+  /// The point lookup found no element at the target's point at all, as for a control another view,
+  /// a pinned toolbar or the keyboard hides. The application lookups before and after it succeeded.
+  case nothingAtPoint
 }
 
 public struct FBSimulatorAXTargetOpenFailure: Error, Sendable {
@@ -455,7 +458,12 @@ extension FBSimulatorAXWorker {
         displayID: observation.axDisplayID, expectedPID: expectedPID)
       request.opaquePointReadSuccess = pointSuccess
     } else { pointSuccess = nil }
-    let handle = try await commands.accessibilityElementForAcquisition(request: request, worker: self)
+    let handle: FBAccessibilityElement
+    do {
+      handle = try await commands.accessibilityElementForAcquisition(request: request, worker: self)
+    } catch FBAccessibilityError.noTranslationObject {
+      throw FBSimulatorAXTargetError.nothingAtPoint
+    }
     defer { handle.close() }
     let hitPID = handle.acquisitionPID
     let result = try serialize(handle, observation: observation, remoteContentOptions: nil, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)

@@ -824,6 +824,19 @@ struct PhysicalLockRecheckTests {
         #expect(policy.needsCheck(at: start.advanced(by: .seconds(27))))
     }
 
+    @Test("A failed readiness read leaves nothing that skips the lock check or the next lease's readiness")
+    func readinessFailed() {
+        let start = ContinuousClock.now
+        var policy = PhysicalLockRecheck()
+        policy.leaseStarted(at: start)
+        policy.inputSent(at: start.advanced(by: .seconds(1)), lockButton: false)
+        #expect(!policy.needsCheck(at: start.advanced(by: .seconds(2))))
+        policy.readinessFailed()
+        // Input a moment later in the same lease is checked, and the next lease reads readiness.
+        #expect(policy.needsCheck(at: start.advanced(by: .seconds(2))))
+        #expect(!policy.coversNewLease(at: start.advanced(by: .seconds(2))))
+    }
+
     @Test("A failed operation or the lock button makes the next lease read readiness")
     func newLeaseAfterFailureOrLock() {
         let start = ContinuousClock.now
