@@ -34,19 +34,33 @@ actor FBSimulatorIndigoHIDTransport: FBSimulatorHIDTransport {
   /// `FBSimulator.isLegacyHIDSuppressed` when the transport is built. `sendKeyboard` fails loudly on
   /// it rather than typing into the void; the DTUHID transport is the workaround.
   private let legacyKeyboardSuppressed: Bool
+  /// The screen a selected session measured, when it has one. Indigo addresses the main screen in
+  /// portrait points, so a point given in the turned interface is turned back with it first.
+  private let displayContext: FBSimulatorHIDDisplayContext?
 
   // MARK: Initializers
 
   /// Creates a transport for the provided Simulator, registering a HID client.
   /// Will fail if a HID Port could not be registered for the provided Simulator.
   /// Registration may need to occur prior to booting.
-  static func indigo(for simulator: FBSimulator) throws -> FBSimulatorIndigoHIDTransport {
+  static func indigo(for simulator: FBSimulator,
+                     displayContext: FBSimulatorHIDDisplayContext? = nil) throws -> FBSimulatorIndigoHIDTransport {
     FBSimulatorIndigoHIDTransport(
       indigoClient: try FBSimulatorIndigoHIDClient(for: simulator.device),
       indigo: try FBSimulatorIndigoHID(),
       mainScreenSize: simulator.device.deviceType.mainScreenSize,
       mainScreenScale: simulator.device.deviceType.mainScreenScale,
-      legacyKeyboardSuppressed: simulator.isLegacyHIDSuppressed)
+      legacyKeyboardSuppressed: simulator.isLegacyHIDSuppressed,
+      displayContext: displayContext)
+  }
+
+  /// A point of the turned interface in the main screen's portrait points, as Indigo takes it. With no
+  /// measured screen the point is already in portrait points, as the plain commands give it.
+  static func portraitPoint(_ point: CGPoint, context: FBSimulatorHIDDisplayContext?) throws -> CGPoint {
+    guard let context else { return point }
+    let normalized = try context.normalizedPoint(from: point)
+    return CGPoint(x: normalized.x * context.nativePixelSize.width / context.scale,
+                   y: normalized.y * context.nativePixelSize.height / context.scale)
   }
 
   init(
@@ -54,8 +68,10 @@ actor FBSimulatorIndigoHIDTransport: FBSimulatorHIDTransport {
     indigo: FBSimulatorIndigoHID,
     mainScreenSize: CGSize,
     mainScreenScale: Float,
-    legacyKeyboardSuppressed: Bool
+    legacyKeyboardSuppressed: Bool,
+    displayContext: FBSimulatorHIDDisplayContext? = nil
   ) {
+    self.displayContext = displayContext
     self.indigoClient = indigoClient
     self.indigo = indigo
     self.mainScreenSize = mainScreenSize
@@ -70,14 +86,18 @@ actor FBSimulatorIndigoHIDTransport: FBSimulatorHIDTransport {
   }
 
   func sendTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double) async throws {
+    let point = try Self.portraitPoint(CGPoint(x: x, y: y), context: displayContext)
     try await indigoClient.send(
-      indigo.touchScreenSize(mainScreenSize, screenScale: mainScreenScale, direction: direction, x: x, y: y))
+      indigo.touchScreenSize(mainScreenSize, screenScale: mainScreenScale, direction: direction,
+        x: Double(point.x), y: Double(point.y)))
   }
 
   func sendTwoFingerTouch(direction: FBSimulatorHIDDirection, finger1: CGPoint, finger2: CGPoint) async throws {
     try await indigoClient.send(
       indigo.twoFingerTouchScreenSize(
-        mainScreenSize, screenScale: mainScreenScale, direction: direction, finger1: finger1, finger2: finger2))
+        mainScreenSize, screenScale: mainScreenScale, direction: direction,
+        finger1: try Self.portraitPoint(finger1, context: displayContext),
+        finger2: try Self.portraitPoint(finger2, context: displayContext)))
   }
 
   func sendButton(direction: FBSimulatorHIDDirection, button: FBSimulatorHIDButton) async throws {

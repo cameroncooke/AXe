@@ -94,8 +94,10 @@ public enum FBSimulatorDisplayInfoReader {
   /// Stands in for the CoreDevice version of a response built from the host catalogue.
   public static let legacyVersion = "notRead"
 
-  /// The host's one legacy display as a portrait, primary, integrated row. The plain input commands
-  /// also treat these runtimes as portrait.
+  /// The host's one legacy display as a primary, integrated row, turned as SimulatorKit reports its
+  /// UI orientation. Before 3 December 2026 the row was always upright: on an Xcode 26 simulator in
+  /// landscape agent mode then refused every ref and `rotate` never confirmed, while plain input,
+  /// which reads the same orientation, worked.
   static func legacyRow(_ host: [FBSimulatorDisplayInfo]) throws -> FBSimulatorDisplayInfoRow {
     let legacy = host.filter { $0.uniqueID == FBSimulatorLegacyDisplay.hostName }
     guard legacy.count == 1, let display = legacy.first, display.screenID == FBSimulatorLegacyDisplay.screenID,
@@ -104,10 +106,23 @@ public enum FBSimulatorDisplayInfoReader {
     }
     let size = display.nativePixelSize
     return FBSimulatorDisplayInfoRow(displayID: display.screenID, uniqueID: FBSimulatorLegacyDisplay.uuid,
-      integrated: true, active: nil, primary: true, currentOrientation: .rot0, nativeOrientation: .rot0,
+      integrated: true, active: nil, primary: true, currentOrientation: legacyRotation(display.rawUIOrientation),
+      nativeOrientation: .rot0,
       nativeWidth: size.width, nativeHeight: size.height, boundsX: 0, boundsY: 0,
       boundsWidth: size.width, boundsHeight: size.height, pointScale: Int(display.scale),
       backlightState: FBSimulatorLegacyDisplay.backlightState)
+  }
+
+  /// A UIInterfaceOrientation as the panel's rotation, with the quarter turns the plain input commands
+  /// use for the same orientation: landscape-right is 90 degrees, landscape-left 270. Anything else,
+  /// including a screen that has not reported one, is upright.
+  static func legacyRotation(_ uiOrientation: UInt32) -> ActivePanelRotation {
+    switch uiOrientation {
+    case 2: return .rot180
+    case 3: return .rot90
+    case 4: return .rot270
+    default: return .rot0
+    }
   }
 
   /// The active panel must be the selected one, with the selected geometry and rotation.

@@ -94,10 +94,11 @@ struct FBSimulatorDisplayInfoReaderTests {
 
   /// Runtimes before iOS 27 take the host's one legacy display and never read the guest report (#101).
   @Test func legacyRuntimeScreenComesFromTheHostCatalogue() throws {
-    func host(_ id: UInt32, _ name: String?, _ w: Double, _ h: Double, scale: Double) -> FBSimulatorDisplayInfo {
+    func host(_ id: UInt32, _ name: String?, _ w: Double, _ h: Double, scale: Double,
+              orientation: UInt32 = 0) -> FBSimulatorDisplayInfo {
       FBSimulatorDisplayInfo(screenID: id, uniqueID: name, name: nil, deviceName: nil,
         nativePixelSize: CGSize(width: w, height: h), scale: scale, propertiesSeed: 0, rawScreenType: 0,
-        rawUIOrientation: 0, rawPowerState: 1, rawBacklightState: nil, backlightBrightnessFactor: nil)
+        rawUIOrientation: orientation, rawPowerState: 1, rawBacklightState: nil, backlightBrightnessFactor: nil)
     }
     let main = host(1, FBSimulatorLegacyDisplay.hostName, 1206, 2622, scale: 3)
     let row = try FBSimulatorDisplayInfoReader.legacyRow([main, host(2, "TVOut", 720, 480, scale: 1)])
@@ -107,6 +108,12 @@ struct FBSimulatorDisplayInfoReaderTests {
     let readback = try discover([row], catalog: [entry(1, FBSimulatorLegacyDisplay.uuid, 1206, 2622)])
     #expect(readback.snapshot.selectionBasis == .verifiedSingleIntegratedPanel)
     #expect(readback.snapshot.activePanel.boundsWidth == 1206 && readback.snapshot.activePanel.boundsHeight == 2622)
+    // The row turns as SimulatorKit reports the UI orientation, as the plain input commands do.
+    for (raw, rotation) in [(UInt32(1), ActivePanelRotation.rot0), (2, .rot180), (3, .rot90), (4, .rot270), (0, .rot0)] {
+      let turned = try FBSimulatorDisplayInfoReader.legacyRow([host(1, FBSimulatorLegacyDisplay.hostName, 1206, 2622,
+                                                                     scale: 3, orientation: raw)])
+      #expect(turned.currentOrientation == rotation)
+    }
 
     // No legacy display, two of them, another screen ID, or a fractional scale: no screen is assumed.
     for catalogue in [[host(1, UUID().uuidString, 1206, 2622, scale: 3)], [main, main],

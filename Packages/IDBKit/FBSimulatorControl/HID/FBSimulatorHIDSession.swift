@@ -152,7 +152,8 @@ public actor FBSimulatorHIDSession {
             // owner keeps no Indigo client between sessions.
             if let transportOwner, let reservation { await transportOwner.discard(reservation.identifier) }
             FBControlCoreGlobalConfiguration.defaultLogger.log("Selected HID has no DTUHID service; using Indigo input")
-            return FBSimulatorHIDSession(transport: try FBSimulatorIndigoHIDTransport.indigo(for: simulator),
+            return FBSimulatorHIDSession(transport: try FBSimulatorIndigoHIDTransport.indigo(for: simulator,
+              displayContext: observation.displayContext),
               observation: observation, freshnessProvider: freshnessProvider, liveProvider: liveProvider)
           }
           transport = opened
@@ -192,12 +193,13 @@ public actor FBSimulatorHIDSession {
     }
   }
 
-  /// Indigo addresses only the main screen, in portrait, with no system-edge hint. That is every
-  /// simulator a host without DTUHID can run: a single-screen device on a runtime before iOS 27.
+  /// Indigo addresses only the main screen, in its portrait points, with no system-edge hint. That is
+  /// every simulator a host without DTUHID can run: a single-screen device on a runtime before iOS 27.
+  /// A turned screen is turned back point by point (`FBSimulatorIndigoHIDTransport.portraitPoint`), as
+  /// the plain commands do.
   static func indigoFallbackApplies(runtimeMajorVersion: Int, observation: FBSimulatorHIDSessionObservation,
                                     nativeEdge: FBSimulatorHIDNativeEdge) -> Bool {
-    runtimeMajorVersion < 27 && observation.screenID == FBSimulatorLegacyDisplay.screenID
-      && observation.displayContext.rotation == .rot0 && nativeEdge == .none
+    runtimeMajorVersion < 27 && observation.screenID == FBSimulatorLegacyDisplay.screenID && nativeEdge == .none
   }
 
   private static func indigoFallbackApplies(simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation,
