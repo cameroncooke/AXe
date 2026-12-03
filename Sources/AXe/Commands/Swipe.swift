@@ -226,7 +226,7 @@ struct Swipe: PhysicalDeviceCommand {
 
         // Duo and verified DTUHID devices use the broker's retained input connection.
         if let context = try await OrdinaryBrokerInput.captureRoute(
-            simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger, includeVerifiedRigid: true
+            simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger, input: .touch
         )?.context {
             if let query = until.query {
                 // The same swipe, ending at rest, repeated until the element is on screen or the content stops moving.

@@ -45,24 +45,22 @@ enum OrdinaryBrokerInput {
         majorVersion >= 27
     }
 
-    /// Nil keeps the caller's existing route. Verified DTUHID rigid devices join the Duo only
-    /// when the caller asks: their own guest connection costs about 0.6 s to open and 0.4 s to
-    /// drain per command, which the broker's retained connection avoids.
+    /// Nil keeps the caller's existing route. `input` names what the command sends, for the rule in
+    /// `brokerTakesPlainInput`; without it only the Duo joins. The broker's retained connection saves
+    /// a verified DTUHID device about 0.6 s to open and 0.4 s to drain a connection per command.
     @MainActor
     static func captureRoute(
         simulatorUDID: String,
         preDelay: Double?,
         logger: AxeLogger,
-        forKeyboard: Bool = false,
-        includeVerifiedRigid: Bool = false
+        input: PlainInput? = nil
     ) async throws -> Route? {
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
-        if forKeyboard || includeVerifiedRigid {
+        if let input {
             await startDTUHIDIfNeeded(for: simulator, logger: logger)
-            // Duo and verified DTUHID profiles share the broker's retained connection.
-            guard try usesSharedKeyboardOwner(for: simulator) else { return nil }
+            guard try brokerTakesPlainInput(input, on: simulator) else { return nil }
         } else {
-            // Older rigid-device input keeps its existing route.
+            // A partial touch keeps its existing route on a rigid device.
             guard isDuo(simulator) else { return nil }
             try requireVerifiedDuo(simulator)
         }
@@ -116,27 +114,53 @@ enum OrdinaryBrokerInput {
         }
     }
 
-    /// One policy shared by caller capture and broker admission. Rigid Indigo and unknown
-    /// profiles keep their existing route; a measured read failure never changes routes.
+    /// What a plain command sends: touches and hardware buttons, or keys.
+    enum PlainInput: Sendable { case touch, keys }
+
+    /// One policy shared by caller capture and broker admission: whether the broker takes this
+    /// simulator's plain `input`. A simulator it refuses keeps the direct route, and a measured read
+    /// failure never changes routes. On iOS 27 that is a verified profile with `dtuhidd` running.
+    /// Before iOS 27 the device has one built-in display, which the broker binds from the host catalogue
+    /// as agent mode and the slider do, and its touches and buttons go through the broker's Indigo
+    /// route, or DTUHID where the host runs it, with the display checked before every event.
     @MainActor
-    static func usesSharedKeyboardOwner(for simulator: FBSimulator) throws -> Bool {
+    static func brokerTakesPlainInput(_ input: PlainInput, on simulator: FBSimulator) throws -> Bool {
         if isDuo(simulator) {
             try requireVerifiedDuo(simulator)
             return true
         }
         let boot = try HIDBroker.currentBootIdentity(simulatorUDID: simulator.udid)
-        let dtuhidPID = FBProcessFetcher().subprocess(of: boot.processIdentifier, withName: "dtuhidd")
-        guard dtuhidPID > 0, hasProfileMetadata(simulator) else { return false }
-        // dtuhidd is no proof of an iOS 27 runtime: it is registered in every simulator and starts
-        // on the first connection to it.
-        guard runtimeHasMeasuredRoute(majorVersion: simulator.osVersion.version.majorVersion) else { return false }
+        let major = simulator.osVersion.version.majorVersion
+        guard brokerTakesRigidPlainInput(input, runtimeMajorVersion: major, hasProfileMetadata: hasProfileMetadata(simulator),
+            // dtuhidd is no proof of an iOS 27 runtime: it is registered in every simulator and starts
+            // on the first connection to it. Only iOS 27 needs it here, so only iOS 27 looks.
+            isDTUHIDRunning: runtimeHasMeasuredRoute(majorVersion: major)
+                && FBProcessFetcher().subprocess(of: boot.processIdentifier, withName: "dtuhidd") > 0) else { return false }
         return try FBSimulatorNativeContextReader.capability(for: simulator).hinge == .unsupported
     }
 
-    /// Whether a stroke can carry an edge on this simulator: the iPhone Duo, or a verified DTUHID profile.
+    /// The rule for a single-screen device, before its hinge capability is read.
+    static func brokerTakesRigidPlainInput(_ input: PlainInput, runtimeMajorVersion: Int, hasProfileMetadata: Bool,
+                                           isDTUHIDRunning: Bool) -> Bool {
+        guard hasProfileMetadata else { return false }
+        if runtimeHasMeasuredRoute(majorVersion: runtimeMajorVersion) { return isDTUHIDRunning }
+        return input == .touch
+    }
+
+    /// The keyboard's form of `brokerTakesPlainInput`.
+    @MainActor
+    static func usesSharedKeyboardOwner(for simulator: FBSimulator) throws -> Bool {
+        try brokerTakesPlainInput(.keys, on: simulator)
+    }
+
+    /// Whether a stroke can carry an edge on this simulator: the iPhone Duo, or a verified DTUHID
+    /// profile on iOS 27. Indigo has no edge, so an earlier runtime keeps the ordinary stroke.
     @MainActor
     static func sendsEdgeStrokes(to simulator: FBSimulator) -> Bool {
-        (try? usesSharedKeyboardOwner(for: simulator)) == true
+        guard isDuo(simulator) || runtimeHasMeasuredRoute(majorVersion: simulator.osVersion.version.majorVersion) else {
+            return false
+        }
+        return (try? brokerTakesPlainInput(.touch, on: simulator)) == true
     }
 
     /// Choose the Slider route before input. Older profiles keep their existing raw path.
@@ -188,7 +212,7 @@ enum OrdinaryBrokerInput {
             return
         }
         guard let context = try await captureRoute(
-            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger, forKeyboard: true
+            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger, input: .keys
         )?.context else {
             try await HIDInteractor.performHIDEvent(event, for: simulatorUDID, logger: logger)
             return
@@ -241,7 +265,7 @@ enum OrdinaryBrokerInput {
         }
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
         await startDTUHIDIfNeeded(for: simulator, logger: logger)
-        guard try usesSharedKeyboardOwner(for: simulator) else { return .direct(simulator) }
+        guard try brokerTakesPlainInput(plainInput(of: payload), on: simulator) else { return .direct(simulator) }
         let response: SelectedHIDResponse
         if case .ordinaryKeyboard = payload {
             response = try await SelectedHIDBroker.sendOrdinaryKeyboard(request(), simulatorUDID: simulatorUDID)
@@ -250,6 +274,12 @@ enum OrdinaryBrokerInput {
         }
         try finish(response)
         return .sent
+    }
+
+    /// The kind of plain input a payload carries.
+    static func plainInput(of payload: SelectedHIDRequest.Payload) -> PlainInput {
+        if case .ordinaryKeyboard = payload { return .keys }
+        return .touch
     }
 
     /// Sends a plain command for the broker to bind to the active screen, when a broker is already
