@@ -300,7 +300,22 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         }
         // The whole label, not a part of it: a button relabelled from "Delete draft" to "Delete" is
         // another control. A target whose own title answers the lookup reads the screen again.
-        return (hit.label ?? "") == (node.label ?? "") && (hit.identifier ?? "") == (node.identifier ?? "")
+        guard (hit.label ?? "") == (node.label ?? ""), (hit.identifier ?? "") == (node.identifier ?? "") else { return false }
+        // The control's identity also holds the text in its row, which tells a list's "Delete" buttons
+        // apart: each such text must still be at its place with its words. A control that only its place
+        // tells from others like it cannot be confirmed this way at all.
+        guard let named = PhysicalAgentTree.namedBy(node, in: screen.application) else { return true }
+        guard !named.byPlace, named.texts.count <= 3 else { return false }
+        for text in named.texts {
+            let looked: PhysicalAgentHit?
+            do {
+                looked = try await device.agentHit(at: CGPoint(x: text.frame.midX, y: text.frame.midY), on: screen.display, detail: .label)
+            } catch let failure as CLIOutputFailure where failure.code == "treeUnavailable" {
+                return false
+            }
+            guard let looked, looked.pid == (node.pid ?? screen.pid), looked.label == text.label else { return false }
+        }
+        return true
     }
 
     // MARK: - Accessibility press

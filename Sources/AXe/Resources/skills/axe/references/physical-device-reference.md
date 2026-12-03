@@ -50,7 +50,7 @@ axe type 'Ada' --agent --focus --udid "$DEVICE_UDID" --snapshot-id "$SNAPSHOT_ID
 
 Same commands, refs, refusal codes and replies as on a simulator ([agent-reference.md](agent-reference.md)). What differs:
 
-- Slow reads. A device takes 1.3 s (iPhone) to 2.5 s (iPad) to send its tree, and an action reads before its input and again for the capture it returns: on an iPad a capture takes about 2.5 s, a tap 5 s, `type --focus` 8 s; in split view the right half's app adds about 2.6 s a read. Batch steps you are sure of.
+- Slow reads. A device takes 1.3 s (iPhone) to 2.5 s (iPad) to send its tree, and an action reads before its input and again for the capture it returns: on an iPad a capture takes about 2.6 s, a tap 5.4 s, `type --focus` 10.7 s; in split view the right half's app adds about 2.6 s a read. Batch steps you are sure of.
 - One scroll area per app. The device's tree has no scroll views, so the capture has a single `swipe` row covering the app's elements. `swipe --ref` on it scrolls whatever is under its middle.
 - Refs follow the element's type, ID and label, plus the text in its row, not its place: a ref's control is found again after a scroll, and a list's identical buttons keep their own rows. A control whose row text changed (a stepper beside its count) has a new ref after the change: use the capture the action returned. Controls that are identical even with their row text are told apart by place and end with any change of text on screen.
 - Only what is on screen is listed. Scroll, then capture again, to reach the rest.

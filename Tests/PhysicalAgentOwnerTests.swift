@@ -22,6 +22,8 @@ struct PhysicalAgentOwnerTests {
         private var covered = false
         /// The tap button's label; `relabel` changes it with no push, as an app can.
         private var buttonLabel = "Tap counter"
+        /// The text in the button's row; `retitle` changes it with no push, as a list's row can.
+        private var rowTitle = "Row A"
         /// Whether an input's check is offered the last read, as the broker offers it while the device
         /// has pushed nothing since.
         private var keepReads = false
@@ -31,6 +33,7 @@ struct PhysicalAgentOwnerTests {
         private(set) var reads = 0
 
         static let button = CGRect(x: 24, y: 100, width: 300, height: 40)
+        static let rowText = CGRect(x: 330, y: 110, width: 60, height: 20)
         static let toggle = CGRect(x: 24, y: 160, width: 63, height: 28)
         static let field = CGRect(x: 24, y: 220, width: 300, height: 38)
         static let sliderFrame = CGRect(x: 24, y: 300, width: 300, height: 34)
@@ -44,6 +47,7 @@ struct PhysicalAgentOwnerTests {
         func cover(_ value: Bool) { lock.withLock { covered = value } }
         func keep(_ value: Bool) { lock.withLock { keepReads = value } }
         func relabel(_ label: String) { lock.withLock { buttonLabel = label } }
+        func retitle(_ title: String) { lock.withLock { rowTitle = title } }
         var state: (taps: Int, switchOn: Bool, text: String, slider: Double, fingerDown: Bool) {
             lock.withLock { (taps, switchOn, text, slider, finger != nil) }
         }
@@ -64,6 +68,7 @@ struct PhysicalAgentOwnerTests {
                 }
                 return #"""
                 [{"type":"Application","AXLabel":"Playground","pid":101,"enabled":true,"frame":{"x":0,"y":0,"width":402,"height":874},"children":[
+                  {"type":"StaticText","AXLabel":"\#(rowTitle)","pid":101,"enabled":true,"frame":\#(frame(Self.rowText)),"children":[]},
                   {"type":"Button","role":"AXButton","AXUniqueId":"feature.tap","AXLabel":"\#(buttonLabel)","AXValue":"\#(taps)","pid":101,"enabled":true,"hidden":false,"focused":false,"frame":\#(frame(Self.button)),"children":[]},
                   {"type":"CheckBox","role":"AXCheckBox","AXUniqueId":"feature.switch","AXLabel":"Switch control","AXValue":"\#(switchOn ? 1 : 0)","pid":101,"enabled":true,"hidden":false,"focused":false,"frame":\#(frame(Self.toggle)),"children":[]},
                   {"type":"TextField","role":"AXTextField","AXUniqueId":"feature.text","AXLabel":"Text entry","AXValue":"\#(text)","pid":101,"enabled":true,"hidden":false,"focused":\#(focused),"frame":\#(frame(Self.field)),"children":[]},
@@ -77,6 +82,11 @@ struct PhysicalAgentOwnerTests {
         func agentHit(at point: CGPoint, on display: PhysicalDeviceDisplay, detail: PhysicalAgentHit.Detail) async throws -> PhysicalAgentHit? {
             lock.withLock {
                 if covered { return PhysicalAgentHit(pid: 55, identifier: nil, frame: CGRect(x: 0, y: 0, width: 270, height: 140)) }
+                if Self.rowText.contains(point) {
+                    var text = PhysicalAgentHit(pid: 101, identifier: nil, frame: Self.rowText)
+                    if detail == .label || detail == .focus { text.label = rowTitle }
+                    return text
+                }
                 let elements: [(CGRect, String)] = [(Self.button, "feature.tap"), (Self.toggle, "feature.switch"),
                                                     (Self.field, "feature.text"), (Self.sliderFrame, "feature.slider")]
                 guard let (frame, identifier) = elements.first(where: { $0.0.contains(point) }) else { return nil }
@@ -247,6 +257,21 @@ struct PhysicalAgentOwnerTests {
                                                            ref: try Harness.ref(capture, "Tap counter")))
         #expect(response.agent?.didError == true)
         #expect(harness.device.touches.isEmpty && harness.device.state.taps == 0)
+    }
+
+    @Test("A kept read is not confirmed when the text in the control's row changed with no push")
+    func keptReadRowChanged() async throws {
+        let harness = try Harness()
+        harness.device.keep(true)
+        let capture = try await harness.capture()
+        // A list scrolled by one row: the same button at the same place, another row's title beside it.
+        harness.device.retitle("Row B")
+        let reads = harness.device.reads
+        let response = await harness.send(AgentModeRequest(kind: .tap, snapshotID: capture.snapshotID,
+                                                           ref: try Harness.ref(capture, "Tap counter")))
+        #expect(response.agent?.didError == true)
+        #expect(harness.device.touches.isEmpty && harness.device.state.taps == 0)
+        #expect(harness.device.reads > reads)
     }
 
     @Test("A control another process covers is refused with nothing sent")
