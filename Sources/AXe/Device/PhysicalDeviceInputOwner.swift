@@ -46,6 +46,8 @@ actor PhysicalDeviceInputOwner {
     private var contact: HeldContact?
     private var pressedKeys: [UInt64] = []
     private var pressedButton: PhysicalDeviceButton?
+    /// A stale display report a tree read settled; see `PhysicalDeviceDisplay.settled(byApplicationFrames:)`.
+    private var settled: PhysicalDeviceDisplay?
 
     private init(directory: DeviceServiceDirectory, tunnelAddress: String, deviceIdentifier: String,
                  coreDeviceVersion: String, lease: PhysicalDeviceInputLease) {
@@ -94,6 +96,11 @@ actor PhysicalDeviceInputOwner {
         defer { busy = false }
         return try await readDisplay(timeout: timeout)
     }
+
+    /// Keeps a tree read's settlement of a stale display report for as long as the device reports the
+    /// same display. The broker forgets it at the start of every lease.
+    func keep(settled display: PhysicalDeviceDisplay) { settled = display }
+    func forgetSettlement() { settled = nil }
 
     func perform(_ plan: [PhysicalTouchStep], on display: PhysicalDeviceDisplay? = nil,
                  allowPartial: Bool = false, admissionDeadline: ContinuousClock.Instant? = nil) async throws {
@@ -232,6 +239,7 @@ actor PhysicalDeviceInputOwner {
             }
             return interval.timeInterval
         }
+        settled = nil
         // Fail before rotating if the display cannot be read.
         var previous = try await readDisplay(timeout: remaining())
         let reply = try await directory.request(service: Self.controlService, body: [
@@ -334,10 +342,12 @@ actor PhysicalDeviceInputOwner {
             guard remaining > 0 else { throw DeviceServiceError.timeout }
             let share = min(remaining, Self.displayAnswerTime)
             do {
-                return try await PhysicalDeviceTrace.measure("display") {
+                let display = try await PhysicalDeviceTrace.measure("display") {
                     try await directory.readDisplay(deviceIdentifier: deviceIdentifier,
                         coreDeviceVersion: coreDeviceVersion, timeout: share)
                 }
+                if let settled, settled == display { return settled }
+                return display
             } catch let error as DeviceServiceError {
                 switch error {
                 case .timeout, .connectionFailed:

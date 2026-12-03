@@ -378,6 +378,36 @@ struct PhysicalDeviceDisplayTests {
         #expect(Self.failureCode { try stale.requireResolvedOrientation() } == "displayOrientationMismatch")
     }
 
+    @Test("A screen-sized app frame settles a lagging iPad display, and nothing else does")
+    func iPadSettlement() throws {
+        // Observed on 3 December 2026: sensor landscapeLeft, app frame 1389 × 970, display upside down.
+        let stale = try Self.iPad("rot270", "landscapeLeft")
+        #expect(stale.needsSettling)
+        let settled = try #require(stale.settled(byApplicationFrames: [CGSize(width: 1389, height: 970)]))
+        #expect(!settled.needsSettling)
+        #expect(settled == stale)
+        #expect(try settled.width == 1389)
+        #expect(try settled.interfaceDegrees == 270)
+        #expect(settled.nativeFrameRotation == 0)
+        #expect(Self.failureCode { _ = try settled.normalized(CGPoint(x: 10, y: 10)) } == nil)
+        // A portrait app frame means the app kept the display's orientation.
+        let kept = try #require(stale.settled(byApplicationFrames: [CGSize(width: 970, height: 1389)]))
+        #expect(try kept.interfaceDegrees == 180)
+        #expect(kept.nativeFrameRotation == 270)
+        // A window, or no frame, says nothing.
+        #expect(stale.settled(byApplicationFrames: [CGSize(width: 700, height: 900)]) == nil)
+        #expect(stale.settled(byApplicationFrames: []) == nil)
+        // Frames that disagree say nothing.
+        #expect(stale.settled(byApplicationFrames: [CGSize(width: 1389, height: 970), CGSize(width: 970, height: 1389)]) == nil)
+        // The two landscapes cannot be told apart by shape.
+        let opposite = try Self.iPad("rot180", "landscapeLeft")
+        #expect(opposite.needsSettling)
+        #expect(opposite.settled(byApplicationFrames: [CGSize(width: 1389, height: 970)]) == nil)
+        // Agreeing reports need nothing.
+        #expect(try !Self.iPad("rot0", "landscapeLeft").needsSettling)
+        #expect(try Self.iPad("rot0", "landscapeLeft").settled(byApplicationFrames: [CGSize(width: 1389, height: 970)]) == nil)
+    }
+
     @Test("An iPad reply without its orientation field refuses; a reported unknown does not")
     func iPadMissingOrientation() throws {
         let missing = try PhysicalDeviceDisplay(response: Self.response(native: "rot270", current: "rot0",

@@ -62,7 +62,7 @@ Same commands, refs, refusal codes and replies as on a simulator ([agent-referen
 - `unsupportedOnDevice`: selected simulator display options, side button, Apple Pay, `shutdown`, `hinge`, `clipboard`, `describe-ui --agent --web`.
 - Input, reads, video and `rotate` work on iPhone and iPad in every orientation.
 - `rotate` needs Orientation Lock off, else `rotationLocked`.
-- `rotationUnconfirmed` (rotate) or `displayOrientationMismatch` (touch): display state lagged the interface, or the app does not support that orientation. No input was sent. Rotate again, then read the screen before more input.
+- `rotationUnconfirmed` (rotate) or `displayOrientationMismatch` (touch): display state lagged the interface, or the app does not support that orientation. No input was sent. On an iPad, AXe first reads the screen to tell which is right and goes ahead when a full-screen app shows it, so the refusal means it could not tell. Rotate again, then read the screen before more input.
 
 ## iPhone Duo
 

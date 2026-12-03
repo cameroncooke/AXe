@@ -11,9 +11,10 @@ import Foundation
 ///
 /// On the iPad a simulated rotation sometimes left `currentOrientation` at its previous value while the
 /// interface turned. There, the reported device orientation followed the interface in every check,
-/// including under orientation lock, so AXe refuses touches when the two disagree. iPhones are exempt:
-/// an iPhone reports `portraitUpsideDown` while its interface stays in landscape.
-/// Equality compares the raw snapshot, so callers can detect display changes.
+/// including under orientation lock. When the two disagree, AXe refuses touches until a tree read
+/// settles which is right (`settled(byApplicationFrames:)`). iPhones are exempt: an iPhone reports
+/// `portraitUpsideDown` while its interface stays in landscape.
+/// Equality compares the raw snapshot, not a settlement, so callers can detect display changes.
 struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     private let modeWidth: Double
     private let modeHeight: Double
@@ -34,6 +35,17 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     /// True when this is the active display of a device with several built-in displays and not its primary
     /// one: an iPhone Duo's inner screen, the only one that shows two apps side by side.
     let isSecondaryBuiltIn: Bool
+    /// The interface orientation a tree read chose when the display and the device orientation disagreed.
+    private var settledOrientation: OrientationCoordinateMath.Orientation?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.modeWidth == rhs.modeWidth && lhs.modeHeight == rhs.modeHeight && lhs.scale == rhs.scale
+            && lhs.nativeOrientation == rhs.nativeOrientation && lhs.currentOrientation == rhs.currentOrientation
+            && lhs.sensorOrientation == rhs.sensorOrientation && lhs.orientation == rhs.orientation
+            && lhs.displayID == rhs.displayID && lhs.hidTarget == rhs.hidTarget
+            && lhs.screenshotDisplayUniqueID == rhs.screenshotDisplayUniqueID
+            && lhs.isSecondaryBuiltIn == rhs.isSecondaryBuiltIn
+    }
 
     var width: Double {
         get throws { try resolvedOrientation().isLandscape ? portraitHeight : portraitWidth }
@@ -103,8 +115,51 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     }
 
     /// Clockwise degrees that turn a frame in the panel's native orientation, such as native H.264 video,
-    /// upright for the current interface.
-    var nativeFrameRotation: Int { Self.displayDegrees[currentOrientation] ?? 0 }
+    /// upright for the current interface: the display's own rotation, or the settled interface's.
+    var nativeFrameRotation: Int {
+        guard let settledOrientation, let native = Self.displayDegrees[nativeOrientation] else {
+            return Self.displayDegrees[currentOrientation] ?? 0
+        }
+        return (Self.degrees(settledOrientation) - native + 360) % 360
+    }
+
+    /// True when the display and the device orientation disagree and no tree read has settled which is right.
+    var needsSettling: Bool {
+        guard settledOrientation == nil, let sensorOrientation, let reported = Self.deviceOrientation[sensorOrientation] else {
+            return false
+        }
+        return reported != orientation
+    }
+
+    /// Settles a disagreement by the shape of the screen-sized application frames a tree read found. On
+    /// 3 December 2026 an iPad on a keyboard case reported `landscapeLeft` and an app frame of 1389 × 970
+    /// while its display still reported upside-down portrait; a screenshot confirmed `landscapeLeft`. The
+    /// reported orientation wins when the frames have its shape and not the display's, and the display wins
+    /// the other way round, which is what an app that does not support the device orientation would show.
+    /// Frames that are not the size of the screen, such as windows, say nothing; two reports of the same
+    /// shape, such as the two landscapes, cannot be told apart. Either way nothing is settled and the
+    /// refusal stands.
+    func settled(byApplicationFrames sizes: [CGSize]) -> PhysicalDeviceDisplay? {
+        guard needsSettling, let sensorOrientation, let reported = Self.deviceOrientation[sensorOrientation] else {
+            return nil
+        }
+        let screen = sizes.filter {
+            (abs($0.width - portraitWidth) < 1 && abs($0.height - portraitHeight) < 1)
+                || (abs($0.width - portraitHeight) < 1 && abs($0.height - portraitWidth) < 1)
+        }
+        guard let first = screen.first, abs(first.width - first.height) >= 1 else { return nil }
+        let landscape = first.width > first.height
+        guard screen.allSatisfy({ ($0.width > $0.height) == landscape }) else { return nil }
+        var settled = self
+        if reported.isLandscape == landscape, orientation.isLandscape != landscape {
+            settled.settledOrientation = reported
+        } else if orientation.isLandscape == landscape, reported.isLandscape != landscape {
+            settled.settledOrientation = orientation
+        } else {
+            return nil
+        }
+        return settled
+    }
 
     /// Points to pixels on this display.
     var uiScale: Double { scale }
@@ -197,6 +252,7 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     }
 
     private func resolvedOrientation() throws -> OrientationCoordinateMath.Orientation {
+        if let settledOrientation { return settledOrientation }
         if sensorOrientation == Self.missingSensor {
             throw CLIOutputFailure(code: "displayOrientationMismatch",
                 message: "The device did not report its orientation, so AXe cannot confirm the display orientation. "
@@ -206,7 +262,8 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
             throw CLIOutputFailure(code: "displayOrientationMismatch",
                 message: "The device reports \(sensorOrientation), but its display reports a different orientation. "
                     + "This happens after some simulated rotations, or when the app does not support the device "
-                    + "orientation. AXe sent no input. Rotate the device again, or to an orientation the app supports.")
+                    + "orientation, and a read of the screen did not show which is right. AXe sent no input. Rotate the "
+                    + "device again, or to an orientation the app supports.")
         }
         return orientation
     }
@@ -214,6 +271,14 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     /// Recorded when the reply has no orientation field. A reported value such as `unknown` (flat since
     /// boot) is kept and accepted; only a missing field refuses, because the check cannot run at all.
     private static let missingSensor = "<missing>"
+    private static func degrees(_ orientation: OrientationCoordinateMath.Orientation) -> Int {
+        switch orientation {
+        case .portrait: 0
+        case .landscape: 90
+        case .portraitUpsideDown: 180
+        case .landscapeFlipped: 270
+        }
+    }
     private static let displayDegrees = ["rot0": 0, "rot90": 90, "rot180": 180, "rot270": 270]
     private static let interfaceOrientation: [Int: OrientationCoordinateMath.Orientation] = [
         0: .portrait, 90: .landscape, 180: .portraitUpsideDown, 270: .landscapeFlipped,

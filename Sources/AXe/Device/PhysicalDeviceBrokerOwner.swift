@@ -73,6 +73,8 @@ actor PhysicalDeviceBrokerOwner {
 
     func begin() async throws {
         readinessFailure = nil
+        // A settled display report holds for one lease: the app in front may change between commands.
+        await input?.forgetSettlement()
         tunnelHold?.ensureRunning()
         if let input, lockRecheck.coversNewLease(at: .now), await input.acceptsInput { return }
         let listed: CoreDevice
@@ -180,9 +182,15 @@ actor PhysicalDeviceBrokerOwner {
         case .keepAlive:
             return .done
         case .display:
-            return .display(try await input.display())
-        case let .touch(steps, display, allowPartial, deadlineUptime):
-            if let display, try await input.display() != display {
+            return .display(try await settledDisplay(on: input, budget: ReadBudget(timeout: 16)))
+        case let .touch(steps, given, allowPartial, deadlineUptime):
+            let display: PhysicalDeviceDisplay
+            if let given {
+                display = given
+            } else {
+                display = try await settledDisplay(on: input, budget: ReadBudget(timeout: 16))
+            }
+            if given != nil, try await input.display() != display {
                 throw CLIOutputFailure(code: "screenChanged", message: "The physical display changed before the broker received the touch.")
             }
             let deadline: ContinuousClock.Instant?
@@ -331,7 +339,26 @@ actor PhysicalDeviceBrokerOwner {
             }
         }
         _ = try budget.remaining()
-        return snapshot
+        guard before.needsSettling, let settled = before.settled(byApplicationFrames: snapshot.roots.compactMap {
+            $0.frame.map { CGSize(width: $0.width, height: $0.height) }
+        }) else { return snapshot }
+        PhysicalDeviceTrace.note("display.settled", seconds: nil, "by the application frame")
+        await input.keep(settled: settled)
+        return PhysicalAccessibilitySnapshot(json: snapshot.json, roots: snapshot.roots, display: settled)
+    }
+
+    /// The display report, with a disagreement between the display and the device orientation settled by a
+    /// tree read when one is needed. Agreeing reports, and reports a tree read cannot settle, cost nothing
+    /// more; a disagreeing one costs one read, about 2.5 s on an iPad.
+    private func settledDisplay(on input: PhysicalDeviceInputOwner, budget: ReadBudget) async throws -> PhysicalDeviceDisplay {
+        let display = try await input.display(timeout: budget.remaining())
+        guard display.needsSettling else { return display }
+        do {
+            return try await readTree(on: input, budget: budget).display
+        } catch {
+            await closeAccessibility()
+            throw error
+        }
     }
 
     /// Reads the split-view divider on a fresh tree and performs one of its actions when one is named.
@@ -339,7 +366,7 @@ actor PhysicalDeviceBrokerOwner {
     /// the tree does not hold, on that tree's sequence.
     private func splitView(performing action: String?, on input: PhysicalDeviceInputOwner) async throws -> SplitViewState {
         let budget = try ReadBudget(timeout: 16)
-        let display = try await input.display(timeout: budget.remaining())
+        let display = try await settledDisplay(on: input, budget: budget)
         let (session, connected) = try await accessibilitySession(on: input, budget: budget)
         let archive = try await currentArchive(of: session, connected: connected, budget: budget)
         let sequence = try await session.snapshot(timeout: budget.remaining()).sequence
@@ -360,7 +387,7 @@ actor PhysicalDeviceBrokerOwner {
 
     private func semanticPress(_ identifier: String, on input: PhysicalDeviceInputOwner) async throws -> PhysicalSemanticPressReceipt {
         let budget = try ReadBudget(timeout: 16)
-        let display = try await input.display(timeout: budget.remaining())
+        let display = try await settledDisplay(on: input, budget: budget)
         let bounds = try CGRect(x: 0, y: 0, width: display.width, height: display.height)
         let (session, connected) = try await accessibilitySession(on: input, budget: budget)
 
@@ -476,7 +503,7 @@ actor PhysicalDeviceBrokerOwner {
 
 extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
     func agentDisplay() async throws -> PhysicalDeviceDisplay {
-        try await agentInput().display()
+        try await settledDisplay(on: agentInput(), budget: ReadBudget(timeout: PhysicalAccessibility.readBudget))
     }
 
     func agentTree(pid: Int32?, everyApplication: Bool) async throws -> (json: Data, display: PhysicalDeviceDisplay) {
