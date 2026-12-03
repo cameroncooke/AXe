@@ -51,6 +51,10 @@ actor PhysicalDeviceBrokerOwner {
     private var device: CoreDevice?
     private var input: PhysicalDeviceInputOwner?
     private var accessibility: DeviceAccessibilitySession?
+    /// The last tree read, projected, while the device has reported no change since; see `readTree`.
+    private var heldRead: HeldRead?
+    /// The readiness read a lease started beside its work; see `begin`.
+    private var pendingReadiness: Task<CoreDevice, Error>?
     private var lockRecheck = PhysicalLockRecheck()
     /// Agent mode's table and executor, made on the first agent request.
     private var agent: PhysicalAgentSession?
@@ -74,7 +78,17 @@ actor PhysicalDeviceBrokerOwner {
             device = found
             listed = found
         }
-        let current = try await PhysicalDeviceInputOwner.readyDevice(listed)
+        if let input, tunnelHold != nil, await input.acceptsInput {
+            // The connection works and the tunnel is held, so the lease's first work can start now:
+            // readiness, two `devicectl` runs and 0.75 to 0.9 s, runs beside it. No input goes before it
+            // has passed (`settleReadiness`), and no answer is returned before it has.
+            pendingReadiness = Task.detached {
+                try await PhysicalDeviceTrace.measure("lease.readiness") { try await PhysicalDeviceInputOwner.readyDevice(listed) }
+            }
+            lockRecheck.leaseStarted(at: .now)
+            return
+        }
+        let current = try await PhysicalDeviceTrace.measure("lease.readiness") { try await PhysicalDeviceInputOwner.readyDevice(listed) }
         lockRecheck.leaseStarted(at: .now)
         // The readiness read above opened the tunnel; from here the broker keeps it.
         if tunnelHold == nil { tunnelHold = PhysicalDeviceTunnelHold(device: current) }
@@ -84,13 +98,33 @@ actor PhysicalDeviceBrokerOwner {
         input = try await PhysicalDeviceInputOwner.connectReadyDevice(current)
     }
 
+    /// Waits for the readiness read a lease started beside its work, and fails as `begin` would have
+    /// when it found the device locked or not ready. Input and every answer wait for it.
+    private func settleReadiness() async throws {
+        guard let pending = pendingReadiness else { return }
+        pendingReadiness = nil
+        do {
+            let current = try await pending.value
+            if let input, await input.matchesReadyDevice(current) { return }
+            // The device's connection changed under this lease: the next lease connects afresh.
+            await closeConnections()
+            throw CLIOutputFailure(code: "deviceBrokerUnavailable",
+                message: "The device's connection changed during this command, so nothing more was sent. Run the command again.")
+        } catch {
+            lockRecheck.operationFailed()
+            throw error
+        }
+    }
+
     private func admitInput(_ operation: PhysicalDeviceBrokerOperation, on device: CoreDevice) async throws {
         guard operation.sendsInput else { return }
+        // An agent request sends its input in steps, each of which waits for readiness itself.
+        if !operation.isAgent { try await settleReadiness() }
         if lockRecheck.lockedByButton {
             throw CLIOutputFailure(code: "deviceLocked",
                 message: "The lock button was pressed earlier in this command. Unlock the device before sending more input.")
         }
-        if lockRecheck.needsCheck(at: .now), try await CoreDeviceInventory.lockState(for: device) != false {
+        if lockRecheck.needsCheck(at: .now), try await PhysicalDeviceTrace.measure("lease.lockState", { try await CoreDeviceInventory.lockState(for: device) }) != false {
             throw CLIOutputFailure(code: "deviceLocked", message: "Unlock the device before sending input or reading its screen.")
         }
     }
@@ -109,9 +143,19 @@ actor PhysicalDeviceBrokerOwner {
         }
         do {
             try await admitInput(operation, on: device)
+            // Input changes the screen: no read from before it stands for one after it.
+            if operation.sendsInput { heldRead = nil }
             // Input from any other command changes the screen under a capture's refs.
             if operation.sendsInput, !operation.isAgent { await agent?.invalidate() }
-            let value = try await perform(operation, on: input)
+            let value: PhysicalDeviceBrokerValue
+            do {
+                value = try await perform(operation, on: input)
+            } catch {
+                // A device found locked or not ready explains the failure better than the failure does.
+                try await settleReadiness()
+                throw error
+            }
+            try await settleReadiness()
             recordInput(operation)
             return value
         } catch {
@@ -155,7 +199,7 @@ actor PhysicalDeviceBrokerOwner {
             return .done
         case let .tree(timeout):
             do {
-                let snapshot = try await readTree(on: input, budget: ReadBudget(timeout: timeout))
+                let snapshot = try await readTree(on: input, budget: ReadBudget(timeout: timeout)).snapshot
                 return .tree(snapshot.json, display: snapshot.display)
             } catch {
                 await closeAccessibility()
@@ -194,6 +238,8 @@ actor PhysicalDeviceBrokerOwner {
     }
 
     func end() async throws {
+        pendingReadiness?.cancel()
+        pendingReadiness = nil
         guard let input else { return }
         do {
             try await input.finishClient()
@@ -217,6 +263,7 @@ actor PhysicalDeviceBrokerOwner {
     }
 
     private func closeAccessibility() async {
+        heldRead = nil
         guard let accessibility else { return }
         self.accessibility = nil
         await accessibility.close()
@@ -243,14 +290,45 @@ actor PhysicalDeviceBrokerOwner {
             : try await session.readArchive(timeout: budget.remaining())
     }
 
+    /// A read kept for the next one: the projected tree, the display it was read on, what was asked
+    /// for, and the sequence the session published it under.
+    private struct HeldRead {
+        let sequence: UInt64
+        let display: PhysicalDeviceDisplay
+        let request: String
+        let snapshot: PhysicalAccessibilitySnapshot
+        let read: ContinuousClock.Instant
+    }
+
+
+    /// The device's tree, projected.
+    ///
+    /// A read takes the device 1.3 to 2.5 seconds, and an agent action used to read before its input and
+    /// again after it. The channel a tree came on stays open, and the device pushes on it again when it
+    /// reports a change, at which the session drops the tree it held (`heldSequence`). `reuseWithin` lets
+    /// the last read stand while the session still holds its tree, on the same display, with no input
+    /// sent since: the read that ended one action, or the capture, is the one the next action's check
+    /// begins with. A device does not push every change (an iPad Pro pushed nothing when a hidden button
+    /// was shown, December 2026), so it is offered only to an input's own check, which then confirms its
+    /// target live at the touch point; a capture an agent asks for is always read fresh.
     private func readTree(on input: PhysicalDeviceInputOwner, budget: ReadBudget,
                           additionalKeys: Set<FBAXKeys> = [],
-                          whole: PhysicalAccessibility.Bound? = nil) async throws -> PhysicalAccessibilitySnapshot {
+                          whole: PhysicalAccessibility.Bound? = nil,
+                          reuseWithin: Duration? = nil) async throws -> (snapshot: PhysicalAccessibilitySnapshot, reused: Bool) {
         let before = try await input.display(timeout: budget.remaining())
         let (session, connected) = try await accessibilitySession(on: input, budget: budget)
-        let archive = try await PhysicalDeviceTrace.measure("tree.archive") {
-            try await currentArchive(of: session, connected: connected, budget: budget)
+        let request = "\(additionalKeys.map(\.rawValue).sorted())|\(whole.map { "\($0.pid.map(String.init) ?? "front")" } ?? "every")"
+        if let reuseWithin, !connected, let held = heldRead, held.request == request, held.display == before,
+           session.heldSequence == held.sequence, ContinuousClock.now - held.read < reuseWithin {
+            PhysicalDeviceTrace.note("tree.reused", seconds: nil, "sequence \(held.sequence)")
+            return (held.snapshot, true)
         }
+        heldRead = nil
+        let tree = try await PhysicalDeviceTrace.measure("tree.archive") {
+            connected ? try await session.snapshot(timeout: budget.remaining())
+                : try await session.readSnapshot(timeout: budget.remaining())
+        }
+        let archive = tree.archive
         let after = try await input.display(timeout: budget.remaining())
         guard before == after else {
             throw CLIOutputFailure(code: "screenChanged", message: "The device display changed during the accessibility read.")
@@ -272,7 +350,8 @@ actor PhysicalDeviceBrokerOwner {
             }
         }
         _ = try budget.remaining()
-        return snapshot
+        heldRead = HeldRead(sequence: tree.sequence, display: before, request: request, snapshot: snapshot, read: .now)
+        return (snapshot, false)
     }
 
     /// Reads the split-view divider on a fresh tree and performs one of its actions when one is named.
@@ -421,11 +500,21 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
     }
 
     func agentTree(pid: Int32?, everyApplication: Bool) async throws -> (json: Data, display: PhysicalDeviceDisplay) {
+        let read = try await agentRead(pid: pid, everyApplication: everyApplication)
+        return (read.json, read.display)
+    }
+
+    func agentCheckTree(pid: Int32?, maxAge: Duration) async throws -> (json: Data, display: PhysicalDeviceDisplay, reused: Bool) {
+        try await agentRead(pid: pid, everyApplication: false, reuseWithin: maxAge)
+    }
+
+    private func agentRead(pid: Int32?, everyApplication: Bool, reuseWithin: Duration? = nil) async throws -> (json: Data, display: PhysicalDeviceDisplay, reused: Bool) {
         do {
-            let snapshot = try await readTree(on: agentInput(), budget: ReadBudget(timeout: PhysicalAccessibility.readBudget),
+            let (snapshot, reused) = try await readTree(on: agentInput(), budget: ReadBudget(timeout: PhysicalAccessibility.readBudget),
                                               additionalKeys: [.focused],
-                                              whole: everyApplication ? nil : PhysicalAccessibility.Bound(pid: pid))
-            return (snapshot.json, snapshot.display)
+                                              whole: everyApplication ? nil : PhysicalAccessibility.Bound(pid: pid),
+                                              reuseWithin: reuseWithin)
+            return (snapshot.json, snapshot.display, reused)
         } catch {
             await closeAccessibility()
             throw error
@@ -439,6 +528,8 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
     }
 
     func agentPress(at point: CGPoint, on display: PhysicalDeviceDisplay, identifier: String) async throws -> PhysicalSemanticPressReceipt {
+        heldRead = nil
+        try await settleReadiness()
         let native = try display.nativePoint(point)
         let pressed = Pressed()
         do {
@@ -510,6 +601,10 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
             let named = try reader.labelAndRole(of: element)
             hit.label = named.label
             hit.role = named.role
+        case .label:
+            let named = try reader.labelAndRole(of: element)
+            hit.label = named.label
+            hit.role = named.role
         case .value:
             let state = try reader.valueAndRange(of: element)
             hit.value = state.value
@@ -563,6 +658,8 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
     }
 
     func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay, partial: Bool) async throws {
+        heldRead = nil
+        try await settleReadiness()
         let input = try agentInput()
         // Before a touch goes down and before each later move of a held one: a fold or a turn while a
         // slider is held must stop the drag, not send its next move at coordinates of the old screen.
@@ -574,6 +671,8 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
     }
 
     func agentKeys(_ steps: [PhysicalKeyStep]) async throws {
+        heldRead = nil
+        try await settleReadiness()
         try await agentInput().keys(steps)
         lockRecheck.inputSent(at: .now, lockButton: false)
     }

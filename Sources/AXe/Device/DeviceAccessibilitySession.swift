@@ -36,6 +36,21 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
     /// A repeated YES replays the old tree. Start a new DTX subscription and keep it
     /// alive for any request that uses a translation object from the returned archive.
     func readArchive(timeout: TimeInterval = 6) async throws -> PhysicalAXTreeArchive {
+        try await readSnapshot(timeout: timeout).archive
+    }
+
+    /// False once the worker has stopped, for example after the device closed the connection.
+    var isOpen: Bool { lock.withLock { state.terminal == nil } }
+
+    /// The sequence of the tree this session holds now, or nil when it holds none: a channel that has
+    /// given its tree drops it as soon as the device pushes anything more, which it does when the
+    /// screen changes. So a sequence that is still held says the device has reported no change since.
+    var heldSequence: UInt64? {
+        lock.withLock { state.terminal == nil && !state.refreshing ? state.snapshot?.sequence : nil }
+    }
+
+    /// A fresh tree, as `readArchive`, with the sequence it was published under.
+    func readSnapshot(timeout: TimeInterval = 6) async throws -> DeviceAccessibilitySnapshot {
         try Self.validateTimeout(timeout)
         try Task.checkCancellation()
         let generation = try lock.withLock {
@@ -48,15 +63,12 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
             return generation
         }
         do {
-            return try await waitForSnapshot(after: nil, generation: generation.id, deadline: generation.deadline).archive
+            return try await waitForSnapshot(after: nil, generation: generation.id, deadline: generation.deadline)
         } catch {
             terminate(error)
             throw error
         }
     }
-
-    /// False once the worker has stopped, for example after the device closed the connection.
-    var isOpen: Bool { lock.withLock { state.terminal == nil } }
 
     func snapshot(after sequence: UInt64? = nil, timeout: TimeInterval = 6) async throws -> DeviceAccessibilitySnapshot {
         try Self.validateTimeout(timeout)
@@ -139,7 +151,11 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
                 read = read.generation == generation.id ? (generation.id, read.channels + 1) : (generation.id, 0)
                 let timeout = try Self.remaining(until: generation.deadline, failure: Self.treeUnavailable)
                 let earlier = read.channels
+                let opening = ContinuousClock.now
                 try await directory.withRawService(Self.service, timeout: timeout) { socket in
+                    if PhysicalDeviceTrace.isOn {
+                        PhysicalDeviceTrace.note("ax.connect", seconds: (ContinuousClock.now - opening).timeInterval)
+                    }
                     try self.runChannel(socket, generation: generation, earlierChannels: earlier)
                 }
             }
@@ -168,6 +184,7 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
             throw DeviceServiceError.invalidProtocol("DTX: expected the peer capability message")
         }
         if capabilities.expectsReply { try socket.write(capabilities.acknowledgement()) }
+        PhysicalDeviceTrace.note("ax.subscribe")
 
         defer {
             socket.renewDeadline(after: 0.5)
@@ -240,6 +257,7 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
                     // Resubscribe only when nothing arrived. On the iPad keyboard screen the AdditionalData
                     // push followed its InitialDump after the retry point; a reset discarded that pair.
                     retryNeeded = false
+                    if !firstTree { PhysicalDeviceTrace.note("ax.change", seconds: nil, "the device pushed again; the held tree is dropped") }
                     clearSnapshot(generation: generation.id)
                     switch try admission.admit(bytes) {
                     case .complete(let archive):
@@ -247,7 +265,7 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
                         publish(archive, generation: generation.id)
                         firstTree = false
                     case .waiting:
-                        break
+                        PhysicalDeviceTrace.note("ax.part", seconds: nil, "first part, \(bytes.count) bytes")
                     case .mismatched:
                         // The two halves disagree, so the screen changed between them, and the device
                         // sends nothing more on this subscription: before this, the read waited out its

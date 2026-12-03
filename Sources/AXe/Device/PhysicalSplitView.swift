@@ -84,6 +84,10 @@ enum PhysicalSplitView {
             guard let frame = applications.first?["frame"] as? [String: Any],
                   let width = (frame["width"] as? NSNumber)?.doubleValue, let height = (frame["height"] as? NSNumber)?.doubleValue,
                   width > 0, height > 0, let displayID = display.displayID.flatMap(UInt32.init(exactly:)) else { return root }
+            // An app the size of the screen is in no window that could be anywhere: it is at the screen's
+            // corner, as an iPad set to Full-Screen Apps always shows one. Seven round trips, 0.45 s on
+            // an iPad Pro, are not asked.
+            if abs(width - (try display.width)) < 1, abs(height - (try display.height)) < 1 { return root }
             func hit(_ point: CGPoint) throws -> Element? {
                 try reader.hit(at: display.nativePoint(point), displayID: displayID)
             }

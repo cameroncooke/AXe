@@ -8,6 +8,10 @@ protocol PhysicalAgentDevice: Sendable {
     /// A fresh read of the screen with each element's focus state: the application with this process,
     /// or the frontmost, in full, and any other on screen by name.
     func agentTree(pid: Int32?, everyApplication: Bool) async throws -> (json: Data, display: PhysicalDeviceDisplay)
+    /// The read an input's own check begins with: the last read, when the device has pushed nothing
+    /// since and no input has gone, or else a fresh one. `reused` says which. A reused read can be out of
+    /// date (a device does not push every change), so its caller confirms the target live before input.
+    func agentCheckTree(pid: Int32?, maxAge: Duration) async throws -> (json: Data, display: PhysicalDeviceDisplay, reused: Bool)
     /// What the device finds at a point of the interface, asked of the tree last read.
     func agentHit(at point: CGPoint, on display: PhysicalDeviceDisplay, detail: PhysicalAgentHit.Detail) async throws -> PhysicalAgentHit?
     /// A native press on the checkbox at a point, with no touch, in whichever app is there.
@@ -16,6 +20,13 @@ protocol PhysicalAgentDevice: Sendable {
     /// with the finger still down, for the next call to move or lift.
     func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay, partial: Bool) async throws
     func agentKeys(_ steps: [PhysicalKeyStep]) async throws
+}
+
+extension PhysicalAgentDevice {
+    func agentCheckTree(pid: Int32?, maxAge: Duration) async throws -> (json: Data, display: PhysicalDeviceDisplay, reused: Bool) {
+        let tree = try await agentTree(pid: pid, everyApplication: false)
+        return (tree.json, tree.display, false)
+    }
 }
 
 /// Agent mode's executor for a physical iPhone or iPad.
@@ -27,7 +38,9 @@ protocol PhysicalAgentDevice: Sendable {
 /// touch point, and only then send. Nothing is sent after a failed check, and nothing is sent twice.
 ///
 /// What differs from a simulator, each measured on an iPhone Duo and an iPad Pro (iOS 27):
-/// - A read costs 1 to 5 seconds, so an action costs two: its own check and the replacement capture.
+/// - A read costs 1.5 to 4 seconds. An action's own check uses the read that ended the action before
+///   it, or the capture, while the device has pushed no change since, and confirms its target live at
+///   the touch point; so an action usually costs one read, its replacement capture.
 /// - An element has no number that lasts between reads; see `PhysicalAgentTree`.
 /// - The first touch point is checked by one live lookup, about 50 ms, in place of the simulator's
 ///   hit test and confirming hit.
@@ -103,6 +116,8 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         let pid: Int32
         let started: Double
         let finished: Double
+        /// The read was the last one, kept while the device pushed no change: see `agentCheckTree`.
+        var reused = false
         static let metadata = FBSimulatorAXNativeIdentityMetadata(complete: true)
 
         func snapshot() throws -> AgentModeSnapshot {
@@ -114,8 +129,9 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
 
     /// One read of the screen, bound to the application the request names or the frontmost one, on the
     /// display the request names.
-    private func read(_ request: SelectedHIDRequest, pid: Int32?, context: inout SelectedHIDContext?) async throws -> Screen {
-        let screen = try await read(pid: pid, context: &context)
+    private func read(_ request: SelectedHIDRequest, pid: Int32?, context: inout SelectedHIDContext?,
+                      check: Duration? = nil) async throws -> Screen {
+        let screen = try await read(pid: pid, context: &context, check: check)
         if let screenID = request.screenID, let screenUUID = request.screenUUID {
             guard screenID == screen.context.screenID, screenUUID == UUID(uuidString: screen.context.screenUUID) else {
                 throw AgentModeFailure("contextChanged", "The device folded, rotated or changed its display after this snapshot, so nothing was sent. \(AgentModeFailure.actFromCapture)")
@@ -125,9 +141,19 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         return screen
     }
 
-    private func read(pid: Int32?, context: inout SelectedHIDContext?) async throws -> Screen {
+    /// How old a kept read may be for an input whose target is confirmed live at its touch point.
+    static let confirmedCheckAge: Duration = .seconds(20)
+    /// How old a kept read may be for keys, which have no touch point to confirm: the read that ended
+    /// the focus tap of `type --focus`, a moment before.
+    static let keysCheckAge: Duration = .seconds(2)
+
+    private func read(pid: Int32?, context: inout SelectedHIDContext?, check: Duration? = nil) async throws -> Screen {
         let started = currentTime
-        let tree = try await PhaseTimer.measure("device.tree") { try await device.agentTree(pid: pid, everyApplication: false) }
+        let tree = try await PhaseTimer.measure("device.tree") { () async throws -> (json: Data, display: PhysicalDeviceDisplay, reused: Bool) in
+            if let check { return try await device.agentCheckTree(pid: pid, maxAge: check) }
+            let fresh = try await device.agentTree(pid: pid, everyApplication: false)
+            return (fresh.json, fresh.display, false)
+        }
         let measured = try PhysicalAgentTree.context(udid: udid, display: tree.display)
         context = measured
         let roots = try PhysicalAgentTree.roots(json: tree.json)
@@ -140,7 +166,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             throw AgentModeFailure("processEvidenceMissing", "AXe could not confirm which app owns the screen, so nothing was sent. The app may still be launching: run describe-ui --agent again.")
         }
         return Screen(display: tree.display, context: measured, roots: roots, application: application, pid: bound,
-                      started: started, finished: currentTime)
+                      started: started, finished: currentTime, reused: tree.reused)
     }
 
     private func describe(_ request: SelectedHIDRequest, ax: SelectedAXRequest,
@@ -183,22 +209,33 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             throw AgentModeFailure("missingTarget", "The tap target is no longer on screen, so nothing was sent. \(AgentModeFailure.actFromCapture)")
         }
         if ax.preDelay > 0 { try await Task.sleep(for: .seconds(ax.preDelay)) }
-        let screen = try await read(request, pid: pid, context: &context)
-        try batchTap?.validateContext(screen.context, pid: screen.pid)
-        let snapshot = try screen.snapshot()
-        let node = try snapshot.match(target: chosen)
-        if let batchTap {
-            _ = try batchTap.validateOwnedSnapshot(roots: [screen.application], nativeIdentityMetadata: Screen.metadata,
-                context: screen.context, pid: screen.pid, nativeTarget: node)
-        } else if let admission = request.agentAdmission {
-            try admission.validateScreen(snapshot)
-            try admission.target?.validate(node)
+        var screen = try await read(request, pid: pid, context: &context, check: Self.confirmedCheckAge)
+        var node: FBSimulatorAXNode
+        var point: CGPoint
+        while true {
+            try batchTap?.validateContext(screen.context, pid: screen.pid)
+            let snapshot = try screen.snapshot()
+            node = try snapshot.match(target: chosen)
+            if let batchTap {
+                _ = try batchTap.validateOwnedSnapshot(roots: [screen.application], nativeIdentityMetadata: Screen.metadata,
+                    context: screen.context, pid: screen.pid, nativeTarget: node)
+            } else if let admission = request.agentAdmission {
+                try admission.validateScreen(snapshot)
+                try admission.target?.validate(node)
+            }
+            guard let frame = node.frame, frame.width > 0, frame.height > 0, node.enabled != false, node.hidden != true else {
+                throw AgentModeFailure("targetMissing", "The control is hidden, disabled or has no place on screen, so nothing was sent. \(AgentModeFailure.actFromCapture)")
+            }
+            point = CGPoint(x: frame.midX, y: frame.midY)
+            if screen.reused {
+                // A kept read stands only if the device confirms the control at its place now.
+                if try await confirmedLive(node, at: point, on: screen) { break }
+                screen = try await read(request, pid: pid, context: &context)
+                continue
+            }
+            try await requireClear(node, at: point, on: screen)
+            break
         }
-        guard let frame = node.frame, frame.width > 0, frame.height > 0, node.enabled != false, node.hidden != true else {
-            throw AgentModeFailure("targetMissing", "The control is hidden, disabled or has no place on screen, so nothing was sent. \(AgentModeFailure.actFromCapture)")
-        }
-        let point = CGPoint(x: frame.midX, y: frame.midY)
-        try await requireClear(node, at: point, on: screen)
 
         let steps: [PhysicalTouchStep]
         switch ax.kind {
@@ -246,6 +283,27 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         case .otherProcess, .otherElement:
             throw AgentModeFailure("targetCovered", "Another control is at the tap point (yours is covered or has moved), so nothing was sent. Check the capture in this reply, then scroll it into view, close what covers it, or choose it again.")
         }
+    }
+
+    /// Whether the device finds the target itself at the point, now, with the label the read gave it:
+    /// what a read kept from before (see `agentCheckTree`) must be confirmed by before any input. False
+    /// sends the caller to a fresh read, never to input.
+    private func confirmedLive(_ node: FBSimulatorAXNode, at point: CGPoint, on screen: Screen) async throws -> Bool {
+        let hit: PhysicalAgentHit?
+        do {
+            hit = try await PhaseTimer.measure("device.confirm") {
+                try await device.agentHit(at: point, on: screen.display, detail: .label)
+            }
+        } catch let failure as CLIOutputFailure where failure.code == "treeUnavailable" {
+            // The device has pushed since: the kept read is out of date.
+            return false
+        }
+        guard let hit, case .clear = PhysicalAgentTree.cover(of: node, at: point, hit: hit, in: screen.application) else {
+            return false
+        }
+        let label = hit.label ?? ""
+        let expected = node.label ?? ""
+        return label == expected || (!label.isEmpty && expected.contains(label))
     }
 
     // MARK: - Accessibility press
@@ -435,7 +493,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             (field, measured) = known
             context = measured
         } else {
-            let screen = try await read(request, pid: pid, context: &context)
+            let screen = try await read(request, pid: pid, context: &context, check: Self.keysCheckAge)
             let snapshot = try screen.snapshot()
             let node = try snapshot.match(target: keyboard.fieldTarget)
             try request.agentAdmission?.target?.validate(node, allowingValueChange: false,
@@ -634,7 +692,8 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             leading.removeFirst()
         }
         if before > 0 { try await Task.sleep(for: .seconds(before)) }
-        let screen = try await read(request, pid: admission.expectedPID, context: &context)
+        var screen = try await read(request, pid: admission.expectedPID, context: &context, check: Self.confirmedCheckAge)
+        while true {
         let snapshot = try screen.snapshot()
         try admission.validateScreen(snapshot)
         let size = CGSize(width: screen.context.logicalWidth, height: screen.context.logicalHeight)
@@ -666,18 +725,39 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             } else {
                 point = first
             }
-            try await requireClear(node, at: point, on: screen)
-        } else if let hit = try await device.agentHit(at: first, on: screen.display, detail: .none), hit.pid != screen.pid,
-                  !Self.belongs(hit.pid, to: screen.application) {
-            // A coordinate action has no control to check, only its app: another process at the first
-            // point is an alert or another app.
-            throw AgentModeFailure("targetCovered", "Another app or an alert is at the first touch point, so nothing was sent. Check the capture in this reply and choose the point again.")
+            if screen.reused {
+                // A kept read stands only if the device confirms the control at its place now.
+                guard try await confirmedLive(node, at: point, on: screen) else {
+                    screen = try await read(request, pid: admission.expectedPID, context: &context)
+                    continue
+                }
+            } else {
+                try await requireClear(node, at: point, on: screen)
+            }
+        } else {
+            let hit: PhysicalAgentHit?
+            do {
+                hit = try await device.agentHit(at: first, on: screen.display, detail: .none)
+            } catch let failure as CLIOutputFailure where failure.code == "treeUnavailable" && screen.reused {
+                screen = try await read(request, pid: admission.expectedPID, context: &context)
+                continue
+            }
+            if screen.reused, hit == nil {
+                screen = try await read(request, pid: admission.expectedPID, context: &context)
+                continue
+            }
+            if let hit, hit.pid != screen.pid, !Self.belongs(hit.pid, to: screen.application) {
+                // A coordinate action has no control to check, only its app: another process at the first
+                // point is an alert or another app.
+                throw AgentModeFailure("targetCovered", "Another app or an alert is at the first touch point, so nothing was sent. Check the capture in this reply and choose the point again.")
+            }
         }
         try await send(steps, on: screen.display, sent: &sent)
         if after > 0 { try await Task.sleep(for: .seconds(after)) }
         var response = succeeded(request, outcome: "enqueuedAndDrained", count: sent.count, context: screen.context)
         response.splitView = Self.halves(screen)
         return response
+        }
     }
 
     private static func semanticTarget(_ admission: AgentModeAdmission) -> SelectedNativeTarget? {

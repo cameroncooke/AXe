@@ -320,5 +320,7 @@ struct PhysicalAgentHit: Codable, Sendable, Equatable {
         case focus
         /// Its value and the range it reports.
         case value
+        /// Its label and role.
+        case label
     }
 }

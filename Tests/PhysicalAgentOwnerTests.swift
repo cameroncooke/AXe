@@ -20,6 +20,12 @@ struct PhysicalAgentOwnerTests {
         private var slider = 0.5
         private var finger: CGPoint?
         private var covered = false
+        /// The tap button's label; `relabel` changes it with no push, as an app can.
+        private var buttonLabel = "Tap counter"
+        /// Whether an input's check is offered the last read, as the broker offers it while the device
+        /// has pushed nothing since.
+        private var keepReads = false
+        private var lastTree: Data?
         private(set) var touches: [[PhysicalTouchStep]] = []
         private(set) var keys: [[PhysicalKeyStep]] = []
         private(set) var reads = 0
@@ -36,11 +42,19 @@ struct PhysicalAgentOwnerTests {
         }
 
         func cover(_ value: Bool) { lock.withLock { covered = value } }
+        func keep(_ value: Bool) { lock.withLock { keepReads = value } }
+        func relabel(_ label: String) { lock.withLock { buttonLabel = label } }
         var state: (taps: Int, switchOn: Bool, text: String, slider: Double, fingerDown: Bool) {
             lock.withLock { (taps, switchOn, text, slider, finger != nil) }
         }
 
         func agentDisplay() async throws -> PhysicalDeviceDisplay { display }
+
+        func agentCheckTree(pid: Int32?, maxAge: Duration) async throws -> (json: Data, display: PhysicalDeviceDisplay, reused: Bool) {
+            if let kept = lock.withLock({ keepReads ? lastTree : nil }) { return (kept, display, true) }
+            let tree = try await agentTree(pid: pid, everyApplication: false)
+            return (tree.json, tree.display, false)
+        }
 
         func agentTree(pid: Int32?, everyApplication: Bool) async throws -> (json: Data, display: PhysicalDeviceDisplay) {
             let json: String = lock.withLock {
@@ -50,12 +64,13 @@ struct PhysicalAgentOwnerTests {
                 }
                 return #"""
                 [{"type":"Application","AXLabel":"Playground","pid":101,"enabled":true,"frame":{"x":0,"y":0,"width":402,"height":874},"children":[
-                  {"type":"Button","role":"AXButton","AXUniqueId":"feature.tap","AXLabel":"Tap counter","AXValue":"\#(taps)","pid":101,"enabled":true,"hidden":false,"focused":false,"frame":\#(frame(Self.button)),"children":[]},
+                  {"type":"Button","role":"AXButton","AXUniqueId":"feature.tap","AXLabel":"\#(buttonLabel)","AXValue":"\#(taps)","pid":101,"enabled":true,"hidden":false,"focused":false,"frame":\#(frame(Self.button)),"children":[]},
                   {"type":"CheckBox","role":"AXCheckBox","AXUniqueId":"feature.switch","AXLabel":"Switch control","AXValue":"\#(switchOn ? 1 : 0)","pid":101,"enabled":true,"hidden":false,"focused":false,"frame":\#(frame(Self.toggle)),"children":[]},
                   {"type":"TextField","role":"AXTextField","AXUniqueId":"feature.text","AXLabel":"Text entry","AXValue":"\#(text)","pid":101,"enabled":true,"hidden":false,"focused":\#(focused),"frame":\#(frame(Self.field)),"children":[]},
                   {"type":"Slider","role":"AXSlider","AXUniqueId":"feature.slider","AXLabel":"Horizontal value","AXValue":"\#(Int((slider * 100).rounded()))%","pid":101,"enabled":true,"hidden":false,"focused":false,"frame":\#(frame(Self.sliderFrame)),"children":[]}]}]
                 """#
             }
+            lock.withLock { lastTree = Data(json.utf8) }
             return (Data(json.utf8), display)
         }
 
@@ -66,6 +81,10 @@ struct PhysicalAgentOwnerTests {
                                                     (Self.field, "feature.text"), (Self.sliderFrame, "feature.slider")]
                 guard let (frame, identifier) = elements.first(where: { $0.0.contains(point) }) else { return nil }
                 var hit = PhysicalAgentHit(pid: 101, identifier: identifier, frame: frame)
+                if detail == .focus || detail == .label {
+                    hit.label = ["feature.tap": buttonLabel, "feature.switch": "Switch control", "feature.text": "Text entry",
+                                 "feature.slider": "Horizontal value"][identifier]
+                }
                 if detail == .focus { hit.focused = identifier == "feature.text" && focused }
                 if detail == .value, identifier == "feature.slider" {
                     hit.value = String(slider * 100)
@@ -87,6 +106,7 @@ struct PhysicalAgentOwnerTests {
 
         func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay, partial: Bool) async throws {
             lock.withLock {
+                lastTree = nil
                 touches.append(steps)
                 for step in steps {
                     guard let point = step.points.first else { continue }
@@ -113,6 +133,7 @@ struct PhysicalAgentOwnerTests {
 
         func agentKeys(_ steps: [PhysicalKeyStep]) async throws {
             lock.withLock {
+                lastTree = nil
                 keys.append(steps)
                 guard focused else { return }
                 for step in steps where step.pressed {
@@ -183,6 +204,36 @@ struct PhysicalAgentOwnerTests {
         #expect(harness.device.reads == reads + 2)
         #expect(response.agent?.data.action?.outcome == "enqueuedAndDrained")
         #expect(response.agent?.data.capture?.snapshotID != capture.snapshotID)
+    }
+
+    @Test("A ref tap's check uses the read kept since the capture when the device confirms the control at its place")
+    func keptRead() async throws {
+        let harness = try Harness()
+        harness.device.keep(true)
+        let capture = try await harness.capture()
+        let reads = harness.device.reads
+        let response = await harness.send(AgentModeRequest(kind: .tap, snapshotID: capture.snapshotID,
+                                                           ref: try Harness.ref(capture, "Tap counter")))
+        #expect(response.agent?.didError == false)
+        #expect(harness.device.state.taps == 1)
+        // Only the replacement capture is read: the check used the capture's read.
+        #expect(harness.device.reads == reads + 1)
+    }
+
+    @Test("A kept read the device does not confirm is read again, and a control that changed is not tapped")
+    func keptReadOutOfDate() async throws {
+        let harness = try Harness()
+        harness.device.keep(true)
+        let capture = try await harness.capture()
+        // The app changes the button with no push: the kept read still says "Tap counter".
+        harness.device.relabel("Delete everything")
+        let reads = harness.device.reads
+        let response = await harness.send(AgentModeRequest(kind: .tap, snapshotID: capture.snapshotID,
+                                                           ref: try Harness.ref(capture, "Tap counter")))
+        #expect(response.agent?.didError == true)
+        #expect(harness.device.touches.isEmpty && harness.device.state.taps == 0)
+        // The device's answer sent the check to a fresh read, which no longer holds the control.
+        #expect(harness.device.reads > reads)
     }
 
     @Test("A control another process covers is refused with nothing sent")

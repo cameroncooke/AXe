@@ -94,7 +94,8 @@ private enum PhysicalDeviceBrokerServer {
             let open = try await read(from: socket, timeout: Wire.frameTimeoutMilliseconds)
             guard case .open = open else { return true }
             began = true
-            let begin = await runMonitored(on: socket) { try await backend.begin() }
+            PhysicalDeviceTrace.note("lease.open")
+            let begin = await runMonitored(on: socket) { try await PhysicalDeviceTrace.measure("lease.begin") { try await backend.begin() } }
             if case let .failure(error) = begin {
                 let cleanup = await end(backend)
                 try? await write(Wire.Response.opened(cleanup ?? Wire.Failure(error)), to: socket)
