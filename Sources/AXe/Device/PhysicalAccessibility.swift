@@ -30,6 +30,14 @@ enum PhysicalAccessibility {
         }
     }
 
+    /// An application outside the pushed tree, such as the right half's in split view, is read a level
+    /// at a time: each level's whole-element reads go together and are answered in the order they went
+    /// (iPhone Duo, iOS 27.3, 3 December 2026: 42 reads of five screens, each read both ways, gave the
+    /// same tree every time, with up to 21 reads in flight answered in 0.1 s; one at a time they took
+    /// 70 ms each). `AXE_LIVE_BATCH=off` reads one element at a time, and `compare` reads both ways and
+    /// traces whether they matched. Read when the broker starts.
+    static let liveBatch = ProcessInfo.processInfo.environment["AXE_LIVE_BATCH"].flatMap { $0.isEmpty ? nil : $0 }
+
     /// The one application a read wants in full: the process named, or the frontmost when none is.
     struct Bound: Sendable {
         let pid: Int32?
@@ -37,14 +45,16 @@ enum PhysicalAccessibility {
 
     static func project(_ archive: PhysicalAXTreeArchive, display: PhysicalDeviceDisplay, windowed: Bool = false,
                         additionalKeys: Set<FBAXKeys> = [], whole: Bound? = nil,
-                        forward: ((FBPhysicalAXTreeProjection.LiveRequest) throws -> Data)? = nil) throws -> PhysicalAccessibilitySnapshot {
+                        forward: ((FBPhysicalAXTreeProjection.LiveRequest) throws -> Data)? = nil,
+                        forwardMany: (([FBPhysicalAXTreeProjection.LiveRequest]) throws -> [Data])? = nil) throws -> PhysicalAccessibilitySnapshot {
         let json: Data
         let roots: [AccessibilityElement]
         do {
             if let forward, display.isSecondaryBuiltIn {
                 // An iPhone Duo's inner screen can show a second app the pushed tree does not hold.
                 json = try FBPhysicalAXTreeProjection.read(archive: archive.data, entries: projectionEntries(archive),
-                                                           forward: forward, additionalKeys: additionalKeys) { root, reader in
+                                                           forward: forward, forwardMany: forwardMany,
+                                                           additionalKeys: additionalKeys) { root, reader in
                     try PhysicalSplitView.merged(root: root, reader: reader, display: display, whole: whole)
                 }
             } else if let forward, windowed {

@@ -48,7 +48,7 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
         try Task.checkCancellation()
         let generation = try lock.withLock {
             try requireOpen()
-            guard state.pending == nil, !state.refreshing else { throw Self.busy }
+            guard state.pending == nil, state.batch == nil, !state.refreshing else { throw Self.busy }
             let generation = Generation(id: state.generation.id + 1, deadline: ContinuousClock.now + .seconds(timeout))
             state.generation = generation
             state.refreshing = true
@@ -86,7 +86,7 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
         let waitUntil = DispatchTime.now() + timeout
         let pending = try lock.withLock {
             try requireOpen()
-            guard state.pending == nil, !state.refreshing else { throw Self.busy }
+            guard state.pending == nil, state.batch == nil, !state.refreshing else { throw Self.busy }
             if let expectedSequence, state.snapshot?.sequence != expectedSequence {
                 throw Self.screenChanged
             }
@@ -108,6 +108,38 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
         }
         return try lock.withLock {
             guard let result = pending.result else { throw Self.requestTimedOut }
+            return try result.get()
+        }
+    }
+
+    /// Several reads of an element's attributes (type 5), sent together, with each answer in the order
+    /// the requests went. The device's answers to these carry no target, so only their order ties each
+    /// to its request; see `FBPhysicalAXTreeProjection.LiveBridge.prefetch`.
+    func requestBatch(_ archives: [(archive: Data, identity: DeviceAXRequestIdentity)],
+                      timeout: TimeInterval) throws -> [Data] {
+        try Self.validateTimeout(timeout)
+        guard !archives.isEmpty, archives.count <= 64, archives.allSatisfy({
+            $0.identity.requestType == 5 && $0.identity.pid > 0 && $0.identity.objectID != 0
+                && $0.archive.count <= 32 * 1024 && $0.archive.starts(with: "bplist00".utf8)
+        }) else {
+            throw CLIOutputFailure(code: "invalidAccessibilityRequest", message: "The live accessibility batch has no supported targets.")
+        }
+        try Task.checkCancellation()
+        let waitUntil = DispatchTime.now() + timeout
+        let batch = try lock.withLock {
+            try requireOpen()
+            guard state.pending == nil, state.batch == nil, !state.refreshing else { throw Self.busy }
+            let batch = PendingBatch(requests: archives, deadline: ContinuousClock.now + .seconds(timeout))
+            state.batch = batch
+            return batch
+        }
+        if batch.ready.wait(timeout: waitUntil) == .timedOut {
+            lock.withLock {
+                if state.batch === batch { terminateLocked(Self.requestTimedOut) }
+            }
+        }
+        return try lock.withLock {
+            guard let result = batch.result else { throw Self.requestTimedOut }
             return try result.get()
         }
     }
@@ -202,6 +234,7 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
         var firstTree = true
         var admission = PhysicalAXTreeAdmission()
         var onWire: WireRequest?
+        var batchOnWire: WireBatch?
 
         while true {
             let phase = lock.withLock { (state.terminal == nil && state.generation.id == generation.id, state.pending) }
@@ -209,6 +242,16 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
             let now = ContinuousClock.now
             if firstTree, now >= generation.deadline { throw Self.treeUnavailable }
             if let pending = phase.1, now >= pending.deadline { throw Self.requestTimedOut }
+            let batch = lock.withLock { state.terminal == nil ? state.batch : nil }
+            if let batch, now >= batch.deadline { throw Self.requestTimedOut }
+            if let batch, batchOnWire == nil, onWire == nil, !firstTree {
+                socket.renewDeadline(after: try Self.remaining(until: batch.deadline, failure: Self.requestTimedOut))
+                var identifiers: [UInt32] = []
+                for request in batch.requests {
+                    identifiers.append(try send("processDataFromHost:", argument: request.archive as NSData, expectsReply: true))
+                }
+                batchOnWire = WireBatch(batch: batch, identifiers: identifiers)
+            }
 
             if let pending = phase.1, onWire == nil, try beginSending(pending) {
                 socket.renewDeadline(after: try Self.remaining(until: pending.deadline, failure: Self.requestTimedOut))
@@ -227,15 +270,22 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
             }
 
             guard try socket.isReadable(for: 0.04) else { continue }
-            let deadline = onWire?.pending.deadline ?? (firstTree ? generation.deadline : now + .seconds(2))
+            let deadline = onWire?.pending.deadline ?? batchOnWire?.batch.deadline
+                ?? (firstTree ? generation.deadline : now + .seconds(2))
             socket.renewDeadline(after: try Self.remaining(until: deadline,
-                failure: onWire == nil ? Self.treeUnavailable : Self.requestTimedOut))
+                failure: onWire == nil && batchOnWire == nil ? Self.treeUnavailable : Self.requestTimedOut))
             let message = try DeviceDTXMessage.read(from: socket.read(count:))
             if message.expectsReply, message.conversation == 0 {
                 try socket.write(message.acknowledgement())
             }
 
-            if message.conversation == 1, var request = onWire {
+            if message.conversation == 1, var wire = batchOnWire {
+                guard message.channel == 0, wire.identifiers.contains(message.identifier),
+                      message.isEmptyAcknowledgement, wire.acknowledged.insert(message.identifier).inserted else {
+                    throw Self.replyMismatch
+                }
+                batchOnWire = wire
+            } else if message.conversation == 1, var request = onWire {
                 guard message.channel == 0, message.identifier == request.identifier,
                       message.isEmptyAcknowledgement, !request.acknowledged else {
                     throw Self.replyMismatch
@@ -273,6 +323,12 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
                             return
                         }
                     }
+                } else if var wire = batchOnWire {
+                    guard metadata.requestType == 5, wire.responses.count < wire.identifiers.count else {
+                        throw Self.replyMismatch
+                    }
+                    wire.responses.append(bytes)
+                    batchOnWire = wire
                 } else if var request = onWire {
                     guard metadata.matches(request.pending.identity,
                               pinnedToFreshTree: request.pending.expectedSequence != nil),
@@ -287,6 +343,16 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
             if let request = onWire, request.acknowledged, let response = request.response {
                 try complete(request.pending, response: response)
                 onWire = nil
+            }
+            if let wire = batchOnWire, wire.acknowledged.count == wire.identifiers.count,
+               wire.responses.count == wire.identifiers.count {
+                lock.withLock {
+                    guard state.batch === wire.batch else { return }
+                    wire.batch.result = .success(wire.responses)
+                    state.batch = nil
+                    wire.batch.ready.signal()
+                }
+                batchOnWire = nil
             }
         }
     }
@@ -355,6 +421,11 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
             state.pending = nil
             pending.ready.signal()
         }
+        if let batch = state.batch {
+            batch.result = .failure(reason)
+            state.batch = nil
+            batch.ready.signal()
+        }
     }
 
     /// How long a mismatched pair waits before the next subscription, for the screen to come to rest.
@@ -403,6 +474,7 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
         var lastSequence: UInt64 = 0
         var snapshot: DeviceAccessibilitySnapshot?
         var pending: PendingRequest?
+        var batch: PendingBatch?
         var terminal: Error?
     }
 
@@ -422,6 +494,26 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
             self.expectedSequence = expectedSequence
             self.deadline = deadline
         }
+    }
+
+    private final class PendingBatch: @unchecked Sendable {
+        let requests: [(archive: Data, identity: DeviceAXRequestIdentity)]
+        let deadline: ContinuousClock.Instant
+        let ready = DispatchSemaphore(value: 0)
+        // The session lock protects result.
+        var result: Result<[Data], Error>?
+
+        init(requests: [(archive: Data, identity: DeviceAXRequestIdentity)], deadline: ContinuousClock.Instant) {
+            self.requests = requests
+            self.deadline = deadline
+        }
+    }
+
+    private struct WireBatch {
+        let batch: PendingBatch
+        let identifiers: [UInt32]
+        var acknowledged: Set<UInt32> = []
+        var responses: [Data] = []
     }
 
     private struct WireRequest {

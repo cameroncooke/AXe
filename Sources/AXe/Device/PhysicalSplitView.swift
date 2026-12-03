@@ -43,6 +43,12 @@ enum PhysicalSplitView {
                     if let frame = try elements(root).first?["frame"] { named["frame"] = frame }
                     return [named]
                 }
+                if PhysicalAccessibility.liveBatch == "compare" {
+                    let compared = try reader.applicationJSONCompared(application)
+                    PhysicalDeviceTrace.note("batch.compare", seconds: nil, String(format: "%@ serial %.3f batched %.3f bytes %d",
+                        compared.same ? "same" : "DIFFERENT", compared.serial, compared.batched, compared.json?.count ?? 0))
+                    return try compared.json.map(elements)
+                }
                 guard let json = try reader.applicationJSON(application) else { return nil }
                 return try elements(json)
             })

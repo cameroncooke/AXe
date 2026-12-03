@@ -202,9 +202,35 @@ public enum FBPhysicalAXTreeProjection {
             let element = translator.macPlatformElement(fromTranslation: objects[application.index]) as? FBAXPlatformElement else {
         return nil
       }
-      return try bridge.live {
+      guard bridge.canPrefetch else {
+        return try bridge.live {
+          try FBPhysicalAXTreeProjection.serialize(element, token: token, additionalKeys: additionalKeys)
+        }
+      }
+      return try bridge.prefetching {
         try FBPhysicalAXTreeProjection.serialize(element, token: token, additionalKeys: additionalKeys)
       }
+    }
+
+    /// The same application read twice, one element at a time and then a level at a time, for an
+    /// experiment that checks the device answers a level's requests in the order they went. Returns
+    /// the second read and whether the two were the same.
+    public func applicationJSONCompared(_ application: LiveElement) throws -> (json: Data?, same: Bool, serial: TimeInterval, batched: TimeInterval) {
+      guard application.isApplication, objects.indices.contains(application.index),
+            let element = translator.macPlatformElement(fromTranslation: objects[application.index]) as? FBAXPlatformElement else {
+        return (nil, false, 0, 0)
+      }
+      let started = ProcessInfo.processInfo.systemUptime
+      let serial = try bridge.live {
+        try FBPhysicalAXTreeProjection.serialize(element, token: token, additionalKeys: additionalKeys)
+      }
+      let middle = ProcessInfo.processInfo.systemUptime
+      bridge.forgetLiveAnswers()
+      let batched = try bridge.prefetching {
+        try FBPhysicalAXTreeProjection.serialize(element, token: token, additionalKeys: additionalKeys)
+      }
+      let ended = ProcessInfo.processInfo.systemUptime
+      return (batched, serial == batched, middle - started, ended - middle)
     }
 
     private func objects(attribute: UInt64, parameter: Int?, of element: LiveElement) throws -> [AXPTranslationObject] {
@@ -233,6 +259,14 @@ public enum FBPhysicalAXTreeProjection {
           return nil
         }
         element.axSetBridgeDelegateToken(token)
+        // One read of both attributes, which then answers each: one round trip in place of two.
+        if let request = AXPTranslatorRequest.request(withTranslation: object) as? AXPTranslatorRequest {
+          request.requestType = 5
+          request.clientType = 2
+          request.parameters = ["attributes": [NSNumber(value: LiveBridge.identifierAttribute),
+                                               NSNumber(value: LiveBridge.frameAttribute)]]
+          _ = try bridge.live { translator.sendRequest(request) }
+        }
         (identifier, frame) = try bridge.live { (element.axIdentifier(), element.axFrame()) }
       }
       objects.append(object)
@@ -243,11 +277,12 @@ public enum FBPhysicalAXTreeProjection {
 
   /// Runs `body` with the pushed tree's JSON and a reader for what lies outside it.
   public static func read<T>(archive: Data, entries: [Entry], forward: @escaping (LiveRequest) throws -> Data,
+                             forwardMany: (([LiveRequest]) throws -> [Data])? = nil,
                              additionalKeys: Set<FBAXKeys> = [],
                              _ body: (Data, LiveReader) throws -> T) throws -> T {
     try Task.checkCancellation()
     let tree = try Tree(archive: archive, entries: entries)
-    let bridge = LiveBridge(tree: tree, forward: forward)
+    let bridge = LiveBridge(tree: tree, forward: forward, forwardMany: forwardMany)
     let dispatcher = FBSimulator.sharedAccessibilityTranslationDispatcher
     return try dispatcher.withPhysicalTree(answer: bridge.response) { translator, token in
       tree.root.bridgeDelegateToken = token
@@ -320,7 +355,7 @@ public enum FBPhysicalAXTreeProjection {
                                   _ body: (FBAXPlatformElement, String) throws -> T) throws -> T {
     try Task.checkCancellation()
     let tree = try Tree(archive: archive, entries: entries)
-    let bridge = LiveBridge(tree: tree, forward: forward)
+    let bridge = LiveBridge(tree: tree, forward: forward, forwardMany: nil)
     let dispatcher = FBSimulator.sharedAccessibilityTranslationDispatcher
     return try dispatcher.withPhysicalTree(answer: bridge.response) { translator, token in
       tree.root.bridgeDelegateToken = token
@@ -413,9 +448,25 @@ public enum FBPhysicalAXTreeProjection {
     /// The attribute that passes one of iOS's own accessibility attributes through, numbered in the
     /// request's `parameter`. `FBAXPlatformElement.axDisplayID` reads the display ID the same way.
     static let iOSAttribute: UInt64 = 63
+    /// An element's identifier and frame (iPhone Duo, iOS 27.3).
+    static let identifierAttribute: UInt64 = 25
+    static let frameAttribute: UInt64 = 21
     private let tree: Tree
     private let forward: ((LiveRequest) throws -> Data)?
+    private let forwardMany: (([LiveRequest]) throws -> [Data])?
     private let lock = NSLock()
+    /// Set while an application outside the pushed tree is read a level at a time.
+    private var prefetchOn = false
+    /// Answers to whole-element reads asked ahead of the translator, by element and attribute list.
+    private var prefetched: [PrefetchKey: AXPTranslatorResponse] = [:]
+    private var prefetchCount = 0
+    /// How many elements one application read may ask ahead for.
+    private static let prefetchLimit = 600
+
+    private struct PrefetchKey: Hashable {
+      let identity: Identity
+      let attributes: [UInt64]
+    }
     private var error: Error?
     /// Set while a `LiveReader` call runs. Outside it, only single attributes the pushed tree lacks go
     /// to the device, as before.
@@ -437,9 +488,73 @@ public enum FBPhysicalAXTreeProjection {
       let attribute: UInt64
     }
 
-    init(tree: Tree, forward: ((LiveRequest) throws -> Data)?) {
+    init(tree: Tree, forward: ((LiveRequest) throws -> Data)?, forwardMany: (([LiveRequest]) throws -> [Data])?) {
       self.tree = tree
       self.forward = forward
+      self.forwardMany = forwardMany
+    }
+
+    var canPrefetch: Bool { forwardMany != nil }
+
+    /// Runs one reader call that reads a whole application: each whole-element read the device answers
+    /// asks ahead for its children's, all of a level together, so the translator's own requests that
+    /// follow are answered here. An element costs a round trip a level instead of one each.
+    func prefetching<T>(_ body: () throws -> T) throws -> T {
+      lock.withLock { prefetchOn = true; prefetchCount = 0 }
+      defer { lock.withLock { prefetchOn = false; prefetched.removeAll() } }
+      return try live(body)
+    }
+
+    /// The elements an answer names that belong to the same process: an element's children among them.
+    private static func descendants(in values: NSDictionary, pid: Int32) -> [AXPTranslationObject] {
+      var found: [AXPTranslationObject] = []
+      for value in values.allValues {
+        guard let objects = value as? [AXPTranslationObject] else { continue }
+        found += objects.filter { $0.pid == pid && $0.objectID != 0 }
+      }
+      return found
+    }
+
+    private func prefetch(from values: NSDictionary, pid: Int32, like request: AXPTranslatorRequest, asked: [UInt64]) throws {
+      guard let forwardMany else { return }
+      var level = Self.descendants(in: values, pid: pid)
+      while !level.isEmpty {
+        let wanted = lock.withLock { () -> [AXPTranslationObject] in
+          let fresh = level.filter { object in
+            Identity(pid: object.pid, objectID: object.objectID).map {
+              prefetched[PrefetchKey(identity: $0, attributes: asked)] == nil
+            } ?? false
+          }
+          let room = max(0, Self.prefetchLimit - prefetchCount)
+          let taken = Array(fresh.prefix(room))
+          prefetchCount += taken.count
+          return taken
+        }
+        guard !wanted.isEmpty else { return }
+        var next: [AXPTranslationObject] = []
+        for chunk in stride(from: 0, to: wanted.count, by: 64).map({ Array(wanted[$0..<min($0 + 64, wanted.count)]) }) {
+          let requests = try chunk.map { object -> AXPTranslatorRequest in
+            guard let copy = AXPTranslatorRequest.request(withTranslation: object) as? AXPTranslatorRequest else {
+              throw ProjectionError.invalidArchive
+            }
+            copy.requestType = 5
+            copy.clientType = request.clientType
+            copy.parameters = request.parameters
+            return copy
+          }
+          let answers = try forwardMany(requests.map(FBPhysicalAXTreeProjection.liveRequest))
+          guard answers.count == chunk.count else { throw ProjectionError.invalidArchive }
+          for (object, data) in zip(chunk, answers) {
+            let response = try FBPhysicalAXTreeProjection.decodeResponse(data)
+            guard let identity = Identity(pid: object.pid, objectID: object.objectID) else { continue }
+            lock.withLock { prefetched[PrefetchKey(identity: identity, attributes: asked)] = response }
+            if response.error == 0, let values = response.resultData as? NSDictionary {
+              next += Self.descendants(in: values, pid: pid)
+            }
+          }
+        }
+        level = next
+      }
     }
 
     func check() throws {
@@ -520,16 +635,27 @@ public enum FBPhysicalAXTreeProjection {
           ? SingleKey(identity: identity, requestType: request.requestType, attribute: request.attributeType) : nil
       }
       if outside, let single, let known = lock.withLock({ liveSingles[single] }) { return known }
+      let asked = (request.parameters?["attributes"] as? [NSNumber])?.map(\.uint64Value) ?? []
       do {
         try check()
-        let live = try FBPhysicalAXTreeProjection.liveRequest(for: request)
-        let response = try FBPhysicalAXTreeProjection.decodeResponse(forward(live))
+        let response: AXPTranslatorResponse
+        var fromDevice = true
+        if request.requestType == 5, let identity,
+           let known = lock.withLock({ prefetched[PrefetchKey(identity: identity, attributes: asked)] }) {
+          response = known
+          fromDevice = false
+        } else {
+          let live = try FBPhysicalAXTreeProjection.liveRequest(for: request)
+          response = try FBPhysicalAXTreeProjection.decodeResponse(forward(live))
+        }
         if request.requestType == 5, let identity, response.error == 0,
            let values = response.resultData as? NSDictionary {
-          let asked = (request.parameters?["attributes"] as? [NSNumber])?.map(\.uint64Value) ?? []
           lock.withLock {
             liveAttributes[identity] = values
             liveRequested[identity] = Set(asked)
+          }
+          if fromDevice, outside, lock.withLock({ prefetchOn }) {
+            try prefetch(from: values, pid: identity.pid, like: request, asked: asked)
           }
         }
         if outside, let single { lock.withLock { liveSingles[single] = response } }

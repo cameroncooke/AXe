@@ -330,12 +330,24 @@ actor PhysicalDeviceBrokerOwner {
         let windowed = device?.model?.contains("iPad") == true
         let snapshot = try await PhysicalDeviceTrace.measure("tree.project") {
             try await Self.offPool(session) {
-                try PhysicalAccessibility.project(archive, display: before, windowed: windowed, additionalKeys: additionalKeys, whole: whole) { request in
-                    // An iPad's window lookup is optional: a slow answer must not use up the read's time.
-                    try PhysicalDeviceTrace.forwarded(request) {
-                        try Self.forward(request, to: session, timeout: min(windowed ? 0.6 : 1.5, budget.remaining()))
-                    }
-                }
+                try PhysicalAccessibility.project(archive, display: before, windowed: windowed, additionalKeys: additionalKeys, whole: whole,
+                    forward: { request in
+                        // An iPad's window lookup is optional: a slow answer must not use up the read's time.
+                        try PhysicalDeviceTrace.forwarded(request) {
+                            try Self.forward(request, to: session, timeout: min(windowed ? 0.6 : 1.5, budget.remaining()))
+                        }
+                    },
+                    forwardMany: PhysicalAccessibility.liveBatch == "off" ? nil : { requests in
+                        let started = ProcessInfo.processInfo.systemUptime
+                        defer {
+                            PhysicalDeviceTrace.note("live.batch", seconds: ProcessInfo.processInfo.systemUptime - started,
+                                                     "\(requests.count) whole-element reads")
+                        }
+                        return try session.requestBatch(requests.map {
+                            ($0.archive, DeviceAXRequestIdentity(requestType: $0.requestType, attribute: $0.attribute,
+                                                                 pid: $0.pid, objectID: $0.objectID))
+                        }, timeout: min(2.5, budget.remaining()))
+                    })
             }
         }
         _ = try budget.remaining()

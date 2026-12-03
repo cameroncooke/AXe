@@ -662,6 +662,31 @@ struct PhysicalDeviceDisplayTests {
         #expect(labels(right) == ["Settings"] && rowX(right, 0) == 502)
     }
 
+    @Test("Two apps on screen are placed with one lookup each, and a wrong order still takes the long way")
+    func splitViewArrangeLookups() {
+        let leading = CGRect(x: 0, y: 0, width: 469, height: 669), trailing = CGRect(x: 482, y: 0, width: 469, height: 669)
+        func app(_ pid: Int32, _ label: String) -> [[String: Any]] {
+            [["pid": pid, "AXLabel": label, "frame": ["x": 0, "y": 0, "width": 669, "height": 951], "children": [
+                ["pid": pid, "AXLabel": "\(label) row", "frame": ["x": 20, "y": 100, "width": 300, "height": 50], "children": [[String: Any]]()],
+            ] as [[String: Any]]]]
+        }
+        func labels(_ apps: [[String: Any]]) -> [String] { apps.compactMap { $0["AXLabel"] as? String } }
+        var lookups = 0
+        let both = FBAXSplitView.arrange(frontmost: app(10, "Settings"), frontmostPID: 10, onScreen: [10, 20], springBoard: 1,
+            panes: (leading, trailing), hit: { lookups += 1; return $0.x < 469 ? 10 : 20 },
+            read: { $0 == 20 ? app(20, "Reminders") : nil })
+        #expect(labels(both) == ["Settings", "Reminders"])
+        #expect(lookups == 2)
+        // SpringBoard lists the frontmost app first, but it is in the right half: the lookup in the left
+        // half fails and the half is found as before.
+        lookups = 0
+        let swapped = FBAXSplitView.arrange(frontmost: app(10, "Settings"), frontmostPID: 10, onScreen: [10, 20], springBoard: 1,
+            panes: (leading, trailing), hit: { lookups += 1; return $0.x < 469 ? 20 : 10 },
+            read: { $0 == 20 ? app(20, "Reminders") : nil })
+        #expect(labels(swapped) == ["Reminders", "Settings"])
+        #expect(lookups > 2)
+    }
+
     @Test("An iPad window's frames move to where SpringBoard's card puts the window")
     func padWindowPlacement() {
         func frame(_ x: Double, _ y: Double, _ width: Double, _ height: Double) -> [String: Any] {

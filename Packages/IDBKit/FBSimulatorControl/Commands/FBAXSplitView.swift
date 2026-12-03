@@ -143,10 +143,28 @@ public enum FBAXSplitView {
                              read: (Int32) throws -> [[String: Any]]?) rethrows -> [[String: Any]] {
     var placed: [(pane: CGRect, application: [[String: Any]])] = []
     func isFree(_ pane: CGRect) -> Bool { !placed.contains { $0.pane == pane } }
-    func place(_ application: [[String: Any]]) throws {
+    /// The application moved into `pane`, or nil when none of its elements answers there. An
+    /// application with nothing to look up is taken at its word.
+    func verified(_ application: [[String: Any]], in pane: CGRect) throws -> [[String: Any]]? {
+      let moved = application.map { shifted(application: $0, by: pane.origin) }
+      let probes = elements(in: moved, within: pane, limit: 6)
+      guard try probes.isEmpty || probes.contains(where: {
+        try hit(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) == $0.pid
+      }) else { return nil }
+      return moved
+    }
+    func place(_ application: [[String: Any]], leadingFirst: Bool = false) throws {
       let leadingFree = isFree(panes.leading), trailingFree = isFree(panes.trailing)
       let pane: CGRect
       if leadingFree, trailingFree {
+        // With two apps on screen the frontmost one is the left half's, and SpringBoard lists it first
+        // (iPhone Duo, device and simulator, iOS 27.3). One lookup that answers there confirms it, in
+        // place of the six that find the half; anything else takes the long way.
+        if leadingFirst, !elements(in: application, within: CGRect(origin: .zero, size: panes.leading.size), limit: 1).isEmpty,
+           let moved = try verified(application, in: panes.leading) {
+          placed.append((panes.leading, moved))
+          return
+        }
         pane = try frontmostIsLeading(application: application, panes: panes, springBoard: springBoard, hit: hit)
           ? panes.leading : panes.trailing
       } else if leadingFree {
@@ -156,15 +174,13 @@ public enum FBAXSplitView {
       } else {
         return
       }
-      let moved = application.map { shifted(application: $0, by: pane.origin) }
-      // An application with nothing to look up is taken at its word.
-      let probes = elements(in: moved, within: pane, limit: 6)
-      guard try probes.isEmpty || probes.contains(where: {
-        try hit(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) == $0.pid
-      }) else { return }
+      guard let moved = try verified(application, in: pane) else { return }
       placed.append((pane, moved))
     }
-    if onScreen.isEmpty || onScreen.contains(frontmostPID) { try place(frontmost) }
+    let apps = onScreen.filter { $0 != springBoard }
+    if onScreen.isEmpty || onScreen.contains(frontmostPID) {
+      try place(frontmost, leadingFirst: apps.count >= 2 && apps.first == frontmostPID)
+    }
     for pid in onScreen where pid != frontmostPID && pid != springBoard {
       if let application = try read(pid) { try place(application) }
     }
