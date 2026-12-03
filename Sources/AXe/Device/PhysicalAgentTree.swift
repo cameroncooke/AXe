@@ -72,16 +72,6 @@ enum PhysicalAgentTree {
         // Text names itself, and a container's frame takes in every row.
         guard !["StaticText", "Application", "ScrollView"].contains(type),
               (element["children"] as? [[String: Any]] ?? []).isEmpty, let frame = frame(element) else { return name }
-        let ordered = beside(frame, texts: texts)
-        if !ordered.isEmpty {
-            name += "\u{1e}beside\u{1e}" + ordered.map(\.label).joined(separator: "\u{1f}")
-        }
-        return name
-    }
-
-    /// The text a control at `frame` is named by, in reading order: the text in its row, or failing
-    /// that the text it sits directly under.
-    static func beside(_ frame: CGRect, texts: [(label: String, frame: CGRect)]) -> [(label: String, frame: CGRect)] {
         var beside = texts.filter { text in
             let shared = min(frame.maxY, text.frame.maxY) - max(frame.minY, text.frame.minY)
             return shared >= 0.5 * min(frame.height, text.frame.height)
@@ -95,30 +85,11 @@ enum PhysicalAgentTree {
                 beside = [nearest]
             }
         }
-        return beside.sorted { ($0.frame.minX, $0.frame.minY) < ($1.frame.minX, $1.frame.minY) }
-    }
-
-    /// What a control's identity holds besides its own type, identifier and label, read from a projected
-    /// application: the text it is named by (`beside`), and whether that still leaves it one of several
-    /// alike, which only its place and every text on screen then tell apart. Nil for an element the
-    /// identity names by itself alone: text, a container or one with no frame.
-    static func namedBy(_ node: FBSimulatorAXNode, in application: FBSimulatorAXNode)
-        -> (texts: [(label: String, frame: CGRect)], byPlace: Bool)? {
-        func all(_ element: FBSimulatorAXNode) -> [FBSimulatorAXNode] { [element] + element.children.flatMap(all) }
-        let nodes = all(application)
-        let texts: [(label: String, frame: CGRect)] = nodes.compactMap { element in
-            guard element.type == "StaticText", let label = element.label, !label.isEmpty, let frame = element.frame,
-                  frame.width > 0, frame.height > 0 else { return nil }
-            return (label, frame)
+        if !beside.isEmpty {
+            let ordered = beside.sorted { ($0.frame.minX, $0.frame.minY) < ($1.frame.minX, $1.frame.minY) }
+            name += "\u{1e}beside\u{1e}" + ordered.map(\.label).joined(separator: "\u{1f}")
         }
-        func key(_ element: FBSimulatorAXNode) -> String? {
-            guard !["StaticText", "Application", "ScrollView"].contains(element.type ?? ""), element.children.isEmpty,
-                  let frame = element.frame, frame.width > 0, frame.height > 0 else { return nil }
-            return [element.type ?? "", element.identifier ?? "", element.label ?? ""].joined(separator: "\u{1f}") + "\u{1e}"
-                + beside(frame, texts: texts).map(\.label).joined(separator: "\u{1f}")
-        }
-        guard let mine = key(node), let frame = node.frame else { return nil }
-        return (beside(frame, texts: texts), nodes.filter { key($0) == mine }.count > 1)
+        return name
     }
 
     private static func count(_ element: [String: Any], texts: [(label: String, frame: CGRect)], into counts: inout [String: Int]) {
@@ -349,7 +320,5 @@ struct PhysicalAgentHit: Codable, Sendable, Equatable {
         case focus
         /// Its value and the range it reports.
         case value
-        /// Its label and role.
-        case label
     }
 }

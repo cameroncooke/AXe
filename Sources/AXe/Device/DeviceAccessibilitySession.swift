@@ -42,13 +42,6 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
     /// False once the worker has stopped, for example after the device closed the connection.
     var isOpen: Bool { lock.withLock { state.terminal == nil } }
 
-    /// The sequence of the tree this session holds now, or nil when it holds none: a channel that has
-    /// given its tree drops it as soon as the device pushes anything more, which it does when the
-    /// screen changes. So a sequence that is still held says the device has reported no change since.
-    var heldSequence: UInt64? {
-        lock.withLock { state.terminal == nil && !state.refreshing ? state.snapshot?.sequence : nil }
-    }
-
     /// A fresh tree, as `readArchive`, with the sequence it was published under.
     func readSnapshot(timeout: TimeInterval = 6) async throws -> DeviceAccessibilitySnapshot {
         try Self.validateTimeout(timeout)

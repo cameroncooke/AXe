@@ -57,8 +57,6 @@ actor PhysicalDeviceBrokerOwner {
     private var device: CoreDevice?
     private var input: PhysicalDeviceInputOwner?
     private var accessibility: DeviceAccessibilitySession?
-    /// The last tree read, projected, while the device has reported no change since; see `readTree`.
-    private var heldRead: HeldRead?
     /// The readiness read a lease started beside its work; see `begin`.
     private var pendingReadiness: Task<CoreDevice, Error>?
     /// What that read failed with, kept until the lease ends.
@@ -157,8 +155,6 @@ actor PhysicalDeviceBrokerOwner {
         }
         do {
             try await admitInput(operation, on: device)
-            // Input changes the screen: no read from before it stands for one after it.
-            if operation.sendsInput { heldRead = nil }
             // Input from any other command changes the screen under a capture's refs.
             if operation.sendsInput, !operation.isAgent { await agent?.invalidate() }
             let value: PhysicalDeviceBrokerValue
@@ -213,7 +209,7 @@ actor PhysicalDeviceBrokerOwner {
             return .done
         case let .tree(timeout):
             do {
-                let snapshot = try await readTree(on: input, budget: ReadBudget(timeout: timeout)).snapshot
+                let snapshot = try await readTree(on: input, budget: ReadBudget(timeout: timeout))
                 return .tree(snapshot.json, display: snapshot.display)
             } catch {
                 await closeAccessibility()
@@ -278,7 +274,6 @@ actor PhysicalDeviceBrokerOwner {
     }
 
     private func closeAccessibility() async {
-        heldRead = nil
         guard let accessibility else { return }
         self.accessibility = nil
         await accessibility.close()
@@ -305,40 +300,11 @@ actor PhysicalDeviceBrokerOwner {
             : try await session.readArchive(timeout: budget.remaining())
     }
 
-    /// A read kept for the next one: the projected tree, the display it was read on, what was asked
-    /// for, and the sequence the session published it under.
-    private struct HeldRead {
-        let sequence: UInt64
-        let display: PhysicalDeviceDisplay
-        let request: String
-        let snapshot: PhysicalAccessibilitySnapshot
-        let read: ContinuousClock.Instant
-    }
-
-
-    /// The device's tree, projected.
-    ///
-    /// A read takes the device 1.3 to 2.5 seconds, and an agent action used to read before its input and
-    /// again after it. The channel a tree came on stays open, and the device pushes on it again when it
-    /// reports a change, at which the session drops the tree it held (`heldSequence`). `reuseWithin` lets
-    /// the last read stand while the session still holds its tree, on the same display, with no input
-    /// sent since: the read that ended one action, or the capture, is the one the next action's check
-    /// begins with. A device does not push every change (an iPad Pro pushed nothing when a hidden button
-    /// was shown, December 2026), so it is offered only to an input's own check, which then confirms its
-    /// target live at the touch point; a capture an agent asks for is always read fresh.
     private func readTree(on input: PhysicalDeviceInputOwner, budget: ReadBudget,
                           additionalKeys: Set<FBAXKeys> = [],
-                          whole: PhysicalAccessibility.Bound? = nil,
-                          reuseWithin: Duration? = nil) async throws -> (snapshot: PhysicalAccessibilitySnapshot, reused: Bool) {
+                          whole: PhysicalAccessibility.Bound? = nil) async throws -> PhysicalAccessibilitySnapshot {
         let before = try await input.display(timeout: budget.remaining())
         let (session, connected) = try await accessibilitySession(on: input, budget: budget)
-        let request = "\(additionalKeys.map(\.rawValue).sorted())|\(whole.map { "\($0.pid.map(String.init) ?? "front")" } ?? "every")"
-        if let reuseWithin, !connected, let held = heldRead, held.request == request, held.display == before,
-           session.heldSequence == held.sequence, ContinuousClock.now - held.read < reuseWithin {
-            PhysicalDeviceTrace.note("tree.reused", seconds: nil, "sequence \(held.sequence)")
-            return (held.snapshot, true)
-        }
-        heldRead = nil
         let tree = try await PhysicalDeviceTrace.measure("tree.archive") {
             connected ? try await session.snapshot(timeout: budget.remaining())
                 : try await session.readSnapshot(timeout: budget.remaining())
@@ -365,8 +331,7 @@ actor PhysicalDeviceBrokerOwner {
             }
         }
         _ = try budget.remaining()
-        heldRead = HeldRead(sequence: tree.sequence, display: before, request: request, snapshot: snapshot, read: .now)
-        return (snapshot, false)
+        return snapshot
     }
 
     /// Reads the split-view divider on a fresh tree and performs one of its actions when one is named.
@@ -515,21 +480,11 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
     }
 
     func agentTree(pid: Int32?, everyApplication: Bool) async throws -> (json: Data, display: PhysicalDeviceDisplay) {
-        let read = try await agentRead(pid: pid, everyApplication: everyApplication)
-        return (read.json, read.display)
-    }
-
-    func agentCheckTree(pid: Int32?, maxAge: Duration) async throws -> (json: Data, display: PhysicalDeviceDisplay, reused: Bool) {
-        try await agentRead(pid: pid, everyApplication: false, reuseWithin: maxAge)
-    }
-
-    private func agentRead(pid: Int32?, everyApplication: Bool, reuseWithin: Duration? = nil) async throws -> (json: Data, display: PhysicalDeviceDisplay, reused: Bool) {
         do {
-            let (snapshot, reused) = try await readTree(on: agentInput(), budget: ReadBudget(timeout: PhysicalAccessibility.readBudget),
+            let snapshot = try await readTree(on: agentInput(), budget: ReadBudget(timeout: PhysicalAccessibility.readBudget),
                                               additionalKeys: [.focused],
-                                              whole: everyApplication ? nil : PhysicalAccessibility.Bound(pid: pid),
-                                              reuseWithin: reuseWithin)
-            return (snapshot.json, snapshot.display, reused)
+                                              whole: everyApplication ? nil : PhysicalAccessibility.Bound(pid: pid))
+            return (snapshot.json, snapshot.display)
         } catch {
             await closeAccessibility()
             throw error
@@ -543,7 +498,6 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
     }
 
     func agentPress(at point: CGPoint, on display: PhysicalDeviceDisplay, identifier: String) async throws -> PhysicalSemanticPressReceipt {
-        heldRead = nil
         try await settleReadiness()
         let native = try display.nativePoint(point)
         let pressed = Pressed()
@@ -616,10 +570,6 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
             let named = try reader.labelAndRole(of: element)
             hit.label = named.label
             hit.role = named.role
-        case .label:
-            let named = try reader.labelAndRole(of: element)
-            hit.label = named.label
-            hit.role = named.role
         case .value:
             let state = try reader.valueAndRange(of: element)
             hit.value = state.value
@@ -673,7 +623,6 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
     }
 
     func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay, partial: Bool) async throws {
-        heldRead = nil
         try await settleReadiness()
         let input = try agentInput()
         // Before a touch goes down and before each later move of a held one: a fold or a turn while a
@@ -686,7 +635,6 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
     }
 
     func agentKeys(_ steps: [PhysicalKeyStep]) async throws {
-        heldRead = nil
         try await settleReadiness()
         try await agentInput().keys(steps)
         lockRecheck.inputSent(at: .now, lockButton: false)
