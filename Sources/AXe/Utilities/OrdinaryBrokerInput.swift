@@ -45,25 +45,19 @@ enum OrdinaryBrokerInput {
         majorVersion >= 27
     }
 
-    /// Nil keeps the caller's existing route. `plain` asks for the rule in `brokerTakesPlainInput`;
-    /// without it only the Duo joins. The broker's retained connection saves a verified DTUHID device
-    /// about 0.6 s to open and 0.4 s to drain a connection per command.
+    /// The measured context for the broker, or nil when the broker does not take this simulator's
+    /// plain input (`brokerTakesPlainInput`) and the caller keeps its direct route. The broker's
+    /// retained connection saves a verified DTUHID device about 0.6 s to open and 0.4 s to drain a
+    /// connection per command.
     @MainActor
     static func captureRoute(
         simulatorUDID: String,
         preDelay: Double?,
-        logger: AxeLogger,
-        plain: Bool = false
+        logger: AxeLogger
     ) async throws -> Route? {
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
-        if plain {
-            await startDTUHIDIfNeeded(for: simulator, logger: logger)
-            guard try brokerTakesPlainInput(on: simulator) else { return nil }
-        } else {
-            // A partial touch keeps its existing route on a rigid device.
-            guard isDuo(simulator) else { return nil }
-            try requireVerifiedDuo(simulator)
-        }
+        await startDTUHIDIfNeeded(for: simulator, logger: logger)
+        guard try brokerTakesPlainInput(on: simulator) else { return nil }
         try await wait(preDelay)
         let discovery = try await ActivePanelReader.discoverWithMetadata(for: simulator)
         let panel = discovery.readback.snapshot.activePanel.identity
@@ -202,7 +196,7 @@ enum OrdinaryBrokerInput {
             return
         }
         guard let context = try await captureRoute(
-            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger, plain: true
+            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger
         )?.context else {
             try await HIDInteractor.performHIDEvent(event, for: simulatorUDID, logger: logger)
             return

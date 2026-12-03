@@ -667,7 +667,7 @@ struct Gesture: PhysicalDeviceCommand {
 
         // Duo and verified DTUHID devices use the broker's retained input connection.
         let route = try await OrdinaryBrokerInput.captureRoute(
-            simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger, plain: true
+            simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
         )
         let context = route?.context
 

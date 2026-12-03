@@ -181,7 +181,7 @@ struct Batch: AsyncParsableCommand {
     @MainActor
     private func runOrdinaryBatch(_ lines: [String], logger: AxeLogger) async throws {
         let measured = try await OrdinaryBrokerInput.captureRoute(
-            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger, plain: true)?.context
+            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger)?.context
         func context(owner: (any OrdinaryBatchOwner)?) -> BatchContext {
             BatchContext(simulatorUDID: simulatorUDID, axCachePolicy: axCachePolicy,
                 typeSubmissionMode: typeSubmissionMode, typeChunkSize: typeChunkSize ?? 200, tapStyle: tapStyle,

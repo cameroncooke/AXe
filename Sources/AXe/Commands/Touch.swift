@@ -180,11 +180,10 @@ struct Touch: PhysicalDeviceCommand {
             return
         }
 
-        // A complete press uses the broker's retained connection on verified DTUHID devices too.
-        // A partial down or up keeps its route there, so a held contact keeps one owner.
+        // The broker holds a down until a later command lifts it, on every simulator whose plain input
+        // it takes. Any other simulator keeps the raw broker below, so a held contact has one owner.
         if let context = try await OrdinaryBrokerInput.captureRoute(
-            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger,
-            plain: touchDown && touchUp
+            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger
         )?.context {
             if touchDown, touchUp {
                 // One complete contact, as a tap is. The retained-touch payload is for a down that a later

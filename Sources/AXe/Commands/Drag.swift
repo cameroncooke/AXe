@@ -168,7 +168,7 @@ struct Drag: PhysicalDeviceCommand {
 
         // Duo and verified DTUHID devices use the broker's retained input connection.
         if let context = try await OrdinaryBrokerInput.captureRoute(
-            simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger, plain: true
+            simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
         )?.context {
             try await OrdinaryBrokerInput.perform(path: path, context: context,
                 simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose)

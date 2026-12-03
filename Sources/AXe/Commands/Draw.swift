@@ -145,7 +145,7 @@ struct Draw: PhysicalDeviceCommand {
 
         // Duo and verified DTUHID devices use the broker's retained input connection.
         if let context = try await OrdinaryBrokerInput.captureRoute(
-            simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger, plain: true
+            simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
         )?.context {
             try TouchStroke.requireInside(stroke, width: context.logicalWidth, height: context.logicalHeight)
             let path = SelectedHIDPath(kind: .draw, duration: duration,
