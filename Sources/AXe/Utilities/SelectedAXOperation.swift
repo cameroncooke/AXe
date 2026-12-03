@@ -360,8 +360,9 @@ enum SelectedAXOperation {
                 result.acquisition = try? SelectedAXAcquisition(failure.acquisition)
             }
             if let sizeGuard {
-                let failure = result.failure
+                var failure = result.failure
                 result = await sizeGuard.result
+                if failure == .setupFailed, count == 0, await sizeGuard.nothingAtPoint { failure = .targetRejected }
                 result.failure = failure
             }
             if let target {
@@ -426,6 +427,9 @@ actor SelectedAXSizeGuard: FBSimulatorHIDInputAdmissionGuard {
     private let automaticStyle: SelectedTapStyle?
     private let agentAdmission: AgentModeAdmission?
     private(set) var result: SelectedAXResult
+    /// True when the point lookup before input found no element at the target's point at all, as for
+    /// a control a pinned toolbar or the keyboard hides: the target is covered, not the display changed.
+    private(set) var nothingAtPoint = false
     init(operation: FBSimulatorAXTargetOperation, result: SelectedAXResult, deadline: DispatchTime,
          automaticStyle: SelectedTapStyle? = nil, agentAdmission: AgentModeAdmission? = nil) {
         self.operation = operation; self.result = result; self.deadline = deadline
@@ -435,7 +439,12 @@ actor SelectedAXSizeGuard: FBSimulatorHIDInputAdmissionGuard {
     func validate(observation: FBSimulatorHIDSessionObservation, firstEvent: FBSimulatorHIDEvent) async throws {
         try checkDeadline()
         try agentAdmission?.validateContext(observation)
-        try await operation.validate(observation: observation, firstEvent: firstEvent)
+        do {
+            try await operation.validate(observation: observation, firstEvent: firstEvent)
+        } catch let failure as FBAccessibilityError {
+            if case .noTranslationObject = failure { nothingAtPoint = true }
+            throw failure
+        }
         guard let receipt = await operation.validationReceipt() else {
             throw SelectedHIDFailure.invalid("Missing selected target validation receipt")
         }
