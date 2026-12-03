@@ -54,6 +54,13 @@ enum SliderValuePathPlan {
         let seconds = min(max(firstChangeReadLatencySeconds / remainingPixels, floor), firstChangeReadLatencySeconds)
         return UInt64(seconds * 1_000_000_000)
     }
+    /// The whole operation's time. A runtime before iOS 27 has no DTUHID, and its reads and Indigo input
+    /// are slower: 40 to 90 on an iPhone 17 Pro took 14.6 s on Xcode 26.5 against 10.2 s on Xcode 27,
+    /// and about one long move in five ran out of the 15 s (3 December 2026).
+    static func budgetSeconds(runtimeMajorVersion: Int) -> Double {
+        runtimeMajorVersion < 27 ? 25 : 15
+    }
+
     /// One MOVE to an adjacent pixel and one back before UP.
     static let releaseMoves = 2
 
@@ -116,7 +123,7 @@ final class SelectedSliderValueOperation {
 
     func run(percent: Double) async -> SelectedSliderValueExecution {
         started = ProcessInfo.processInfo.systemUptime
-        deadline = started + 15
+        deadline = started + SliderValuePathPlan.budgetSeconds(runtimeMajorVersion: simulator.osVersion.version.majorVersion)
         var failure: String?
         var valueOutcome = "failed"
         do {

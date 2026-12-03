@@ -47,4 +47,9 @@ struct SelectedSliderValuePlanTests {
         #expect(!SliderValuePathPlan.canBegin(remainingSeconds: .infinity, releaseReserveSeconds: 1.5))
         #expect(!SliderValuePathPlan.canBegin(remainingSeconds: .nan, releaseReserveSeconds: 1.5))
     }
+
+    @Test func runtimeBeforeIOS27GetsLongerBudget() {
+        #expect(SliderValuePathPlan.budgetSeconds(runtimeMajorVersion: 26) == 25)
+        #expect(SliderValuePathPlan.budgetSeconds(runtimeMajorVersion: 27) == 15)
+    }
 }

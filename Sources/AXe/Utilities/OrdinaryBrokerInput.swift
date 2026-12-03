@@ -149,7 +149,9 @@ enum OrdinaryBrokerInput {
     ) async throws -> ActivePanelIdentity? {
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
         let duo = isDuo(simulator)
-        guard duo || runtimeHasMeasuredRoute(majorVersion: simulator.osVersion.version.majorVersion) else { return nil }
+        // Every runtime takes it. Before iOS 27 the route binds the one built-in display AXe describes
+        // from the host catalogue (#101), as agent mode's slider does; the older drag planned from the
+        // frame with no read-back landed 0.1 to 2.6 % off there (Xcode 26.5, 3 December 2026).
         guard hasProfileMetadata(simulator) else {
             guard !duo else { throw SelectedHIDFailure.invalid("Duo device type metadata is unavailable") }
             return nil
