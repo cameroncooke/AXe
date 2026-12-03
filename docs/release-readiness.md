@@ -904,6 +904,41 @@ One thing seen and not explained: at about 22:55 the Playground's switch on the 
 
 Nothing from this phase is pushed (`git push` fails on this Mac with an access-rights error) and its commits are unsigned (1Password signing failed each time).
 
+## Phase 18: device speed, Xcode 26 and the full run (3 December)
+
+The owner's ask, after Phase 17: agent mode on a device looked slow, with taps taking seconds. What did the old agent mode cost, why is a device slow, and why is split view slower? Improve it, get the isolated checks green, run the full end-to-end suite once it is releasable, and check Xcode 26 in the VM.
+
+How it was measured: `scripts/verification/input-sweep.py` judges correctness. Timing comes from a separate harness (`e2e-results/v2-signoff-20261202/perf/bench.py` in the scratch copy) that times each command alone, chaining agent actions on the snapshot the previous reply returned, so no action pays for a capture of its own. Phase 17's page timed each agent action together with a fresh capture before it, which overstated an action by one read; this phase's figures replace those.
+
+- [x] P1. The simulator did not get slower. Release builds of the previous main (`b671d6bbb`) and of `036ad4872`, interleaved on the iPhone simulator (iOS 27.3), five runs each: agent capture 0.25 s on both, agent ref tap 0.62 s on both, plain coordinate tap 0.07 s on both, every command within 2 %. An apparent 10 ms regression the evening before was a debug build measured against a release one.
+- [x] P2. Where a device's time goes, from the broker trace (iPad Pro, iPadOS 27.2.1; iPhone Duo, iOS 27.3). A read is the device's own work: 1.3 to 1.5 s on the Duo, 2.3 to 2.5 s on the iPad, in two pushes of which the second holds the tree; the connection itself takes 0.02 s. An agent action read twice. On top of that: 0.75 to 0.9 s of readiness (two `devicectl` runs) at the start of any command that followed no input in the last 25 s, so every capture and every action after an agent's thinking paid it; 0.45 s of every iPad read asking SpringBoard where the app's window was; and in split view 16 round trips (1.1 s) a read for the left half's app and 36 (2.6 s) for the right half's, because iOS sends only the left app's tree and the other is read one element at a time, about 70 ms each.
+- [x] P3. Readiness runs beside the command's own read when the broker's connection already works; input waits for it, and so does every answer (`b63a7d018`). A failed readiness read now fails the rest of the lease and clears the input evidence that would skip the next lock check (`61b329be2`).
+- [x] P4. An iPad app the size of the screen is not looked up as a window (`b63a7d018`).
+- [x] P5. An action's check can use the broker's last read while the device has pushed nothing since, no input has gone and the display is the same (`b63a7d018`). Measured first: an iPad pushed nothing when the Playground showed a hidden button, so a kept read is never a capture an agent asked for, and a tap or touch on a control then needs the device to find that control at the touch point with its whole label and identifier, or reads again. Typing does not use one (`61b329be2`): a field's focus can move with no push, and an iPad's live lookups can be out of date. On the Playground the device pushed after most commands, so this rarely stands; it is kept because it is safe and costs nothing when it does not.
+- [x] P6. A ref tap on a control that something hides (a pinned toolbar, the keyboard) was refused with `displayChanged`, which sends an agent to capture again and be refused the same way; it predates this work. It is now `targetCovered` when the point lookup itself found nothing, and stays `displayChanged` when the application lookups around it did (`7915657a9`, narrowed in `61b329be2`).
+- [x] P7. Results on the iPad Pro, before and after:
+
+| Command, iPad Pro, alone | Last night (`10a4efc28`) | Now (`61b329be2`, release) |
+| --- | --- | --- |
+| agent capture | 3.81 s | 2.57 s |
+| agent ref tap | 6.19 s | 5.38 s |
+| agent ref tap on a switch | 5.87 s | 4.97 s |
+| agent `type --focus` (5 keys, one run) | 15.5 s | 10.7 s |
+| agent `type --ref`, field focused | 6.49 s | 5.59 s |
+| agent `key --ref` | 6.16 s | 5.25 s |
+| plain `describe-ui` | 3.01 s | 2.61 s |
+| plain `tap --id` | 3.14 s | 2.73 s |
+| plain coordinate tap | 0.17 s | 0.16 s |
+
+Medians of three. Most of what is left is the device's own read: two of them for an agent action. Split view on the Duo was not measured again (P8).
+- [ ] P8. Split view on a physical Duo: not changed. The other app is read through Apple's translator, which asks for one element at a time and waits for each answer, so those requests cannot simply be sent together; overlapping them means predicting the translator's requests. The Duo was in use for most of the day and was not taken.
+- [x] P9. Astra reviewed P3 to P6 and found four defects: a failed readiness read did not stay failed for the lease; typing's kept read could override a live check that the field had lost focus; a label that only contained the captured one confirmed a different control; the covered mapping also caught the application lookups. All four are fixed in `61b329be2`, with unit tests for the first and third. Its check of those fixes found one more: the live confirmation checked the control but not the text in its row, which is part of a device ref's identity, so a list row changed with no push could pass. Fixed in `ec152cca8` with a test that fails without it; the iPad agent sweep passed 21 of 21 with it. Reviews: `e2e-results/v2-signoff-20261202/astra-review-perf*.txt`.
+- [x] P10. Xcode 26.5 in the Tart VM `axe-xcode26` (macOS 26.6.2), release build of `7915657a9`, the Playground built there with Xcode 26.5 after two iOS 27-only APIs were fenced off (`a52021be3`). iPhone 17 Pro and iPad Pro 13-inch (iOS 26.5): plain 22 of 23 on both, agent 21 of 21 on the iPad and 20 of 21 on the iPhone; screenshot, describe-ui, describe-ui --point, record-video and button home ran. Results in `e2e-results/v2-signoff-20261202/xcode26`.
+- [ ] P11. Three things that do not work on Xcode 26, each the same with the previous main's release build, so none is a regression: (a) plain `slider` to a value between the ends lands 0.1 to 2.6 % off, because on an iOS 26 runtime it takes the older route, one drag planned from the frame with no feedback; correction drags from the read-back value were tried and moved nothing (a sub-point drag is no drag, and on the iPad the start missed the thumb), so they were taken out; (b) agent `slider --value` on the iPhone ran out of time in 3 of 4 runs; (c) `rotate` turns the app but reports `rotationUnconfirmed`, and agent taps in landscape are refused as covered, because an Xcode 26 simulator's display keeps reporting portrait while the app turns. Plain taps and `describe-ui --point` in landscape do work there.
+- [x] P12. The full end-to-end suite at `98de2be81`: 898 cases on the iPhone, Duo and iPad simulators (iOS 27.3), none failed, no issues, in 2 h 56 min (`e2e-results/20261203T083450Z`). The run reads FAIL only because it expected 895: `PlaygroundSketchTests` had gained the PencilKit slider case on 2 December without its count. The count is corrected in `61b329be2`, and that suite alone then passed 6 of 6 on each simulator with a release build of `61b329be2` (`e2e-results/rerun-sketch-20261203`). The physical iPad's plain and agent sweeps passed 22 of 22 and 21 of 21 on the same build.
+
+Not pushed: `git push` still fails with an access-rights error, and the commits are unsigned.
+
 ## Open items for the owner
 
 - Whether to report the Reminders defect to Apple; the log extracts in `e2e-results/benchmark-reminders/root-cause/` are enough for a report. The benchmark now works around it (Phase 13).
