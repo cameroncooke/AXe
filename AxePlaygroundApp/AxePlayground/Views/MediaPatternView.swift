@@ -6,11 +6,15 @@ struct MediaPatternView: View {
     let onClose: () -> Void
 
     var body: some View {
+        #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
             pattern.toolbarVisibility(.hidden, for: .statusBar)
         } else {
             pattern.statusBarHidden()
         }
+        #else
+        pattern.statusBarHidden()
+        #endif
     }
 
     private var pattern: some View {

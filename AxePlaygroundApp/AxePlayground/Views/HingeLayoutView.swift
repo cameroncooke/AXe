@@ -4,14 +4,20 @@ import UIKit
 /// A visible document that moves its controls around the device's real fold region.
 struct HingeLayoutView: View {
     var body: some View {
+        #if compiler(>=6.4)
         if #available(iOS 27.1, *) {
             HingeLayoutContent()
         } else {
             Text("Hinge layout requires iOS 27.1 or later.")
         }
+        #else
+        // UIHinge arrived with the iOS 27 SDK; the Playground still builds with Xcode 26 for checks there.
+        Text("Hinge layout requires Xcode 27 and iOS 27.1 or later.")
+        #endif
     }
 }
 
+#if compiler(>=6.4)
 @available(iOS 27.1, *)
 private struct HingeLayoutContent: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> HingeLayoutController { HingeLayoutController() }
@@ -149,6 +155,7 @@ private final class HingeLayoutController: UIViewController, UITextFieldDelegate
         }
     }
 }
+#endif
 
 private struct HingeLayoutSnapshot: Encodable {
     let generation: UUID
