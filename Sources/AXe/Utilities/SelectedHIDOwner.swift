@@ -474,7 +474,7 @@ final class SelectedHIDOwner {
         var actionError: Error?
         do {
             try await open(displayID: context.screenID, displayUUID: uuid,
-                expectedContext: context, requiresDuo: false, requiresSharedOwner: .keys,
+                expectedContext: context, requiresDuo: false, requiresSharedOwner: .batch,
                 expectsKeys: sendsKeys, holdsFirstInput: true)
             if try await body() == .completed { try await validateOrdinaryBatchBoundary() }
         } catch { actionError = error }

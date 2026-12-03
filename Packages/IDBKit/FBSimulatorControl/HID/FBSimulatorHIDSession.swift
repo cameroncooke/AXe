@@ -126,6 +126,14 @@ public actor FBSimulatorHIDSession {
         connectionID = UUID()
       }
       let reused = transport != nil
+      // Xcode 26's CoreSimulator has no dtuhidd (#101), so nothing is tried there first: an attempt
+      // started a log reader for the connection's set-up, about 0.2 s of every key command.
+      if transport == nil, !FBSimulatorDTUHIDAvailability.loadedCoreSimulatorShipsDTUHID,
+         indigoFallbackApplies(simulator: simulator, observation: observation, nativeEdge: nativeEdge) {
+        if let transportOwner, let reservation { await transportOwner.discard(reservation.identifier) }
+        return try indigoSession(for: simulator, observation: observation, freshnessProvider: freshnessProvider,
+          liveProvider: liveProvider)
+      }
       if transport == nil {
         // The initial guest barrier carries no input. On Xcode 27.2 the guest answers a new
         // connection opened soon after an earlier owned session late: under 1 s on a healthy
@@ -147,14 +155,9 @@ public actor FBSimulatorHIDSession {
             guard indigoFallbackApplies(simulator: simulator, observation: observation, nativeEdge: nativeEdge) else {
               throw FBSimulatorHIDError.dtuhidDigitizerServiceUnavailable(underlying: underlying)
             }
-            // Xcode 26's CoreSimulator has no dtuhidd (#101). Its simulators take the plain commands'
-            // Indigo input, inside this same session, with the same checks before every event. The
-            // owner keeps no Indigo client between sessions.
             if let transportOwner, let reservation { await transportOwner.discard(reservation.identifier) }
-            FBControlCoreGlobalConfiguration.defaultLogger.log("Selected HID has no DTUHID service; using Indigo input")
-            return FBSimulatorHIDSession(transport: try FBSimulatorIndigoHIDTransport.indigo(for: simulator,
-              displayContext: observation.displayContext),
-              observation: observation, freshnessProvider: freshnessProvider, liveProvider: liveProvider)
+            return try indigoSession(for: simulator, observation: observation, freshnessProvider: freshnessProvider,
+              liveProvider: liveProvider)
           }
           transport = opened
           do {
@@ -191,6 +194,17 @@ public actor FBSimulatorHIDSession {
       if let transportOwner, let reservation { await transportOwner.discard(reservation.identifier) }
       throw error
     }
+  }
+
+  /// A simulator with no DTUHID service takes Indigo input inside this same session, with the same
+  /// checks before every event. The owner keeps no Indigo client between sessions.
+  private static func indigoSession(for simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation,
+                                    freshnessProvider: any FBSimulatorHIDFreshnessProvider,
+                                    liveProvider: (any FBSimulatorHIDLiveFreshnessProvider)?) throws -> FBSimulatorHIDSession {
+    FBControlCoreGlobalConfiguration.defaultLogger.log("Selected HID has no DTUHID service; using Indigo input")
+    return FBSimulatorHIDSession(transport: try FBSimulatorIndigoHIDTransport.indigo(for: simulator,
+      displayContext: observation.displayContext),
+      observation: observation, freshnessProvider: freshnessProvider, liveProvider: liveProvider)
   }
 
   /// Indigo addresses only the main screen, in its portrait points, with no system-edge hint. That is

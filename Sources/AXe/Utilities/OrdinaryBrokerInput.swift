@@ -114,15 +114,16 @@ enum OrdinaryBrokerInput {
         }
     }
 
-    /// What a plain command sends: touches and hardware buttons, or keys.
-    enum PlainInput: Sendable { case touch, keys }
+    /// What a plain command sends: touches and hardware buttons, keys, or a batch of steps.
+    enum PlainInput: Sendable { case touch, keys, batch }
 
     /// One policy shared by caller capture and broker admission: whether the broker takes this
     /// simulator's plain `input`. A simulator it refuses keeps the direct route, and a measured read
     /// failure never changes routes. On iOS 27 that is a verified profile with `dtuhidd` running.
     /// Before iOS 27 the device has one built-in display, which the broker binds from the host catalogue
-    /// as agent mode and the slider do, and its touches and buttons go through the broker's Indigo
-    /// route, or DTUHID where the host runs it, with the display checked before every event.
+    /// as agent mode and the slider do, and its touches, buttons and keys go through the broker's Indigo
+    /// route, or DTUHID where the host runs it, with the display checked before every event. A batch
+    /// keeps its own connection there for now.
     @MainActor
     static func brokerTakesPlainInput(_ input: PlainInput, on simulator: FBSimulator) throws -> Bool {
         if isDuo(simulator) {
@@ -144,7 +145,7 @@ enum OrdinaryBrokerInput {
                                            isDTUHIDRunning: Bool) -> Bool {
         guard hasProfileMetadata else { return false }
         if runtimeHasMeasuredRoute(majorVersion: runtimeMajorVersion) { return isDTUHIDRunning }
-        return input == .touch
+        return input != .batch
     }
 
     /// The keyboard's form of `brokerTakesPlainInput`.

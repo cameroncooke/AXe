@@ -77,6 +77,15 @@ private extension FBProcessFetcher {
   }
 }
 
+/// Whether the CoreSimulator loaded here can run `dtuhidd` at all: 1155.4 (Xcode 27) and later.
+/// An unknown version counts as yes, so a DTUHID connection is still tried there.
+enum FBSimulatorDTUHIDAvailability {
+  static var loadedCoreSimulatorShipsDTUHID: Bool {
+    guard let version = FBSimulatorControlFrameworkLoader.loadedCoreSimulatorVersion else { return true }
+    return version.compare("1155.4", options: .numeric) != .orderedAscending
+  }
+}
+
 // MARK: - Loaded CoreSimulator version
 
 private extension FBSimulatorControlFrameworkLoader {
