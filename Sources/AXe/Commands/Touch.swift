@@ -184,7 +184,7 @@ struct Touch: PhysicalDeviceCommand {
         // A partial down or up keeps its route there, so a held contact keeps one owner.
         if let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: nil, logger: logger,
-            input: touchDown && touchUp ? .touch : nil
+            plain: touchDown && touchUp
         )?.context {
             if touchDown, touchUp {
                 // One complete contact, as a tap is. The retained-touch payload is for a down that a later

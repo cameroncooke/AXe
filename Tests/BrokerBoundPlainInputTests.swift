@@ -128,19 +128,16 @@ struct BrokerBoundPlainInputTests {
         #expect(!start(delay: 4))
     }
 
-    @Test("Touches, buttons and keys go through the broker on every single-screen runtime; a batch only on iOS 27")
+    @Test("Plain input goes through the broker on every single-screen runtime, and on iOS 27 once dtuhidd runs")
     func brokerTakesPlainInputByRuntime() {
-        func takes(_ input: OrdinaryBrokerInput.PlainInput, major: Int = 27, metadata: Bool = true,
-                   running: Bool = true) -> Bool {
-            OrdinaryBrokerInput.brokerTakesRigidPlainInput(input, runtimeMajorVersion: major,
+        func takes(major: Int = 27, metadata: Bool = true, running: Bool = true) -> Bool {
+            OrdinaryBrokerInput.brokerTakesRigidPlainInput(runtimeMajorVersion: major,
                 hasProfileMetadata: metadata, isDTUHIDRunning: running)
         }
-        #expect(takes(.touch) && takes(.keys) && takes(.batch))
-        #expect(!takes(.touch, running: false) && !takes(.keys, running: false) && !takes(.batch, running: false))
-        #expect(takes(.touch, major: 26, running: false) && takes(.keys, major: 26, running: false))
-        #expect(takes(.touch, major: 26, running: true) && takes(.keys, major: 26, running: true))
-        #expect(!takes(.batch, major: 26))
-        #expect(!takes(.touch, metadata: false) && !takes(.touch, major: 26, metadata: false))
+        #expect(takes())
+        #expect(!takes(running: false))
+        #expect(takes(major: 26, running: false) && takes(major: 26, running: true))
+        #expect(!takes(metadata: false) && !takes(major: 26, metadata: false))
     }
 
     @Test("A complete touch is one contact with its hold, and a tap keeps its style")

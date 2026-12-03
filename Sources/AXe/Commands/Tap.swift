@@ -516,7 +516,7 @@ struct Tap: PhysicalDeviceCommand {
         // Verified DTUHID devices use the broker's retained connection, as the Duo does, so
         // a plain tap neither opens a new guest connection nor waits to drain before exit.
         let duoContext = try await OrdinaryBrokerInput.captureRoute(
-            simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger, input: .touch
+            simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger, plain: true
         )?.context
         let resolution: TapResolution
         let resolvedDescription: String

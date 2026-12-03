@@ -386,8 +386,7 @@ final class SelectedHIDOwner {
         if request.plainRoute == true {
             // The same rule the client applies before it measures a screen itself: other simulators
             // keep their direct input route, and the client falls back to it on this refusal.
-            let input: OrdinaryBrokerInput.PlainInput = request.ordinaryKeyboard != nil ? .keys : .touch
-            guard try await OrdinaryBrokerInput.brokerTakesPlainInput(input, on: simulator) else {
+            guard try await OrdinaryBrokerInput.brokerTakesPlainInput(on: simulator) else {
                 throw SelectedHIDFailure.invalid("This simulator's plain input does not use the shared input owner")
             }
         }
@@ -413,18 +412,17 @@ final class SelectedHIDOwner {
         let display = try request.selectedDisplay()
         // Ordinary paths, touches and keys use the retained connection where the broker takes that
         // plain input; the shared-owner check refuses any other profile before input.
-        let plain: OrdinaryBrokerInput.PlainInput? = request.ordinaryKeyboard != nil ? .keys
-            : request.path?.generator == .ordinary || request.ordinaryTouch != nil ? .touch : nil
         try await open(displayID: display.id, displayUUID: display.uuid,
             expectedContext: request.expectedContext, requiresDuo: false,
-            requiresSharedOwner: plain,
+            requiresSharedOwner: request.path?.generator == .ordinary || request.ordinaryTouch != nil
+                || request.ordinaryKeyboard != nil,
             expectsKeys: request.ordinaryKeyboard != nil) { observation in
                 try request.button?.validate(observation: observation)
             }
     }
 
     private func open(displayID: UInt32, displayUUID: UUID, expectedContext: SelectedHIDContext?,
-                      requiresDuo: Bool, requiresSharedOwner: OrdinaryBrokerInput.PlainInput? = nil, expectsKeys: Bool = false,
+                      requiresDuo: Bool, requiresSharedOwner: Bool = false, expectsKeys: Bool = false,
                       holdsFirstInput: Bool = false,
                       validate: (FBSimulatorHIDSessionObservation) throws -> Void = { _ in }) async throws {
         try acquireLease()
@@ -435,7 +433,7 @@ final class SelectedHIDOwner {
             }
             try OrdinaryBrokerInput.requireVerifiedDuo(simulator)
         }
-        if let requiresSharedOwner, try !OrdinaryBrokerInput.brokerTakesPlainInput(requiresSharedOwner, on: simulator) {
+        if requiresSharedOwner, try !OrdinaryBrokerInput.brokerTakesPlainInput(on: simulator) {
             throw SelectedHIDFailure.invalid("Raw input transport or verified profile changed before input")
         }
         let feed = try await FBSimulatorHIDNativeFreshnessProvider.start(for: simulator,
@@ -474,7 +472,7 @@ final class SelectedHIDOwner {
         var actionError: Error?
         do {
             try await open(displayID: context.screenID, displayUUID: uuid,
-                expectedContext: context, requiresDuo: false, requiresSharedOwner: .batch,
+                expectedContext: context, requiresDuo: false, requiresSharedOwner: true,
                 expectsKeys: sendsKeys, holdsFirstInput: true)
             if try await body() == .completed { try await validateOrdinaryBatchBoundary() }
         } catch { actionError = error }
