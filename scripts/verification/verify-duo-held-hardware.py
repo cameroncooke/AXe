@@ -71,7 +71,7 @@ class PublicHardwareBroker:
         # ps args excludes the environment. Do not use the media helper's argv/environment reader.
         result = subprocess.run(['/bin/ps', '-ww', '-axo', 'pid=,uid=,args='],
                                 capture_output=True, text=True, timeout=5, check=True)
-        expected = self.check.cli + ' hid-broker --selected --udid ' + self.check.args.device
+        expected = self.check.cli + ' hid-broker --udid ' + self.check.args.device
         matches = []
         for line in result.stdout.splitlines():
             fields = line.split(None, 2)

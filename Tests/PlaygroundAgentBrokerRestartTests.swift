@@ -59,7 +59,7 @@ struct PlaygroundAgentBrokerRestartTests {
         let command = pid.map { "/bin/ps -ww -p \($0) -o pid=,uid=,args=" }
             ?? "/bin/ps -ww -axo pid=,uid=,args="
         let output = try await CommandRunner.run(command, timeout: 5)
-        let expectedCommand = binary + " hid-broker --selected --udid " + udid
+        let expectedCommand = binary + " hid-broker --udid " + udid
         let rows = output.output.split(separator: "\n").compactMap { line -> pid_t? in
             let fields = line.split(maxSplits: 2, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
             guard fields.count == 3, let candidate = pid_t(fields[0]), candidate > 1,

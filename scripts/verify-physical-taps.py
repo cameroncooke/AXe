@@ -213,7 +213,7 @@ class Probe:
             require(a[key] == z[key], "Guest identity/layout changed: "+key)
 
     def broker(self, name):
-        pattern = " hid-broker --selected --udid "+re.escape(self.args.udid)+"$"
+        pattern = " hid-broker --udid "+re.escape(self.args.udid)+"$"
         text = self.command(name+"-pids", ["/usr/bin/pgrep", "-f", pattern], expected=(0,1), timeout=5)
         pids = [int(x) for x in text.split()]
         library = ctypes.CDLL("/usr/lib/libproc.dylib")

@@ -56,7 +56,7 @@ struct ServeProtocolTests {
     }
 
     @Test("Refuses commands that stream, read standard input or manage devices", arguments: [
-        "batch --step 'tap -x 1 -y 1'", "serve", "record-video", "stream-video", "hid-broker --selected",
+        "batch --step 'tap -x 1 -y 1'", "serve", "record-video", "stream-video", "hid-broker",
         "list-simulators", "shutdown", "agent 'Open Settings'", "--output json tap -x 1 -y 1",
     ])
     func refusesUnsupportedCommands(line: String) {
