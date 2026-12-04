@@ -92,6 +92,7 @@ actor PhysicalDeviceInputOwner {
         }
         var activeCount: Int? = held == nil ? nil : 1
         var keys: Set<UInt32> = []
+        var buttons: Set<FBSimulatorHIDButton> = []
         var points: [CGPoint] = []
         for item in events {
             switch item {
@@ -114,13 +115,22 @@ actor PhysicalDeviceInputOwner {
                     throw Self.invalidKeySequence
                 }
                 try requireNoContact()
-            case .button:
+            case let .button(direction, button):
+                // The side button and Apple Pay are the power button on the wire, which only `button lock`
+                // may press, after its own checks.
+                guard [.homeButton, .lock, .siri].contains(button) else {
+                    throw CLIOutputFailure(code: "unsupportedOnDevice", message: "A device takes the Home, lock and Siri buttons.")
+                }
+                guard direction == .down ? buttons.insert(button).inserted : buttons.remove(button) != nil else {
+                    throw Self.invalidButtonSequence
+                }
                 try requireNoContact()
             default:
                 throw CLIOutputFailure(code: "invalidArguments", message: "A device takes touches, keys and buttons.")
             }
         }
         guard keys.isEmpty else { throw Self.invalidKeySequence }
+        guard buttons.isEmpty else { throw Self.invalidButtonSequence }
         guard allowPartial || activeCount == nil else { throw Self.invalidContactSequence }
 
         var geometry: PhysicalDeviceDisplay?
@@ -401,6 +411,10 @@ actor PhysicalDeviceInputOwner {
 
     private static var invalidKeySequence: CLIOutputFailure {
         CLIOutputFailure(code: "invalidArguments", message: "Each device key down requires one matching key up.")
+    }
+
+    private static var invalidButtonSequence: CLIOutputFailure {
+        CLIOutputFailure(code: "invalidArguments", message: "Each device button down requires one matching button up.")
     }
 
     private static func validateDelay(_ delay: TimeInterval) throws {
