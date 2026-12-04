@@ -49,15 +49,8 @@ struct PlaygroundRawInputAdmissionTests {
             try #require(held.isRunning, "The owner finished before the concurrent command.")
             let rejected = try await session.command(arguments(action, coordinates: coordinates), allowFailure: true)
             let knownBusy = "Error: Another AXe command is using the simulator. Try again when it finishes."
-            let legacyBusy = "Error: " + HIDBroker.inputDeliveryFailureDescription
             let refusal = rejected.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            let expectedRefusal: Bool
-            if action == .key {
-                expectedRefusal = refusal == knownBusy
-            } else {
-                expectedRefusal = refusal == knownBusy || refusal == legacyBusy
-            }
-            try #require(rejected.exitCode == 1 && expectedRefusal,
+            try #require(rejected.exitCode == 1 && refusal == knownBusy,
                 "Expected a known refusal before input, got: \(rejected.output)")
             try #require(held.isRunning, "Refusal arrived after the owner finished; admission was not proved.")
             try await held.wait(timeout: 15)

@@ -227,7 +227,7 @@ struct Swipe: PhysicalDeviceCommand {
         // The broker's retained input connection.
         let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
-        ).context
+        )
         if let query = until.query {
             // The same swipe, ending at rest, repeated until the element is on screen or the content stops moving.
             var path = path
@@ -247,8 +247,8 @@ struct Swipe: PhysicalDeviceCommand {
         logger.info().log("Swipe gesture completed successfully")
     }
 
-    /// The ordinary swipe between physical points with its pre and post delays, for the
-    /// standalone command and batch steps.
+    /// The ordinary swipe between two points in logical points with its pre and post delays, as a
+    /// batch step sends it.
     func hidEvent(from start: (x: Double, y: Double), to end: (x: Double, y: Double),
                   duration: Double, delta: Double, endsAtRest: Bool = false) -> FBSimulatorHIDEvent {
         var events: [FBSimulatorHIDEvent] = []

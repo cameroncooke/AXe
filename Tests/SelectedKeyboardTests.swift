@@ -144,7 +144,8 @@ struct SelectedKeyboardTests {
                       ["key", "4"], ["key-sequence", "--keycodes", "4,5"],
                       ["key-combo", "--modifiers", "225", "--key", "4"]])
     @MainActor func batchRejectsSelectedKeyboardBeforeReadingInput(tokens: [String]) async throws {
-        let context = BatchContext(simulatorUDID: udid, axCachePolicy: .none, typeSubmissionMode: .composite, typeChunkSize: 200)
+        let context = BatchContext(simulatorUDID: udid, axCachePolicy: .none, typeSubmissionMode: .composite, typeChunkSize: 200,
+            owner: SelectedHIDOwner(simulatorUDID: udid, logger: AxeLogger()), logicalSize: (390, 844))
         do {
             _ = try await BatchStepParser.parseStepTokens(tokens + Array(options.dropFirst(2)), globalUDID: udid, context: context, logger: AxeLogger())
             Issue.record("Selected keyboard reached batch conversion")

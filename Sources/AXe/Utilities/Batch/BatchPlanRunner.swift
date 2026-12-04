@@ -7,8 +7,8 @@ struct BatchPlanRunner {
     private let owner: any OrdinaryBatchOwner
     let logger: AxeLogger
 
-    init(duoOwner: any OrdinaryBatchOwner, logger: AxeLogger) {
-        owner = duoOwner; self.logger = logger
+    init(owner: any OrdinaryBatchOwner, logger: AxeLogger) {
+        self.owner = owner; self.logger = logger
     }
 
     func run(_ plan: BatchPlan) async throws {
@@ -35,14 +35,7 @@ struct BatchPlanRunner {
                 guard seconds > 0 else { continue }
 
                 try await wait(seconds)
-            case .physicalTap(let point, let preDelay, let postDelay):
-                try await flushPending()
-                if let preDelay, preDelay > 0 { try await wait(preDelay) }
-                try await submit(.touch(direction: .down, x: point.x, y: point.y))
-                try await wait(TapTiming.defaultHoldDuration)
-                try await submit(.touch(direction: .up, x: point.x, y: point.y))
-                if let postDelay, postDelay > 0 { try await wait(postDelay) }
-            case .duoTouchUp(let point):
+            case .touchUp(let point):
                 try await flushPending()
                 try await owner.releaseOrdinaryBatchTouch(at: point)
             }

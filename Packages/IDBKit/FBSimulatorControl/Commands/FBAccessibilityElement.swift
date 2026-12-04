@@ -133,7 +133,7 @@ public final class FBAccessibilityElement {
     guard let selected else { throw FBSimulatorAXSnapshotError.notFound }
     try budget.check()
     let values = try FBSimulatorAccessibilitySerializer.accessibilityDictionary(forElement: selected,
-      token: request.token, keys: FBSimulatorAXWorker.snapshotKeys, discoveryMethod: "recursive")
+      token: request.token, keys: FBSimulatorAXWorker.snapshotKeys)
     let data = try JSONSerialization.data(withJSONObject: values)
     guard data.count <= 1_048_576 else { throw FBSimulatorAXSnapshotError.invalidSelection }
     let field = try JSONDecoder().decode(FBSimulatorAXNode.self, from: data)

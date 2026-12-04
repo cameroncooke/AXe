@@ -14,7 +14,8 @@ struct BatchSelectedAdmissionTests {
 
     private func context() -> BatchContext {
         BatchContext(simulatorUDID: udid, axCachePolicy: .none,
-                     typeSubmissionMode: .composite, typeChunkSize: 200)
+                     typeSubmissionMode: .composite, typeChunkSize: 200,
+                     owner: SelectedHIDOwner(simulatorUDID: udid, logger: AxeLogger()), logicalSize: (390, 844))
     }
 
     private func parse(_ tokens: [String]) async throws -> [BatchPrimitive] {

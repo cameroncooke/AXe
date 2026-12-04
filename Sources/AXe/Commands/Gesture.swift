@@ -687,7 +687,7 @@ struct Gesture: PhysicalDeviceCommand {
         // The broker's retained input connection.
         let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
-        ).context
+        )
 
         // Explicit overrides win; omitted dimensions use the display the route already measured.
         var swipe = try legacySwipe(preset, measured: (context.logicalWidth, context.logicalHeight))

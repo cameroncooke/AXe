@@ -28,6 +28,11 @@ struct EdgeInsetTests {
         default: preconditionFailure("Only edge presets are test inputs")
         }
     }
+    /// A batch's context on a measured screen, 390 by 844 unless given.
+    private func batchContext(_ size: (width: Double, height: Double) = (390, 844)) -> BatchContext {
+        BatchContext(simulatorUDID: udid, axCachePolicy: .none, typeSubmissionMode: .composite, typeChunkSize: 200,
+            owner: SelectedHIDOwner(simulatorUDID: udid, logger: AxeLogger()), logicalSize: size)
+    }
     private func leaves(_ event: FBSimulatorHIDEvent) -> [FBSimulatorHIDEvent] {
         guard let children = event.subEvents else { return [event] }
         return children.flatMap(leaves)
@@ -109,7 +114,7 @@ struct EdgeInsetTests {
         } catch {
             #expect(Gesture.message(for: error) == expectedError)
         }
-        let context = BatchContext(simulatorUDID: udid, axCachePolicy: .none, typeSubmissionMode: .composite, typeChunkSize: 200)
+        let context = batchContext()
         do {
             _ = try await BatchStepParser.parseStepTokens(["gesture"] + arguments, globalUDID: udid, context: context, logger: AxeLogger())
             Issue.record("Legacy batch reached the zero-step factory")
@@ -125,7 +130,7 @@ struct EdgeInsetTests {
 
     @Test(arguments: [GesturePreset.swipeFromLeftEdge, .swipeFromRightEdge, .swipeFromTopEdge, .swipeFromBottomEdge])
     func legacyExactDeltaAndSmallerRequestedDeltaKeepFiniteEvents(preset: GesturePreset) async throws {
-        let context = BatchContext(simulatorUDID: udid, axCachePolicy: .none, typeSubmissionMode: .composite, typeChunkSize: 200)
+        let context = batchContext()
         for (length, deltaOption) in [(150.0, [String]()), (101.0, ["--delta", "1"])] {
             let arguments = [preset.rawValue, "--edge-inset", "80", "--screen-width", String(length), "--screen-height", String(length)] + deltaOption
             let parsed = try Gesture.parse(arguments + ["--udid", udid])
@@ -147,9 +152,8 @@ struct EdgeInsetTests {
     }
 
     @Test func gesturePresetInDuoBatchUsesMeasuredSize() async throws {
-        let measured = BatchContext(simulatorUDID: udid, axCachePolicy: .none, typeSubmissionMode: .composite,
-            typeChunkSize: 200, duoLogicalSize: (951, 669))
-        let rigid = BatchContext(simulatorUDID: udid, axCachePolicy: .none, typeSubmissionMode: .composite, typeChunkSize: 200)
+        let measured = batchContext((951, 669))
+        let rigid = batchContext((390, 844))
         func ends(_ arguments: [String], _ context: BatchContext) async throws -> [FBSimulatorHIDEvent] {
             let plan = try await BatchStepParser.parseStepTokens(["gesture"] + arguments, globalUDID: udid,
                 context: context, logger: AxeLogger())
@@ -214,7 +218,7 @@ struct EdgeInsetTests {
 
     @Test(arguments: [GesturePreset.swipeFromLeftEdge, .swipeFromRightEdge, .swipeFromTopEdge, .swipeFromBottomEdge])
     func legacyBatchCarriesInsetIntoActualEvent(preset: GesturePreset) async throws {
-        let context = BatchContext(simulatorUDID: udid, axCachePolicy: .none, typeSubmissionMode: .composite, typeChunkSize: 200)
+        let context = batchContext()
         let plan = try await BatchStepParser.parseStepTokens(["gesture", preset.rawValue, "--edge-inset", "1",
             "--screen-width", "951", "--screen-height", "669"], globalUDID: udid, context: context, logger: AxeLogger())
         guard case let .hidMergeable(event) = try #require(plan.first) else {

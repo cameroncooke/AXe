@@ -11,28 +11,15 @@ struct HIDBrokerBootIdentity: Equatable {
 }
 
 enum HIDBroker {
-    static let inputDeliveryFailureDescription = "AXe could not deliver simulator input. The simulator may have restarted or disconnected. Confirm it is booted and try again."
     static let dtuhidMinimumBootUptime: TimeInterval = 10
-    static let protocolVersion = 5
     static let maximumMessageBytes = 64 * 1024
     static let serverIOTimeoutMilliseconds: Int = 2_000
     static let clientWriteTimeoutMilliseconds: Int = 2_000
     static let clientResponseTimeoutMilliseconds: Int = 30_000
     static let startupAttempts = 300
     static let startupTimeoutNanoseconds: UInt64 = 30_000_000_000
-    static func brokerResponseDescription(for error: Error) -> String {
-        if let userFacingError = error as? UserFacingError {
-            return userFacingError.userFacingDescription
-        }
-        return inputDeliveryFailureDescription
-    }
 
-    static func endpointPath(simulatorUDID: String, version: Int = protocolVersion) throws -> String {
-        let developerDirectory = try FBXcodeDirectory.resolveDeveloperDirectory()
-        return try endpointPath(simulatorUDID: simulatorUDID, developerDirectory: developerDirectory, version: version)
-    }
-
-    static func endpointPath(simulatorUDID: String, developerDirectory: String, version: Int = protocolVersion) throws -> String {
+    static func endpointPath(simulatorUDID: String, developerDirectory: String, version: Int) throws -> String {
         let uid = getuid()
         let developerDirectory = URL(fileURLWithPath: developerDirectory, isDirectory: true)
             .standardizedFileURL

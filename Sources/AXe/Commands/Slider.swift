@@ -352,7 +352,7 @@ struct Slider: AsyncParsableCommand {
         // lookup by label stays on this side.
         let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: nil, logger: logger
-        ).context
+        )
         let path = SelectedHIDPath(kind: .drag, startX: dragPlan.logicalStart.x, startY: dragPlan.logicalStart.y,
             endX: dragPlan.logicalEnd.x, endY: dragPlan.logicalEnd.y, duration: Self.directDragDuration,
             steps: Self.directDragSteps, hold: Self.directDragInitialHold, finalHold: Self.directDragFinalHold,

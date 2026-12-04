@@ -24,8 +24,6 @@ final class AgentScreenObserver {
     let logger: AxeLogger
     private var simulator: FBSimulator?
     private var handle: FBAccessibilityElement?
-    /// Raw hierarchy of the most recent observation, used for coordinate mapping.
-    private(set) var latestRoots: [AccessibilityElement] = []
 
     init(simulatorUDID: String, logger: AxeLogger) {
         self.simulatorUDID = simulatorUDID
@@ -37,7 +35,6 @@ final class AgentScreenObserver {
         handle policy: HandlePolicy = .refresh
     ) async throws -> AgentScreenSnapshot {
         let roots = try await fetchRoots(policy)
-        latestRoots = roots
 
         let elements = RuntimeSnapshotBuilder.elements(from: roots.map(Self.snapshotNode))
         let applicationName = currentApplication?.name

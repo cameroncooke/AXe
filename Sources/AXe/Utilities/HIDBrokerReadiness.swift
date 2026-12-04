@@ -58,20 +58,4 @@ extension HIDBroker {
         let uptime = max(0, now.timeIntervalSince1970 - startTime)
         return max(0, minimumUptime - uptime)
     }
-
-    static func waitForHIDReadiness(
-        bootIdentity: HIDBrokerBootIdentity,
-        isDTUHIDSelected: Bool,
-        now: () -> Date,
-        sleep: (TimeInterval) async throws -> Void
-    ) async throws {
-        guard isDTUHIDSelected else {
-            return
-        }
-        let delay = dtuhidReadinessDelay(bootIdentity: bootIdentity, now: now())
-        guard delay > 0 else {
-            return
-        }
-        try await sleep(delay)
-    }
 }

@@ -2,8 +2,8 @@ import Darwin
 import Dispatch
 import Foundation
 
-// Every connection receives this newline-delimited handshake before the client writes a request.
-// A false value guarantees that the broker has not read or executed any touch primitives.
+// Every connection receives a `Hello` frame (see `frame`) before the client writes a request. A Hello
+// that carries a failure means the service has read nothing from that client and sent no input for it.
 extension HIDBroker {
     /// What an input service says first to every client, for a simulator and a device alike: its
     /// protocol version, process, build and target, or why it will not take a request.

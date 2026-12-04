@@ -115,9 +115,11 @@ struct HIDBrokerTests {
 
     @Test("Broker endpoint is deterministic, bounded, and simulator-specific")
     func endpointIdentity() throws {
-        let first = try HIDBroker.endpointPath(simulatorUDID: "simulator-a")
-        let repeated = try HIDBroker.endpointPath(simulatorUDID: "simulator-a")
-        let second = try HIDBroker.endpointPath(simulatorUDID: "simulator-b")
+        let developer = FileManager.default.temporaryDirectory.path
+        let version = SelectedHIDRequest.version
+        let first = try HIDBroker.endpointPath(simulatorUDID: "simulator-a", developerDirectory: developer, version: version)
+        let repeated = try HIDBroker.endpointPath(simulatorUDID: "simulator-a", developerDirectory: developer, version: version)
+        let second = try HIDBroker.endpointPath(simulatorUDID: "simulator-b", developerDirectory: developer, version: version)
 
         #expect(first == repeated)
         #expect(first != second)
@@ -171,7 +173,8 @@ struct HIDBrokerTests {
     func concurrentColdStartSpawnsOnce() throws {
         let endpoint = try HIDBroker.endpointPath(
             simulatorUDID: UUID().uuidString,
-            developerDirectory: FileManager.default.temporaryDirectory.path
+            developerDirectory: FileManager.default.temporaryDirectory.path,
+            version: SelectedHIDRequest.version
         )
         defer {
             try? FileManager.default.removeItem(atPath: endpoint + ".lock")
@@ -213,7 +216,8 @@ struct HIDBrokerTests {
     func staleBrokerIsSafelyReplaced() throws {
         let endpoint = try HIDBroker.endpointPath(
             simulatorUDID: UUID().uuidString,
-            developerDirectory: FileManager.default.temporaryDirectory.path
+            developerDirectory: FileManager.default.temporaryDirectory.path,
+            version: SelectedHIDRequest.version
         )
         defer {
             try? HIDBroker.removeOwnedSocket(endpoint)
@@ -347,11 +351,13 @@ struct HIDBrokerTests {
 
         let canonical = try HIDBroker.endpointPath(
             simulatorUDID: "simulator-a",
-            developerDirectory: developerDirectory.path
+            developerDirectory: developerDirectory.path,
+            version: SelectedHIDRequest.version
         )
         let selectedAlias = try HIDBroker.endpointPath(
             simulatorUDID: "simulator-a",
-            developerDirectory: alias.path
+            developerDirectory: alias.path,
+            version: SelectedHIDRequest.version
         )
 
         #expect(canonical == selectedAlias)
@@ -434,7 +440,7 @@ struct PlainBatchPressTests {
 extension HIDBroker {
     /// For tests: an input service's greeting, ready or stopping.
     static func testHello(ready: Bool = true) throws -> Data {
-        try frame(Hello(version: protocolVersion, workerPID: getpid(), build: BuildIdentity.current(), udid: "test",
+        try frame(Hello(version: SelectedHIDRequest.version, workerPID: getpid(), build: BuildIdentity.current(), udid: "test",
                         failure: ready ? nil : .stopping))
     }
 }

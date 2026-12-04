@@ -55,10 +55,6 @@ final class PhysicalDeviceBrokerSocket: @unchecked Sendable {
         return try HIDBroker.readFrame(type, from: descriptor)
     }
 
-    static func packet(_ value: some Encodable) throws -> Data {
-        try HIDBroker.frame(value)
-    }
-
     func write(_ packet: Data, timeoutMilliseconds: Int = PhysicalDeviceBrokerProtocol.frameTimeoutMilliseconds) throws {
         try HIDBroker.configureSocketTimeouts(descriptor, readMilliseconds: PhysicalDeviceBrokerProtocol.frameTimeoutMilliseconds,
                                               writeMilliseconds: timeoutMilliseconds)

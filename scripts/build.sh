@@ -186,7 +186,7 @@ function verify_fbsimulatorcontrol_features() {
     "XCUIDeviceRemoteAutomationSession"
     "enableAutomationModeWithError:"
     "loadAccessibilityWithTimeout:reply:"
-    "transportType"
+    "FBSimulatorHIDSession"
   )
   local reference
   for reference in "${required_references[@]}"; do

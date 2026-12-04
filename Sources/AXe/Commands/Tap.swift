@@ -511,7 +511,7 @@ struct Tap: PhysicalDeviceCommand {
         // waits to drain before exit.
         let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
-        ).context
+        )
         let resolution: TapResolution
         let resolvedDescription: String
 

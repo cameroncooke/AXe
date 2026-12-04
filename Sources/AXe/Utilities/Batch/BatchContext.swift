@@ -21,9 +21,9 @@ final class BatchContext {
     let tapStyle: TapStyle
     let waitTimeout: TimeInterval
     let pollInterval: TimeInterval
-    let duoOwner: (any OrdinaryBatchOwner)?
-    /// The measured logical size of the display a Duo batch owns, for omitted preset dimensions.
-    let duoLogicalSize: (width: Double, height: Double)?
+    let owner: any OrdinaryBatchOwner
+    /// The measured logical size of the display the batch owns, for omitted preset dimensions.
+    let logicalSize: (width: Double, height: Double)
 
     private var cachedRoots: [AccessibilityElement]?
 
@@ -35,8 +35,8 @@ final class BatchContext {
         tapStyle: TapStyle = .automatic,
         waitTimeout: TimeInterval = 0,
         pollInterval: TimeInterval = 0.25,
-        duoOwner: (any OrdinaryBatchOwner)? = nil,
-        duoLogicalSize: (width: Double, height: Double)? = nil
+        owner: any OrdinaryBatchOwner,
+        logicalSize: (width: Double, height: Double)
     ) {
         self.simulatorUDID = simulatorUDID
         self.axCachePolicy = axCachePolicy
@@ -45,8 +45,8 @@ final class BatchContext {
         self.tapStyle = tapStyle
         self.waitTimeout = waitTimeout
         self.pollInterval = pollInterval
-        self.duoOwner = duoOwner
-        self.duoLogicalSize = duoLogicalSize
+        self.owner = owner
+        self.logicalSize = logicalSize
     }
 
     func accessibilityRoots(logger: AxeLogger, forceRefresh: Bool = false) async throws -> [AccessibilityElement] {
@@ -65,29 +65,17 @@ final class BatchContext {
     }
 
     func validateCurrentContext() async throws {
-        guard let duoOwner else { return }
-        do { try await duoOwner.validateOrdinaryBatchContext() }
+        do { try await owner.validateOrdinaryBatchContext() }
         catch { cachedRoots = nil; throw error }
     }
 
     func validateInputBoundary() async throws {
-        guard let duoOwner else { return }
-        do { try await duoOwner.validateOrdinaryBatchBoundary() }
+        do { try await owner.validateOrdinaryBatchBoundary() }
         catch { cachedRoots = nil; throw error }
-    }
-
-    /// The batch's input takes screen points: the input service turns them for the screen it binds.
-    func inputPoint(_ point: (x: Double, y: Double), logger: AxeLogger) async throws -> (x: Double, y: Double) {
-        point
-    }
-
-    func inputPoints(_ points: [(x: Double, y: Double)], logger: AxeLogger) async throws -> [(x: Double, y: Double)] {
-        points
     }
 
     func validateSwipeAllocation(from start: (x: Double, y: Double), to end: (x: Double, y: Double),
                                  duration: Double, delta: Double) throws {
-        guard duoOwner != nil else { return }
         try SelectedHIDPath(kind: .swipe, startX: start.x, startY: start.y,
             endX: end.x, endY: end.y, duration: duration, delta: delta, generator: .ordinary).validate()
     }

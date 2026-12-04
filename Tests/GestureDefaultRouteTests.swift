@@ -30,7 +30,7 @@ struct GestureDefaultRouteTests {
     @MainActor
     func batchRefusesACoordinateGestureByName(arguments: [String]) async throws {
         let context = BatchContext(simulatorUDID: udid, axCachePolicy: .perBatch, typeSubmissionMode: .chunked,
-            typeChunkSize: 200)
+            typeChunkSize: 200, owner: SelectedHIDOwner(simulatorUDID: udid, logger: AxeLogger()), logicalSize: (390, 844))
         do {
             _ = try await Gesture.parse(arguments + ["--udid", udid]).toBatchPrimitives(context: context, logger: AxeLogger())
             Issue.record("A coordinate gesture was accepted as a batch step")

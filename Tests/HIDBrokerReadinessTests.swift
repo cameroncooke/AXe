@@ -78,42 +78,4 @@ struct HIDBrokerReadinessTests {
             now: Date(timeIntervalSince1970: 99)
         ) == HIDBroker.dtuhidMinimumBootUptime)
     }
-
-    @Test("DTUHID readiness uses the injected boot identity and clock")
-    func dtuhidReadinessWait() async throws {
-        let bootIdentity = HIDBrokerBootIdentity(
-            processIdentifier: 42,
-            startSeconds: 100,
-            startMicroseconds: 250_000
-        )
-        var delays: [TimeInterval] = []
-
-        try await HIDBroker.waitForHIDReadiness(
-            bootIdentity: bootIdentity,
-            isDTUHIDSelected: true,
-            now: { Date(timeIntervalSince1970: 106.25) },
-            sleep: { delays.append($0) }
-        )
-
-        #expect(delays == [4])
-    }
-
-    @Test("Legacy Indigo transport is never delayed")
-    func indigoReadinessDoesNotWait() async throws {
-        let bootIdentity = HIDBrokerBootIdentity(
-            processIdentifier: 42,
-            startSeconds: 100,
-            startMicroseconds: 0
-        )
-        var didSleep = false
-
-        try await HIDBroker.waitForHIDReadiness(
-            bootIdentity: bootIdentity,
-            isDTUHIDSelected: false,
-            now: { Date(timeIntervalSince1970: 100) },
-            sleep: { _ in didSleep = true }
-        )
-
-        #expect(!didSleep)
-    }
 }

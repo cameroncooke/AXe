@@ -112,7 +112,6 @@ enum PhysicalDeviceBrokerValue: Codable, Sendable {
 
 enum PhysicalDeviceBrokerProtocol {
     static let version = 2
-    static let commandName = "hid-broker"
     static let frameTimeoutMilliseconds = 3_000
     static let operationTimeoutMilliseconds = 90_000
     static let agentTimeoutMilliseconds = 240_000
@@ -142,10 +141,6 @@ enum PhysicalDeviceBrokerProtocol {
             message: "AXe could not confirm the result of the device input request. Check the device before sending more input.")
     }
 
-    typealias BuildIdentity = HIDBroker.BuildIdentity
-    typealias Hello = HIDBroker.Hello
-    typealias Failure = HIDBroker.Failure
-
     enum Request: Codable, Sendable {
         case open
         case operation(UUID, PhysicalDeviceBrokerOperation)
@@ -153,9 +148,9 @@ enum PhysicalDeviceBrokerProtocol {
     }
 
     enum Response: Codable, Sendable {
-        case opened(Failure?)
+        case opened(HIDBroker.Failure?)
         case value(UUID, PhysicalDeviceBrokerValue)
-        case failed(UUID, Failure)
-        case closed(Failure?)
+        case failed(UUID, HIDBroker.Failure)
+        case closed(HIDBroker.Failure?)
     }
 }

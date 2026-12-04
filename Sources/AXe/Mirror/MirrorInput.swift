@@ -59,10 +59,8 @@ final class MirrorInput {
     private var memory = MirrorTouchMemory()   // which touches of this connection have been taken already
     private var held: MirrorTouch?      // the touch now down in the simulator, where it was last put
     private var singleOpen = false      // a one-finger touch is down in the simulator, perhaps under a pair
-    var edgePoints = 0.0                // a one-finger touch beginning this close to an edge is sent with an edge hint
     /// Told after each touch is sent whether the simulator took it. Set before the first touch.
     var onResult: ((Bool) -> Void)?
-    private var edgeName = ""           // the edge the open one-finger touch began at, if any
     private var ages: [TimeInterval] = []        // how long after they were made recent touches arrived
     var delayRule = "gestures"
     var lead: TimeInterval = 0           // how far a one-finger replay may run ahead of the newest position
@@ -459,12 +457,7 @@ final class MirrorInput {
     /// first, where lifting and re-touching would read as a tap (experiment H).
     private func injectDown(_ message: MirrorTouch) async {
         if message.kind == 5 { while mirrorNow() < lastMove + interval {} }
-        if message.kind == 1, message.contacts == 1 {
-            singleOpen = true
-            // Home, back and the other system gestures need the touch marked as starting at an edge.
-            let x = message.x1 * width, y = message.y1 * height
-            edgeName = edgePoints <= 0 ? "" : y > height - edgePoints ? "bottom" : y < edgePoints ? "top" : x < edgePoints ? "left" : x > width - edgePoints ? "right" : ""
-        }
+        if message.kind == 1, message.contacts == 1 { singleOpen = true }
         await inject(message, direction: .down)
         lastMove = mirrorNow()
     }
@@ -490,11 +483,8 @@ final class MirrorInput {
             : .touch(direction: direction, x: first.x, y: first.y)
         var delivered = true
         do {
-            // An edge hint, for Home and the other system gestures, needs sendTouch(…nativeEdge:), which
-            // is on its own branch and not yet in AXe; until then an edge swipe is sent as a plain touch.
             try await event.sendAsync(on: hid)
         } catch { delivered = false }
-        if message.contacts < 2, direction == .up { edgeName = "" }
         onResult?(delivered)
         held = direction == .down ? message : nil
     }

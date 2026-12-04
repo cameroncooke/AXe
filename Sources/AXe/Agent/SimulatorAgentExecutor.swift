@@ -44,7 +44,7 @@ final class SimulatorAgentExecutor {
             guard let element = decision.element else {
                 throw AgentPolicyError.missingTarget(.tap)
             }
-            try await tap(element, screen: screen)
+            try await tap(element)
             return AgentExecutedAction(
                 targetDescription: element.displayName,
                 text: nil,
@@ -75,7 +75,7 @@ final class SimulatorAgentExecutor {
                 throw AgentTextModelError.missingConfiguration
             }
             _ = try typingEvents(for: text)
-            try await replaceText(in: element, with: text, screen: screen)
+            try await replaceText(in: element, with: text)
             return AgentExecutedAction(
                 targetDescription: element.displayName,
                 text: text,
@@ -86,7 +86,7 @@ final class SimulatorAgentExecutor {
             guard let element = decision.element else {
                 throw AgentPolicyError.missingTarget(.clearText)
             }
-            try await replaceText(in: element, with: nil, screen: screen)
+            try await replaceText(in: element, with: nil)
             return AgentExecutedAction(
                 targetDescription: element.displayName,
                 text: nil,
@@ -117,19 +117,15 @@ final class SimulatorAgentExecutor {
         }
     }
 
-    private func tap(_ element: RuntimeSnapshotElement, screen: AgentScreenSnapshot) async throws {
+    private func tap(_ element: RuntimeSnapshotElement) async throws {
         let logicalPoint = element.activationPoint
         // rs/1 activates switches with a touch rather than a synthetic tap.
         let style: TapStyle = element.role == .switch ? .physical : .simulator
         try await send(.contact(OrdinaryBrokerInput.tapPrimitives(style, at: (x: logicalPoint.x, y: logicalPoint.y))))
     }
 
-    private func replaceText(
-        in element: RuntimeSnapshotElement,
-        with text: String?,
-        screen: AgentScreenSnapshot
-    ) async throws {
-        try await tap(element, screen: screen)
+    private func replaceText(in element: RuntimeSnapshotElement, with text: String?) async throws {
+        try await tap(element)
         try await Task.sleep(for: .milliseconds(75))
 
         // Each HID event is a separate round trip, so skip select-all and delete for an empty field.
@@ -184,7 +180,7 @@ final class SimulatorAgentExecutor {
         if try await OrdinaryBrokerInput.performBound(payload, simulatorUDID: simulatorUDID, postDelay: nil) { return }
         let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: nil, logger: logger
-        ).context
+        )
         switch payload {
         case .contact(let primitives):
             try await OrdinaryBrokerInput.perform(contact: primitives, context: context,

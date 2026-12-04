@@ -169,7 +169,7 @@ struct Drag: PhysicalDeviceCommand {
         // The broker's retained input connection.
         let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
-        ).context
+        )
         try await OrdinaryBrokerInput.perform(path: path, context: context,
             simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose)
         logger.info().log("Low-level drag completed successfully")

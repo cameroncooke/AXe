@@ -9,20 +9,13 @@ import AppKit
 import FBControlCore
 import Foundation
 
-/// Reference-typed accumulator for the process ids seen during a serialization
-/// traversal. Shared with the remote-content phase so processes already present
-/// in the main tree are skipped during grid hit-testing.
 /// Serializes an `AXPMacPlatformElement` tree into the JSON-ready dictionaries
 /// emitted by the accessibility commands. The values mirror the old
 /// SimulatorBridge implementation for downstream compatibility.
-///
-/// Driven entirely from Swift (`FBAXTranslationRequest` and its remote-content
-/// code), so it is a plain Swift namespace returning Swift collections.
 enum FBSimulatorAccessibilitySerializer {
 
   private static let axPrefix = "AX"
   private static let discoveryMethodRecursive = "recursive"
-  private static let discoveryMethodPointGrid = "point_grid"
 
   // MARK: - Helpers
 
@@ -70,7 +63,7 @@ enum FBSimulatorAccessibilitySerializer {
     }
     var attributes = FBAXElementAttributes(element, keys: keys, includeChildren: false)
     attributes.frameTransform = transform
-    return try accessibilityDictionary(forElement: element, token: token, keys: keys, discoveryMethod: discoveryMethodRecursive, attributes: attributes)
+    return try accessibilityDictionary(forElement: element, token: token, keys: keys, attributes: attributes)
   }
 
   // The values here mirror the old SimulatorBridge implementation for downstream
@@ -79,22 +72,16 @@ enum FBSimulatorAccessibilitySerializer {
     forElement element: FBAXPlatformElement,
     token: String,
     keys: Set<FBAXKeys>,
-    discoveryMethod: String,
     attributes: FBAXElementAttributes? = nil
   ) throws -> [String: Any] {
     try Task.checkCancellation()
     // The token must always be set so that the right callback is called.
     element.axSetBridgeDelegateToken(token)
 
-    let elementPid = element.axTranslationPid
     let source = attributes ?? FBAXElementAttributes(element, keys: keys, includeChildren: false)
-
 
     var values: [String: Any] = [:]
 
-    // Includes a key (with JSON serialization) only when requested, incrementing
-    // the profiling counter and reading the value lazily so attribute access is
-    // tracked exactly as the ObjC macro did.
     func include(_ key: FBAXKeys, _ value: @autoclosure () -> Any?) throws {
       try Task.checkCancellation()
       guard keys.contains(key) else {
@@ -103,7 +90,6 @@ enum FBSimulatorAccessibilitySerializer {
       values[key.rawValue] = ensureJSONSerializable(value())
     }
 
-    // Frame is always computed since it is used by multiple keys and the coverage grid.
     try Task.checkCancellation()
     let frame = source.frame()
 
@@ -168,7 +154,7 @@ enum FBSimulatorAccessibilitySerializer {
     try include(.placeholder, source.placeholderValue())
     try include(.hidden, source.isHidden())
     try include(.focused, source.isFocused())
-    try include(.isRemote, discoveryMethod)
+    try include(.isRemote, discoveryMethodRecursive)
 
     try Task.checkCancellation()
     return values
@@ -190,7 +176,7 @@ enum FBSimulatorAccessibilitySerializer {
     var values: [[String: Any]] = []
     var attributes = precomputed ?? FBAXElementAttributes(element, keys: keys, includeChildren: true)
     guard let subtree = panelSubtree(element, &attributes, panel: panel, inherited: transform, depth: depth) else { return [] }
-    values.append(try accessibilityDictionary(forElement: element, token: token, keys: keys, discoveryMethod: discoveryMethodRecursive, attributes: attributes))
+    values.append(try accessibilityDictionary(forElement: element, token: token, keys: keys, attributes: attributes))
     try Task.checkCancellation()
     for (child, childAttributes) in children(of: element, attributes.children(), keys: keys, token: token, panel: panel, depth: depth) {
       try Task.checkCancellation()
@@ -213,7 +199,7 @@ enum FBSimulatorAccessibilitySerializer {
     try Task.checkCancellation()
     var attributes = precomputed ?? FBAXElementAttributes(element, keys: keys, includeChildren: true)
     guard let subtree = panelSubtree(element, &attributes, panel: panel, inherited: transform, depth: depth) else { return nil }
-    var values = try accessibilityDictionary(forElement: element, token: token, keys: keys, discoveryMethod: discoveryMethodRecursive, attributes: attributes)
+    var values = try accessibilityDictionary(forElement: element, token: token, keys: keys, attributes: attributes)
     var childrenValues: [[String: Any]] = []
     try Task.checkCancellation()
     for (child, childAttributes) in children(of: element, attributes.children(), keys: keys, token: token, panel: panel, depth: depth) {
@@ -282,7 +268,6 @@ extension FBSimulatorAccessibilitySerializer {
     keys: Set<FBAXKeys>, nativeIdentity: FBAXNativeIdentityCollector, depth: Int,
     attributes: FBAXElementAttributes? = nil) throws -> [String: Any] {
     var values = try accessibilityDictionary(forElement: element, token: token, keys: keys,
-      discoveryMethod: "recursive",
       attributes: attributes)
     if let identity = nativeIdentity.identity(of: element, depth: depth) {
       values["nativeIdentity"] = ["pid": identity.pid, "objectID": String(identity.objectID)]

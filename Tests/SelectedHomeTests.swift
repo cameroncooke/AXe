@@ -157,7 +157,8 @@ struct SelectedHomeTests {
     @Test(arguments: [[], ["--duration", "0.2"]])
     @MainActor func legacyBatchPreservesHomeAndRejectsSelectedBeforeConversion(extra: [String]) async throws {
         let context = BatchContext(simulatorUDID: udid, axCachePolicy: .none,
-            typeSubmissionMode: .composite, typeChunkSize: 200)
+            typeSubmissionMode: .composite, typeChunkSize: 200,
+            owner: SelectedHIDOwner(simulatorUDID: udid, logger: AxeLogger()), logicalSize: (390, 844))
         let tokens = ["button", "home"] + extra
         do {
             _ = try await BatchStepParser.parseStepTokens(tokens + selection, globalUDID: udid,

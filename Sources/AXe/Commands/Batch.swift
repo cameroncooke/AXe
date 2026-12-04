@@ -60,7 +60,7 @@ struct Batch: AsyncParsableCommand {
     @Option(name: .customLong("tap-style"), help: "Default style of tap steps, as in tap --tap-style; selected input accepts only automatic.")
     var tapStyle: TapStyle = .automatic
 
-    @Flag(name: .customLong("continue-on-error"), help: "Simulators: run the remaining steps after a failed step. The iPhone Duo still stops after a screen change or input failure.")
+    @Flag(name: .customLong("continue-on-error"), help: "Simulators: run the remaining steps after a failed step. A screen change or an input failure still stops the batch.")
     var continueOnError: Bool = false
 
     @Option(name: .customLong("wait-timeout"), help: "Seconds selector taps wait for their element to appear.")
@@ -180,15 +180,15 @@ struct Batch: AsyncParsableCommand {
     @MainActor
     private func runOrdinaryBatch(_ lines: [String], logger: AxeLogger) async throws {
         let measured = try await OrdinaryBrokerInput.captureRoute(
-            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger).context
+            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger)
         try await SignalScope.cancellingOnSignal {
             let owner = try await RemoteOrdinaryBatch.open(context: measured,
                 sendsKeys: ConnectionSetUpLog.sendsKeys(lines), simulatorUDID: simulatorUDID, logger: logger)
             let context = BatchContext(simulatorUDID: simulatorUDID, axCachePolicy: axCachePolicy,
                 typeSubmissionMode: typeSubmissionMode, typeChunkSize: typeChunkSize ?? 200, tapStyle: tapStyle,
-                waitTimeout: waitTimeout, pollInterval: pollInterval ?? 0.25, duoOwner: owner,
-                duoLogicalSize: (measured.logicalWidth, measured.logicalHeight))
-            let runner = BatchPlanRunner(duoOwner: owner, logger: logger)
+                waitTimeout: waitTimeout, pollInterval: pollInterval ?? 0.25, owner: owner,
+                logicalSize: (measured.logicalWidth, measured.logicalHeight))
+            let runner = BatchPlanRunner(owner: owner, logger: logger)
             try await owner.run {
                 try await runSteps(lines, context: context, runner: runner, logger: logger)
             }
@@ -217,13 +217,11 @@ struct Batch: AsyncParsableCommand {
             } catch {
                 // A failed step keeps its own code.
                 let stepFailure = CLIErrorMapping.failure(for: error)
-                if context.duoOwner != nil {
-                    do { try await context.validateCurrentContext() }
-                    catch {
-                        let stopped = CLIErrorMapping.failure(for: error)
-                        throw CLIOutputFailure(code: stopped.code,
-                            message: "Step \(index + 1) failed: [\(stepName)]\n\(stepFailure.message)\nThe batch stopped: \(stopped.message)")
-                    }
+                do { try await context.validateCurrentContext() }
+                catch {
+                    let stopped = CLIErrorMapping.failure(for: error)
+                    throw CLIOutputFailure(code: stopped.code,
+                        message: "Step \(index + 1) failed: [\(stepName)]\n\(stepFailure.message)\nThe batch stopped: \(stopped.message)")
                 }
                 if continueOnError {
                     failures.append("Step \(index + 1) failed: [\(stepName)] -> \(stepFailure.message)")

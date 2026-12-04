@@ -174,7 +174,8 @@ struct HIDBrokerReliabilityTests {
     private func makeEndpoint() throws -> String {
         try HIDBroker.endpointPath(
             simulatorUDID: UUID().uuidString,
-            developerDirectory: FileManager.default.temporaryDirectory.path
+            developerDirectory: FileManager.default.temporaryDirectory.path,
+            version: SelectedHIDRequest.version
         )
     }
 

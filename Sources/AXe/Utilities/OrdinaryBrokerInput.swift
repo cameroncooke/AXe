@@ -6,11 +6,6 @@ import FBSimulatorControl
 enum OrdinaryBrokerInput {
     static let duoDeviceTypeIdentifier = "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"
 
-    /// The measured context for the shared input owner.
-    struct Route {
-        let context: SelectedHIDContext
-    }
-
     @MainActor
     static func isDuo(_ simulator: FBSimulator) -> Bool {
         simulator.device.deviceType?.identifier == duoDeviceTypeIdentifier
@@ -40,14 +35,14 @@ enum OrdinaryBrokerInput {
         majorVersion >= 27
     }
 
-    /// The measured context for the broker. The broker's retained connection saves a DTUHID device
+    /// The measured screen context for the broker. The broker's retained connection saves a DTUHID device
     /// about 0.6 s to open and 0.4 s to drain a connection per command.
     @MainActor
     static func captureRoute(
         simulatorUDID: String,
         preDelay: Double?,
         logger: AxeLogger
-    ) async throws -> Route {
+    ) async throws -> SelectedHIDContext {
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
         await startDTUHIDIfNeeded(for: simulator, logger: logger)
         try requirePlainInput(on: simulator)
@@ -63,7 +58,7 @@ enum OrdinaryBrokerInput {
             throw CLIOutputFailure(code: "bootChanged",
                 message: "The simulator restarted while AXe was preparing the input. Run the command again. No input was sent.")
         }
-        return Route(context: SelectedHIDContext(observation))
+        return SelectedHIDContext(observation)
     }
 
     /// How long the guest has to answer the connection that starts `dtuhidd`.
@@ -168,8 +163,9 @@ enum OrdinaryBrokerInput {
             // Preserve the existing refusal for an unverified Duo profile.
             guard capability.hinge == .supported else { throw SelectedHIDFailure.invalid(capability.reason) }
         } else {
-            // Raw label lookup can select one actionable control beside a matching text label.
-            // Keep that rigid-device path until an exact native ID can bind the resolved control.
+            // Raw label lookup can select one actionable control beside a matching text label, so a
+            // slider without a stable ID keeps the drag planned from its frame until an exact native
+            // ID can bind the resolved control.
             guard capability.hinge == .unsupported, hasStableIdentifier else { return nil }
         }
         let discovery = try await ActivePanelReader.discoverWithMetadata(for: simulator)
@@ -200,39 +196,11 @@ enum OrdinaryBrokerInput {
         logger: AxeLogger,
         verbose: Bool
     ) async throws {
-        func request() -> SelectedHIDRequest {
-            var request = SelectedHIDRequest(version: SelectedHIDRequest.version, requestID: UUID(),
-                screenID: nil, screenUUID: nil, operation: .complete, token: nil, payload: payload)
-            request.activeDisplay = true
-            request.plainRoute = true
-            return request
-        }
-        func finish(_ response: SelectedHIDResponse) throws {
-            if verbose { try SelectedHIDBroker.writeReceipt(response) }
-            guard response.error == nil, response.cleanup != "uncertain", response.quarantine == nil else {
-                throw SelectedInputOutput.failure(response)
-            }
-        }
-        let running: SelectedHIDResponse?
-        if case .ordinaryKeyboard = payload {
-            running = try await SelectedHIDBroker.sendOrdinaryKeyboardToRunningBroker(request(), simulatorUDID: simulatorUDID)
-        } else {
-            running = try SelectedHIDBroker.sendToRunningBroker(request(), simulatorUDID: simulatorUDID)
-        }
-        if let running, !refusedBeforeInput(running) {
-            try finish(running)
-            return
-        }
+        if try await send(payload, binding: .runningBroker, simulatorUDID: simulatorUDID, verbose: verbose) { return }
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
         await startDTUHIDIfNeeded(for: simulator, logger: logger)
         try requirePlainInput(on: simulator)
-        let response: SelectedHIDResponse
-        if case .ordinaryKeyboard = payload {
-            response = try await SelectedHIDBroker.sendOrdinaryKeyboard(request(), simulatorUDID: simulatorUDID)
-        } else {
-            response = try SelectedHIDBroker.send(request(), simulatorUDID: simulatorUDID)
-        }
-        try finish(response)
+        try await send(payload, binding: .activeScreen, simulatorUDID: simulatorUDID, verbose: verbose)
     }
 
     /// Sends a plain command for the broker to bind to the active screen, when a broker is already
@@ -246,17 +214,8 @@ enum OrdinaryBrokerInput {
         postDelay: Double?,
         verbose: Bool = false
     ) async throws -> Bool {
-        var request = SelectedHIDRequest(version: SelectedHIDRequest.version, requestID: UUID(),
-            screenID: nil, screenUUID: nil, operation: .complete, token: nil, payload: payload)
-        request.activeDisplay = true
-        request.plainRoute = true
-        guard let response = try SelectedHIDBroker.sendToRunningBroker(request, simulatorUDID: simulatorUDID) else {
+        guard try await send(payload, binding: .runningBroker, simulatorUDID: simulatorUDID, verbose: verbose) else {
             return false
-        }
-        if refusedBeforeInput(response) { return false }
-        if verbose { try SelectedHIDBroker.writeReceipt(response) }
-        guard response.error == nil, response.cleanup != "uncertain", response.quarantine == nil else {
-            throw SelectedInputOutput.failure(response)
         }
         try await wait(postDelay)
         return true
@@ -305,15 +264,9 @@ enum OrdinaryBrokerInput {
         postDelay: Double?,
         verbose: Bool = false
     ) async throws {
-        guard let uuid = UUID(uuidString: context.screenUUID) else {
-            throw SelectedHIDFailure.invalid("Invalid measured display identity")
-        }
-        let request = SelectedHIDRequest(
-            version: SelectedHIDRequest.version, requestID: UUID(),
-            screenID: context.screenID, screenUUID: uuid, operation: .complete, token: nil,
-            payload: .contact(primitives), expectedContext: context
-        )
-        try await send(request, simulatorUDID: simulatorUDID, postDelay: postDelay, verbose: verbose)
+        let binding = try ScreenBinding.measured(context)
+        try await send(.contact(primitives), binding: binding, simulatorUDID: simulatorUDID, verbose: verbose)
+        try await wait(postDelay)
     }
 
     static func perform(
@@ -324,16 +277,10 @@ enum OrdinaryBrokerInput {
         logger: AxeLogger,
         verbose: Bool = false
     ) async throws {
-        guard let uuid = UUID(uuidString: context.screenUUID) else {
-            throw SelectedHIDFailure.invalid("Invalid measured display identity")
-        }
-        let request = SelectedHIDRequest(
-            version: SelectedHIDRequest.version, requestID: UUID(),
-            screenID: context.screenID, screenUUID: uuid, operation: .complete, token: nil,
-            payload: .path(path), expectedContext: context
-        )
+        let binding = try ScreenBinding.measured(context)
         logger.info().log("\(path.kind.rawValue.capitalized) uses screen \(context.screenID), rotation \(context.rotationDegrees), logical endpoints")
-        try await send(request, simulatorUDID: simulatorUDID, postDelay: postDelay, verbose: verbose)
+        try await send(.path(path), binding: binding, simulatorUDID: simulatorUDID, verbose: verbose)
+        try await wait(postDelay)
     }
 
     static func perform(
@@ -344,41 +291,77 @@ enum OrdinaryBrokerInput {
         verbose: Bool = false
     ) async throws {
         try touch.validate()
-        guard let uuid = UUID(uuidString: context.screenUUID) else {
-            throw SelectedHIDFailure.invalid("Invalid measured display identity")
-        }
-        let request = SelectedHIDRequest(
-            version: SelectedHIDRequest.version, requestID: UUID(),
-            screenID: context.screenID, screenUUID: uuid, operation: .complete, token: nil,
-            payload: .ordinaryTouch(touch), expectedContext: context
-        )
+        let binding = try ScreenBinding.measured(context)
         if touch.down { logger.info().log("Touch down") }
         if touch.down && touch.up {
             let hold = touch.delay ?? TapTiming.defaultHoldDuration
             if hold > 0 { logger.info().log("Delay: \(hold) seconds") }
         }
         if touch.up { logger.info().log("Touch up") }
-        try await send(request, simulatorUDID: simulatorUDID, postDelay: nil, verbose: verbose)
+        try await send(.ordinaryTouch(touch), binding: binding, simulatorUDID: simulatorUDID, verbose: verbose)
     }
 
-    /// `verbose` prints the broker receipt before the result; the failure and its code are the same.
+    /// Which screen a request is for, and whether sending it may start a broker.
+    private enum ScreenBinding {
+        /// The screen a broker that is already running finds active. None is started.
+        case runningBroker
+        /// The screen the broker finds active, starting a broker when none is running.
+        case activeScreen
+        /// The screen this command measured, which the broker checks again before any input.
+        case measuredScreen(SelectedHIDContext, UUID)
+
+        /// A measured screen whose identity does not parse is refused before anything is sent.
+        static func measured(_ context: SelectedHIDContext) throws -> ScreenBinding {
+            guard let uuid = UUID(uuidString: context.screenUUID) else {
+                throw SelectedHIDFailure.invalid("Invalid measured display identity")
+            }
+            return .measuredScreen(context, uuid)
+        }
+    }
+
+    /// Builds one complete request, sends it and checks the reply: `--verbose` prints the receipt
+    /// first, and a failed reply is thrown as its failure. False means nothing was sent, which only
+    /// `.runningBroker` returns: no broker is running, or it refused before any input. A key goes
+    /// through the cancellable keyboard exchange. The send runs where its caller runs, as each of the
+    /// sends it replaced did: a plain key or button on the main actor, the other input off it.
+    @discardableResult
     private static func send(
-        _ request: SelectedHIDRequest,
+        _ payload: SelectedHIDRequest.Payload,
+        binding: ScreenBinding,
         simulatorUDID: String,
-        postDelay: Double?,
-        verbose: Bool
-    ) async throws {
+        verbose: Bool,
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> Bool {
+        var request = SelectedHIDRequest(version: SelectedHIDRequest.version, requestID: UUID(),
+            screenID: nil, screenUUID: nil, operation: .complete, token: nil, payload: payload)
+        switch binding {
+        case .runningBroker, .activeScreen:
+            request.activeDisplay = true
+            request.plainRoute = true
+        case let .measuredScreen(context, uuid):
+            request.screenID = context.screenID
+            request.screenUUID = uuid
+            request.expectedContext = context
+        }
+        let keyboard = request.ordinaryKeyboard != nil
         let response: SelectedHIDResponse
-        if request.ordinaryKeyboard != nil {
+        if case .runningBroker = binding {
+            let running: SelectedHIDResponse?
+            if keyboard {
+                running = try await SelectedHIDBroker.sendOrdinaryKeyboardToRunningBroker(request, simulatorUDID: simulatorUDID)
+            } else {
+                running = try SelectedHIDBroker.sendToRunningBroker(request, simulatorUDID: simulatorUDID)
+            }
+            guard let running, !refusedBeforeInput(running) else { return false }
+            response = running
+        } else if keyboard {
             response = try await SelectedHIDBroker.sendOrdinaryKeyboard(request, simulatorUDID: simulatorUDID)
         } else {
             response = try SelectedHIDBroker.send(request, simulatorUDID: simulatorUDID)
         }
         if verbose { try SelectedHIDBroker.writeReceipt(response) }
-        guard response.error == nil, response.cleanup != "uncertain", response.quarantine == nil else {
-            throw SelectedInputOutput.failure(response)
-        }
-        try await wait(postDelay)
+        if SelectedInputOutput.failed(response) { throw SelectedInputOutput.failure(response) }
+        return true
     }
 
     private static func wait(_ seconds: Double?) async throws {

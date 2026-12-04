@@ -17,7 +17,7 @@ actor PhysicalDeviceBrokerClient {
         try Task.checkCancellation()
         let socket = try await PhysicalDeviceBrokerSocket.offMain { try connectToWorker(udid: udid) }
         try Task.checkCancellation()
-        let packet = try PhysicalDeviceBrokerSocket.packet(Wire.Request.open)
+        let packet = try HIDBroker.frame(Wire.Request.open)
         let response: Wire.Response
         do {
             response = try await withTaskCancellationHandler {
@@ -43,7 +43,7 @@ actor PhysicalDeviceBrokerClient {
         guard !busy else { throw Wire.busy }
         try operation.validate()
         let id = UUID()
-        let packet = try PhysicalDeviceBrokerSocket.packet(Wire.Request.operation(id, operation))
+        let packet = try HIDBroker.frame(Wire.Request.operation(id, operation))
         let socket = self.socket
         busy = true
         defer { busy = false }
@@ -79,7 +79,7 @@ actor PhysicalDeviceBrokerClient {
         defer { socket.interrupt() }
         let response: Wire.Response
         do {
-            let packet = try PhysicalDeviceBrokerSocket.packet(Wire.Request.close)
+            let packet = try HIDBroker.frame(Wire.Request.close)
             response = try await PhysicalDeviceBrokerSocket.offMain {
                 try socket.write(packet)
                 return try socket.read(Wire.Response.self, timeoutMilliseconds: Wire.closeTimeoutMilliseconds)
@@ -117,12 +117,12 @@ actor PhysicalDeviceBrokerClient {
     /// another build is refused, not replaced: it may hold the device's input.
     private static func connectToWorker(udid: String) throws -> PhysicalDeviceBrokerSocket {
         let endpoint = try Wire.endpoint(udid: udid)
-        let build = try Wire.BuildIdentity.current()
+        let build = try HIDBroker.BuildIdentity.current()
         do {
             return try HIDBroker.connectToReadyBroker(udid: udid, endpoint: endpoint, spawner: { udid in
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: build.executable)
-                process.arguments = [Wire.commandName, "--udid", udid]
+                process.arguments = [HIDBrokerCommand._commandName, "--udid", udid]
                 process.standardInput = FileHandle.nullDevice
                 process.standardOutput = FileHandle.nullDevice
                 process.standardError = FileHandle.nullDevice
@@ -130,10 +130,10 @@ actor PhysicalDeviceBrokerClient {
             }, sleeper: { _ = usleep($0) }) { _ in
                 let socket = try PhysicalDeviceBrokerSocket(HIDBroker.connect(to: endpoint))
                 let pid: Int32
-                let hello: Wire.Hello
+                let hello: HIDBroker.Hello
                 do {
                     pid = try socket.verifiedPeerPID(executable: build.executable)
-                    hello = try socket.read(Wire.Hello.self, timeoutMilliseconds: Wire.frameTimeoutMilliseconds)
+                    hello = try socket.read(HIDBroker.Hello.self, timeoutMilliseconds: Wire.frameTimeoutMilliseconds)
                 } catch let failure as CLIOutputFailure {
                     throw failure
                 } catch {

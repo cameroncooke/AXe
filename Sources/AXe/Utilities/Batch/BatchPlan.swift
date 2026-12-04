@@ -5,8 +5,8 @@ enum BatchPrimitive {
     case hidMergeable(FBSimulatorHIDEvent)
     case hidBarrier(FBSimulatorHIDEvent)
     case hostSleep(TimeInterval)
-    case physicalTap(point: (x: Double, y: Double), preDelay: Double?, postDelay: Double?)
-    case duoTouchUp(point: (x: Double, y: Double))
+    /// A touch up that releases only a contact the batch's owner holds.
+    case touchUp(point: (x: Double, y: Double))
 }
 
 struct BatchPlan {

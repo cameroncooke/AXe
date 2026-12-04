@@ -116,10 +116,9 @@ struct Type: PhysicalDeviceCommand {
         // A named layout's data is found in `runOnDevice`, where its check also comes before any input.
         if layout == TypingLayout.automatic { throw TypingLayout.deviceAutomatic }
         guard let text else { return }
+        try Self.requirePhysicalTextBounds(text)
         if layout == nil || layout == TypingLayout.fixedUS {
             _ = try Self.physicalEvent(for: text)
-        } else {
-            try Self.requirePhysicalTextBounds(text)
         }
     }
 
@@ -139,9 +138,9 @@ struct Type: PhysicalDeviceCommand {
         }
     }
 
+    /// The keys for `text`, which the caller has already checked with `requirePhysicalTextBounds`.
     static func physicalEvent(for text: String, layout: TypingLayout = .us) throws -> FBSimulatorHIDEvent {
-        try requirePhysicalTextBounds(text)
-        return .composite(try layout.events(for: text))
+        .composite(try layout.events(for: text))
     }
 
     func run() async throws {

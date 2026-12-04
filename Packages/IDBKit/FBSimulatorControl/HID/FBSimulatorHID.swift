@@ -42,33 +42,25 @@ public final class FBSimulatorHID: CustomStringConvertible, @unchecked Sendable 
   public let purple: FBSimulatorPurpleHID
 
   private weak var simulator: FBSimulator?
-  /// The transport selected for touch, button, and keyboard primitives.
-  public let transportType: FBSimulatorHIDTransportType
 
   // MARK: Initializers
 
   /**
    Creates a `FBSimulatorHID` for the provided Simulator.
 
-   `transport` selects the HID path. When `nil` (the default) it is resolved with
-   `FBSimulator.defaultHIDTransport` — the DTUHID transport when an active `dtuhidd` has suppressed
-   the legacy HID, and the legacy Indigo path otherwise — so a caller that does not care gets a
-   working transport without choosing one. Pass an explicit value to force a specific transport. Will
-   fail if the chosen transport cannot be established for the provided Simulator (registration may
-   need to occur prior to booting).
+   The HID path is `FBSimulator.defaultHIDTransport`: the DTUHID transport when an active `dtuhidd`
+   has suppressed the legacy HID, and the legacy Indigo path otherwise. Will fail if that transport
+   cannot be established for the provided Simulator (registration may need to occur prior to booting).
    */
-  public convenience init(
-    for simulator: FBSimulator, transport transportType: FBSimulatorHIDTransportType? = nil
-  ) throws {
-    let resolvedTransportType = transportType ?? simulator.defaultHIDTransport
+  public convenience init(for simulator: FBSimulator) throws {
     let transport: FBSimulatorHIDTransport
-    switch resolvedTransportType {
+    switch simulator.defaultHIDTransport {
     case .indigo:
       transport = try FBSimulatorIndigoHIDTransport.indigo(for: simulator)
     case .dtuhid:
       transport = try FBSimulatorDTUHIDTransport.dtuhid(for: simulator)
     }
-    self.init(transport: transport, transportType: resolvedTransportType, purple: FBSimulatorPurpleHID(), simulator: simulator)
+    self.init(transport: transport, purple: FBSimulatorPurpleHID(), simulator: simulator)
   }
 
   /// How long a new connection waits for the guest service before any input is sent.
@@ -105,7 +97,7 @@ public final class FBSimulatorHID: CustomStringConvertible, @unchecked Sendable 
   /// after a display or orientation change; this context does not track runtime changes itself.
   public convenience init(for simulator: FBSimulator, displayContext: FBSimulatorHIDDisplayContext) throws {
     let transport = try FBSimulatorDTUHIDTransport.dtuhid(for: simulator, displayContext: displayContext)
-    self.init(transport: transport, transportType: .dtuhid, purple: FBSimulatorPurpleHID(), simulator: simulator)
+    self.init(transport: transport, purple: FBSimulatorPurpleHID(), simulator: simulator)
   }
 
   /// A connection aimed at one display, ready as `ready(for:)` makes the default one: its first
@@ -129,13 +121,11 @@ public final class FBSimulatorHID: CustomStringConvertible, @unchecked Sendable 
     let transport = try FBSimulatorDTUHIDTransport.dtuhid(for: simulator, displayContext: displayContext,
                                                           nativeEdge: nativeEdge)
     try await transport.prepareConnection(timeout: connectionReadyTimeout)
-    return FBSimulatorHID(transport: transport, transportType: .dtuhid, purple: FBSimulatorPurpleHID(),
-                          simulator: simulator)
+    return FBSimulatorHID(transport: transport, purple: FBSimulatorPurpleHID(), simulator: simulator)
   }
 
-  private init(transport: FBSimulatorHIDTransport, transportType: FBSimulatorHIDTransportType, purple: FBSimulatorPurpleHID, simulator: FBSimulator) {
+  private init(transport: FBSimulatorHIDTransport, purple: FBSimulatorPurpleHID, simulator: FBSimulator) {
     self.transport = transport
-    self.transportType = transportType
     self.purple = purple
     self.simulator = simulator
   }

@@ -222,7 +222,7 @@ struct DrawTests {
     @MainActor
     private func duoContext() -> BatchContext {
         BatchContext(simulatorUDID: udid, axCachePolicy: .perBatch, typeSubmissionMode: .chunked, typeChunkSize: 200,
-            duoOwner: SelectedHIDOwner(simulatorUDID: udid, logger: AxeLogger()), duoLogicalSize: (100, 200))
+            owner: SelectedHIDOwner(simulatorUDID: udid, logger: AxeLogger()), logicalSize: (100, 200))
     }
 
     @Test func drawHelpIsShortWithThreeExamples() async throws {

@@ -34,12 +34,12 @@ public protocol FBSimulatorHIDTransport: Sendable {
   func sendButton(direction: FBSimulatorHIDDirection, button: FBSimulatorHIDButton) async throws
   /// Sends a keyboard key event.
   func sendKeyboard(direction: FBSimulatorHIDDirection, keyCode: UInt32) async throws
-  /// Drains the transport after a gesture's events have all been sent, so the daemon consumes them
-  /// before the connection is torn down. Called once per dispatched `FBSimulatorHIDEvent` (i.e. once
-  /// per gesture), not once per primitive.
+  /// Drains the transport so the daemon consumes what was sent before the connection is torn down.
+  /// `FBSimulatorHIDSession` calls it once when a session without a transport owner completes, and
+  /// once after it releases owned input during cleanup.
   func flush() async throws
-  /// Waits before a disconnect, for a caller that sent several events without `flush()` between
-  /// them. Defaults to one `flush()`.
+  /// Waits before a disconnect, for a caller that sent several events on one connection, such as
+  /// `FBSimulatorHID.waitBeforeDisconnect()` after a stroke. Defaults to one `flush()`.
   func waitBeforeDisconnect() async throws
   /// Throws when the transport knows the simulator would ignore a touch sent now, so a caller can
   /// find out before it records the touch as begun. Defaults to never throwing.

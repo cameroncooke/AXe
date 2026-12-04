@@ -427,7 +427,7 @@ final class SelectedHIDOwner {
         // Ordinary paths, touches and keys use the retained connection where the broker takes that
         // plain input; the shared-owner check refuses any other profile before input.
         try await open(displayID: display.id, displayUUID: display.uuid,
-            expectedContext: request.expectedContext, requiresDuo: false,
+            expectedContext: request.expectedContext,
             requiresSharedOwner: request.path?.generator == .ordinary || request.ordinaryTouch != nil
                 || request.ordinaryKeyboard != nil,
             expectsKeys: request.ordinaryKeyboard != nil) { observation in
@@ -436,17 +436,11 @@ final class SelectedHIDOwner {
     }
 
     private func open(displayID: UInt32, displayUUID: UUID, expectedContext: SelectedHIDContext?,
-                      requiresDuo: Bool, requiresSharedOwner: Bool = false, expectsKeys: Bool = false,
+                      requiresSharedOwner: Bool = false, expectsKeys: Bool = false,
                       holdsFirstInput: Bool = false,
                       validate: (FBSimulatorHIDSessionObservation) throws -> Void = { _ in }) async throws {
         try acquireLease()
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
-        if requiresDuo {
-            guard OrdinaryBrokerInput.isDuo(simulator) else {
-                throw SelectedHIDFailure.invalid("Legacy Duo input requires the verified Duo device profile")
-            }
-            try OrdinaryBrokerInput.requireVerifiedDuo(simulator)
-        }
         if requiresSharedOwner, !dtuhidSettled {
             // A broker started in the first seconds after a boot sends through Indigo. Once the boot is
             // old enough it starts dtuhidd, as a command that measures the screen itself does, so later
@@ -493,7 +487,7 @@ final class SelectedHIDOwner {
         var actionError: Error?
         do {
             try await open(displayID: context.screenID, displayUUID: uuid,
-                expectedContext: context, requiresDuo: false, requiresSharedOwner: true,
+                expectedContext: context, requiresSharedOwner: true,
                 expectsKeys: sendsKeys, holdsFirstInput: true)
             if try await body() == .completed { try await validateOrdinaryBatchBoundary() }
         } catch { actionError = error }

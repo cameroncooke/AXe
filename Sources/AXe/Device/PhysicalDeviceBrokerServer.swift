@@ -21,7 +21,7 @@ enum PhysicalDeviceBrokerServer {
 
     private static func listen(udid: String, backend: PhysicalDeviceBrokerOwner) async throws {
         let endpoint = try Wire.endpoint(udid: udid)
-        let build = try Wire.BuildIdentity.current()
+        let build = try HIDBroker.BuildIdentity.current()
         let lifetime = try HIDBroker.acquireLifetimeLock(endpoint: endpoint)
         defer {
             _ = flock(lifetime, LOCK_UN)
@@ -46,8 +46,8 @@ enum PhysicalDeviceBrokerServer {
                 guard let socket = try? PhysicalDeviceBrokerSocket(descriptor),
                       (try? socket.verifiedPeerPID(executable: build.executable)) != nil else { continue }
                 guard !Task.isCancelled, reusable else { break }
-                let hello = Wire.Hello(version: Wire.version, workerPID: getpid(), build: build, udid: udid,
-                    failure: active == nil ? nil : Wire.Failure(Wire.busy))
+                let hello = HIDBroker.Hello(version: Wire.version, workerPID: getpid(), build: build, udid: udid,
+                    failure: active == nil ? nil : HIDBroker.Failure(Wire.busy))
                 if active != nil {
                     try? await write(hello, to: socket)
                     continue
@@ -70,7 +70,7 @@ enum PhysicalDeviceBrokerServer {
         try result.get()
     }
 
-    private static func serveClient(_ socket: PhysicalDeviceBrokerSocket, hello: Wire.Hello,
+    private static func serveClient(_ socket: PhysicalDeviceBrokerSocket, hello: HIDBroker.Hello,
                                     backend: PhysicalDeviceBrokerOwner) async -> Bool {
         var began = false
         do {
@@ -82,7 +82,7 @@ enum PhysicalDeviceBrokerServer {
             let begin = await runMonitored(on: socket) { try await PhysicalDeviceTrace.measure("lease.begin") { try await backend.begin() } }
             if case let .failure(error) = begin {
                 let cleanup = await end(backend)
-                try? await write(Wire.Response.opened(cleanup ?? Wire.Failure(error)), to: socket)
+                try? await write(Wire.Response.opened(cleanup ?? HIDBroker.Failure(error)), to: socket)
                 return cleanup == nil
             }
             try await write(Wire.Response.opened(nil), to: socket)
@@ -101,7 +101,7 @@ enum PhysicalDeviceBrokerServer {
                     case .success(let value):
                         response = .value(id, value)
                     case .failure(let error):
-                        response = .failed(id, Wire.Failure(error))
+                        response = .failed(id, HIDBroker.Failure(error))
                     }
                     try await write(response, to: socket)
                 case .close:
@@ -130,17 +130,17 @@ enum PhysicalDeviceBrokerServer {
     private static func write(_ value: some Encodable & Sendable,
                               to socket: PhysicalDeviceBrokerSocket) async throws {
         try await PhysicalDeviceBrokerSocket.offMain {
-            try socket.write(PhysicalDeviceBrokerSocket.packet(value))
+            try socket.write(HIDBroker.frame(value))
         }
     }
 
-    private static func end(_ backend: PhysicalDeviceBrokerOwner) async -> Wire.Failure? {
+    private static func end(_ backend: PhysicalDeviceBrokerOwner) async -> HIDBroker.Failure? {
         await Task.detached {
             do {
                 try await backend.end()
                 return nil
             } catch {
-                return Wire.Failure(error)
+                return HIDBroker.Failure(error)
             }
         }.value
     }

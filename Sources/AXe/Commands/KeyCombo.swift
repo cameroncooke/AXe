@@ -84,8 +84,8 @@ struct KeyCombo: PhysicalDeviceCommand {
         }
     }
 
+    /// `validateOnDevice` has already checked the modifiers.
     func runOnDevice(_ input: PhysicalDeviceInput) async throws {
-        try requireDistinctModifiers()
         try await input.send(try hidEvent())
     }
 

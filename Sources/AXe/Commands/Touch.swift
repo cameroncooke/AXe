@@ -181,7 +181,7 @@ struct Touch: PhysicalDeviceCommand {
         // The broker holds a down until a later command lifts it.
         let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: nil, logger: logger
-        ).context
+        )
         if touchDown, touchUp {
             // One complete contact, as a tap is. The retained-touch payload is for a down that a later
             // command lifts: it closes the input session when it ends, and the next command then

@@ -44,10 +44,9 @@ private func resolveBatchTapPoint(
     context: BatchContext,
     elementType: String?,
     logger: AxeLogger
-) async throws -> (resolution: TapResolution, roots: [AccessibilityElement]) {
+) async throws -> TapResolution {
     var isFirstFetch = true
-    var latestRoots: [AccessibilityElement] = []
-    let resolution = try await AccessibilityPoller.pollForResolution(
+    return try await AccessibilityPoller.pollForResolution(
         query: query,
         waitTimeout: context.waitTimeout,
         pollInterval: context.pollInterval,
@@ -56,11 +55,8 @@ private func resolveBatchTapPoint(
     ) {
         let forceRefresh = !isFirstFetch
         isFirstFetch = false
-        let roots = try await context.accessibilityRoots(logger: logger, forceRefresh: forceRefresh)
-        latestRoots = roots
-        return roots
+        return try await context.accessibilityRoots(logger: logger, forceRefresh: forceRefresh)
     }
-    return (resolution, latestRoots)
 }
 
 func parseCommaSeparatedIntsStrict(_ rawValue: String, fieldName: String) throws -> [Int] {
@@ -116,23 +112,27 @@ extension Tap: BatchConvertible {
                 throw CLIError(errorDescription: "Unexpected state: no coordinates and no element query.", code: .invalidArguments)
             }
 
-            let resolved = try await resolveBatchTapPoint(
+            resolution = try await resolveBatchTapPoint(
                 query: query,
                 context: context,
                 elementType: elementType,
                 logger: logger
             )
-            resolution = resolved.resolution
         }
 
-        let physicalPoint = try await context.inputPoint(resolution.point, logger: logger)
+        // Screen points: the input service turns them for the screen it binds.
+        let point = resolution.point
 
         let style = resolvedTapStyle(for: resolution, context: context)
         switch style {
         case .physical:
-            return [.physicalTap(point: physicalPoint, preDelay: preDelay, postDelay: postDelay)]
+            let down = FBSimulatorHIDEvent.touch(direction: .down, x: point.x, y: point.y)
+            let up = FBSimulatorHIDEvent.touch(direction: .up, x: point.x, y: point.y)
+            return [.hostSleep(preDelay ?? 0)]
+                + Touch.pressPrimitives(down: down, up: up, hold: TapTiming.defaultHoldDuration)
+                + [.hostSleep(postDelay ?? 0)]
         case .simulator:
-            let tapEvent = FBSimulatorHIDEvent.tapAt(x: physicalPoint.x, y: physicalPoint.y)
+            let tapEvent = FBSimulatorHIDEvent.tapAt(x: point.x, y: point.y)
             return [.hidMergeable(buildDelayedEvent(preDelay: preDelay, mainEvent: tapEvent, postDelay: postDelay))]
         case .automatic:
             throw CLIError(errorDescription: "Unexpected tap style resolution.", code: .invalidArguments)
@@ -152,9 +152,7 @@ extension Swipe: BatchConvertible {
         let swipeDelta = delta ?? 50.0
         try context.validateSwipeAllocation(from: (x: startX, y: startY), to: (x: endX, y: endY),
             duration: swipeDuration, delta: swipeDelta)
-        let physicalPoints = try await context.inputPoints(
-            [(x: startX, y: startY), (x: endX, y: endY)], logger: logger)
-        return [.hidMergeable(hidEvent(from: physicalPoints[0], to: physicalPoints[1],
+        return [.hidMergeable(hidEvent(from: (x: startX, y: startY), to: (x: endX, y: endY),
             duration: swipeDuration, delta: swipeDelta))]
     }
 }
@@ -167,9 +165,8 @@ extension Gesture: BatchConvertible {
         guard case let .preset(preset) = gesture else {
             throw ValidationError("gesture \(gesture.argumentName) is not supported in batch steps; only presets such as scroll-up are. Run it as its own command.")
         }
-        // Explicit overrides, then the display the broker's batch measured. A batch on a simulator the
-        // broker does not take measures none, so it keeps 390x844 as before.
-        let swipe = try legacySwipe(preset, measured: context.duoLogicalSize)
+        // Explicit overrides, then the display the broker's batch measured.
+        let swipe = try legacySwipe(preset, measured: context.logicalSize)
         try context.validateSwipeAllocation(from: (x: swipe.startX, y: swipe.startY),
             to: (x: swipe.endX, y: swipe.endY), duration: swipe.duration, delta: swipe.delta)
         return [.hidMergeable(swipe.event(preDelay: preDelay, postDelay: postDelay))]
@@ -181,9 +178,7 @@ extension Draw: BatchConvertible {
 
     /// One composite for the whole stroke, between its delays, inside the screen the batch measured.
     func toBatchPrimitives(context: BatchContext, logger: AxeLogger) async throws -> [BatchPrimitive] {
-        if let size = context.duoLogicalSize {
-            try TouchStroke.requireInside(strokePoints, width: size.width, height: size.height)
-        }
+        try TouchStroke.requireInside(strokePoints, width: context.logicalSize.width, height: context.logicalSize.height)
         return [.hostSleep(preDelay ?? 0), .hidBarrier(directEvent(through: strokePoints)), .hostSleep(postDelay ?? 0)]
     }
 }
@@ -196,10 +191,9 @@ extension Touch: BatchConvertible {
             throw ValidationError("Agent mode requires standalone commands and is not supported in batch steps.")
         }
         guard let pointX, let pointY else { throw ValidationError("Batch touch requires -x and -y.") }
-        let physicalPoint = try await context.inputPoint((x: pointX, y: pointY), logger: logger)
 
-        let touchDownEvent = FBSimulatorHIDEvent.touch(direction: .down, x: physicalPoint.x, y: physicalPoint.y)
-        let touchUpEvent = FBSimulatorHIDEvent.touch(direction: .up, x: physicalPoint.x, y: physicalPoint.y)
+        let touchDownEvent = FBSimulatorHIDEvent.touch(direction: .down, x: pointX, y: pointY)
+        let touchUpEvent = FBSimulatorHIDEvent.touch(direction: .up, x: pointX, y: pointY)
 
         if touchDown && touchUp {
             return Self.pressPrimitives(down: touchDownEvent, up: touchUpEvent,
@@ -210,7 +204,7 @@ extension Touch: BatchConvertible {
             return [.hidMergeable(touchDownEvent)]
         }
 
-        return [.duoTouchUp(point: physicalPoint)]
+        return [.touchUp(point: (x: pointX, y: pointY))]
     }
 
     /// A complete press. The batch's owner keeps its connection across the parts and times the hold itself.
@@ -264,11 +258,7 @@ extension Type: BatchConvertible {
         case (let positionalText?, false, nil):
             inputText = positionalText
         case (nil, true, nil):
-            if context.duoOwner != nil {
-                inputText = try await BatchStandardInput.read(context: context)
-            } else {
-                inputText = readFromStdin()
-            }
+            inputText = try await BatchStandardInput.read(context: context)
         case (nil, false, let file?):
             inputText = try readFromFile(file)
         default:

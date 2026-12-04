@@ -131,7 +131,8 @@ struct SelectedSideButtonTests {
     @Test(arguments: [[], ["--duration", "0.2"]])
     func legacySideAndHomeKeepTheirExistingRoutes(extra: [String]) async throws {
         let context = BatchContext(simulatorUDID: udid, axCachePolicy: .none,
-            typeSubmissionMode: .composite, typeChunkSize: 200)
+            typeSubmissionMode: .composite, typeChunkSize: 200,
+            owner: SelectedHIDOwner(simulatorUDID: udid, logger: AxeLogger()), logicalSize: (390, 844))
         let tokens = ["button", "side-button"] + extra
         let plan = try await BatchStepParser.parseStepTokens(tokens, globalUDID: udid, context: context, logger: AxeLogger())
         guard case let .hidMergeable(event) = try #require(plan.first) else {

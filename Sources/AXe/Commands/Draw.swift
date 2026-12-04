@@ -134,7 +134,7 @@ struct Draw: PhysicalDeviceCommand {
         // The broker's retained input connection.
         let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
-        ).context
+        )
         try TouchStroke.requireInside(stroke, width: context.logicalWidth, height: context.logicalHeight)
         let path = SelectedHIDPath(kind: .draw, duration: duration,
             points: stroke.map { SelectedHIDCompleteGesture.Point(x: $0.x, y: $0.y) }, generator: .ordinary)
