@@ -418,6 +418,11 @@ class Target:
         for pid in stale:
             run(['kill', pid])
         if self.device:
+            # A locked phone fails every check; say so once instead.
+            reply = json.loads(run([self.axe_path, '--output', 'json', 'doctor', '--udid', self.udid], 120).stdout or '{}')
+            if reply.get('didError'):
+                raise Fail(f'{reply["data"].get("result", {}).get("name", self.udid)} is not ready: '
+                           + reply['error']['message'] + ' Then run again.')
             if app:
                 must(['xcrun', 'devicectl', 'device', 'install', 'app', '--device', self.udid, app], 300)
             return
