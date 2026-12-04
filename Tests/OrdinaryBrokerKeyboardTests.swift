@@ -25,7 +25,7 @@ struct OrdinaryBrokerKeyboardTests {
         var descriptors: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else { throw HIDBroker.posixError("socketpair") }
         defer { Darwin.close(descriptors[0]); Darwin.close(descriptors[1]) }
-        let writer = Thread { try? HIDBroker.writeAll(data + Data([10]), to: descriptors[0]) }
+        let writer = Thread { try? HIDBroker.writeAll(HIDBroker.frame(data), to: descriptors[0]) }
         writer.start()
         return try SelectedHIDBroker.readRequest(from: descriptors[1])
     }
@@ -137,7 +137,7 @@ struct OrdinaryBrokerKeyboardTests {
         #expect(Darwin.shutdown(descriptors[1], SHUT_WR) == 0)
         let task = try #require(pending)
         #expect(await task.value)
-        try HIDBroker.writeAll(Data("joined-cleanup\n".utf8), to: descriptors[0])
-        #expect(try HIDBroker.readMessage(from: descriptors[1]) == Data("joined-cleanup".utf8))
+        try HIDBroker.writeAll(HIDBroker.frame(Data("joined-cleanup".utf8)), to: descriptors[0])
+        #expect(try HIDBroker.readFrame(from: descriptors[1]) == Data("joined-cleanup".utf8))
     }
 }

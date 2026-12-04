@@ -112,12 +112,9 @@ struct OrdinaryBatchSessionTests {
             Thread.detachNewThread { [self] in
                 defer { Darwin.close(server); finished.signal() }
                 for reply in replies {
-                    guard let bytes = try? HIDBroker.readMessage(from: server),
-                          let message = try? JSONDecoder().decode(OrdinaryBatchMessage.self, from: bytes) else { return }
+                    guard let message = try? HIDBroker.readFrame(OrdinaryBatchMessage.self, from: server) else { return }
                     lock.lock(); received.append(message); lock.unlock()
-                    guard var data = try? JSONEncoder().encode(reply) else { return }
-                    data.append(10)
-                    guard (try? HIDBroker.writeAll(data, to: server)) != nil else { return }
+                    guard (try? HIDBroker.writeAll(HIDBroker.frame(reply), to: server)) != nil else { return }
                 }
             }
         }

@@ -39,7 +39,7 @@ struct HIDBrokerTests {
             guard socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
-            try HIDBroker.writeAll(Data(#"{"ready":true}"#.utf8 + [0x0A]), to: descriptors[1])
+            try HIDBroker.writeAll(HIDBroker.testHello(), to: descriptors[1])
             condition.lock()
             peerDescriptors.append(descriptors[1])
             condition.unlock()
@@ -233,7 +233,7 @@ struct HIDBrokerTests {
             do {
                 for _ in 0..<2 {
                     let client = try Self.acceptClient(on: staleListener)
-                    try HIDBroker.writeAll(Data("{\"ready\":false}\n".utf8), to: client)
+                    try HIDBroker.writeAll(HIDBroker.testHello(ready: false), to: client)
                     var byte: UInt8 = 0
                     state.recordStaleRead(byteCount: Darwin.read(client, &byte, 1))
                     Darwin.close(client)
@@ -245,7 +245,7 @@ struct HIDBrokerTests {
             }
         }
 
-        let request = Data("{\"request\":\"down\"}\n".utf8)
+        let request = Data("{\"request\":\"down\"}".utf8)
         do {
             let descriptor = try HIDBroker.connectToReadyBroker(
                 simulatorUDID: "simulator-a",
@@ -278,9 +278,9 @@ struct HIDBrokerTests {
                         do {
                             let client = try Self.acceptClient(on: replacementListener)
                             defer { Darwin.close(client) }
-                            try HIDBroker.writeAll(Data("{\"ready\":true}\n".utf8), to: client)
-                            state.recordReplacementRequest(try HIDBroker.readMessage(from: client))
-                            try HIDBroker.writeAll(Data("{\"error\":null}\n".utf8), to: client)
+                            try HIDBroker.writeAll(HIDBroker.testHello(), to: client)
+                            state.recordReplacementRequest(try HIDBroker.readFrame(from: client))
+                            try HIDBroker.writeAll(HIDBroker.frame(Data("{\"error\":null}".utf8)), to: client)
                         } catch {
                             state.record(error)
                         }
@@ -289,8 +289,8 @@ struct HIDBrokerTests {
                 sleeper: { _ = usleep($0) }
             )
             defer { Darwin.close(descriptor) }
-            try HIDBroker.writeAll(request, to: descriptor)
-            _ = try HIDBroker.readMessage(from: descriptor)
+            try HIDBroker.writeAll(HIDBroker.frame(request), to: descriptor)
+            _ = try HIDBroker.readFrame(from: descriptor)
         }
 
         #expect(staleFinished.wait(timeout: .now() + 2) == .success)
@@ -299,7 +299,7 @@ struct HIDBrokerTests {
         #expect(snapshot.staleRequestByteCount == 0)
         #expect(snapshot.replacementRequests.count == 1)
         #expect(snapshot.errors.isEmpty)
-        #expect(snapshot.replacementRequests.first.map { $0 + Data([0x0A]) } == request)
+        #expect(snapshot.replacementRequests.first == request)
     }
 
     @Test("An exiting broker cannot unlink a replacement endpoint")
@@ -376,7 +376,7 @@ struct HIDBrokerTests {
 
         let start = Date()
         do {
-            _ = try HIDBroker.readMessage(from: descriptors[0])
+            _ = try HIDBroker.readFrame(from: descriptors[0])
             Issue.record("A partial message should time out")
         } catch {}
         #expect(Date().timeIntervalSince(start) < 1)
@@ -428,5 +428,13 @@ struct PlainBatchPressTests {
             Issue.record("A Duo press is not DOWN, the hold, UP"); return
         }
         #expect(first == down && hold == 0.1 && last == up)
+    }
+}
+
+extension HIDBroker {
+    /// For tests: an input service's greeting, ready or stopping.
+    static func testHello(ready: Bool = true) throws -> Data {
+        try frame(Hello(version: protocolVersion, workerPID: getpid(), build: BuildIdentity.current(), udid: "test",
+                        failure: ready ? nil : .stopping))
     }
 }

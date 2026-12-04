@@ -17,8 +17,8 @@ struct SelectedHIDClientLifetimeTests {
     @Test func consumedRequestNewlineDoesNotLookLikeADisconnect() throws {
         let pair = try socketPair()
         defer { Darwin.close(pair.server); Darwin.close(pair.client) }
-        try HIDBroker.writeAll(Data("{}\n".utf8), to: pair.client)
-        #expect(try HIDBroker.readMessage(from: pair.server) == Data("{}".utf8))
+        try HIDBroker.writeAll(HIDBroker.frame(Data("{}".utf8)), to: pair.client)
+        #expect(try HIDBroker.readFrame(from: pair.server) == Data("{}".utf8))
         #expect(SelectedHIDClientLifetime.peerState(descriptor: pair.server) == .connected)
     }
 

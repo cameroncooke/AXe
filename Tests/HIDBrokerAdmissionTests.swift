@@ -19,8 +19,7 @@ struct HIDBrokerAdmissionTests {
                     connections += 1
                     let pair = try socketPair()
                     peers.append(pair.1)
-                    try HIDBroker.writeHandshake(ready: false, version: HIDBroker.protocolVersion,
-                        rejection: "busy", to: pair.1)
+                    try HIDBroker.writeHello(version: HIDBroker.protocolVersion, udid: "test", failure: .busy, to: pair.1)
                     return pair.0
                 }, spawner: { _ in spawns += 1 }, sleeper: { _ in sleeps += 1 },
                 expectedVersion: HIDBroker.protocolVersion)
@@ -51,8 +50,8 @@ struct HIDBrokerAdmissionTests {
                 connections += 1
                 let pair = try socketPair()
                 peers.append(pair.1)
-                try HIDBroker.writeHandshake(ready: connections > 1,
-                    version: HIDBroker.protocolVersion, to: pair.1)
+                try HIDBroker.writeHello(version: HIDBroker.protocolVersion, udid: "test",
+                    failure: connections > 1 ? nil : .stopping, to: pair.1)
                 return pair.0
             }, spawner: { _ in spawns += 1 }, sleeper: { _ in sleeps += 1 },
             expectedVersion: HIDBroker.protocolVersion)

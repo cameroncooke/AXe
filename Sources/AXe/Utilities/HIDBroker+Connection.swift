@@ -4,10 +4,69 @@ import Foundation
 
 // Every connection receives this newline-delimited handshake before the client writes a request.
 // A false value guarantees that the broker has not read or executed any touch primitives.
-private struct HIDBrokerHandshake: Codable {
-    let ready: Bool
-    let version: Int?
-    let rejection: String?
+extension HIDBroker {
+    /// What an input service says first to every client, for a simulator and a device alike: its
+    /// protocol version, process, build and target, or why it will not take a request.
+    struct Hello: Codable, Sendable {
+        let version: Int
+        let workerPID: Int32
+        let build: BuildIdentity
+        let udid: String
+        let failure: Failure?
+    }
+
+    struct BuildIdentity: Codable, Equatable, Sendable {
+        let executable: String
+        let device: Int32
+        let inode: UInt64
+        let bytes: Int64
+        let modifiedSeconds: Int
+        let modifiedNanoseconds: Int
+
+        static func current() throws -> Self {
+            let unavailable = CLIOutputFailure(code: "inputUnavailable", message: "AXe could not identify its own executable.")
+            guard let url = Bundle.main.executableURL else { throw unavailable }
+            let executable = url.resolvingSymlinksInPath().path
+            var info = stat()
+            guard lstat(executable, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw unavailable }
+            return Self(executable: executable, device: info.st_dev, inode: info.st_ino,
+                bytes: info.st_size, modifiedSeconds: info.st_mtimespec.tv_sec,
+                modifiedNanoseconds: info.st_mtimespec.tv_nsec)
+        }
+    }
+
+    /// A refusal or a failed operation, as a client reports it.
+    struct Failure: Codable, Sendable {
+        let code: String
+        let message: String
+
+        init(code: String, message: String) {
+            self.code = code
+            self.message = message
+        }
+
+        init(_ error: Error) {
+            if let failure = error as? CLIOutputFailure {
+                code = failure.code
+                message = String(failure.message.prefix(1_024))
+            } else if error is CancellationError {
+                code = "deviceOperationInterrupted"
+                message = "The device operation was interrupted."
+            } else {
+                code = "deviceOperationFailed"
+                let detail = (error as? UserFacingError)?.userFacingDescription ?? error.localizedDescription
+                message = String(detail.prefix(1_024))
+            }
+        }
+
+        var error: CLIOutputFailure {
+            CLIOutputFailure(code: code, message: message)
+        }
+
+        /// A simulator's service refusing because another action owns its input, or because it is stopping.
+        static let busy = Failure(code: "busy", message: "Another action owns this target's input.")
+        static let stopping = Failure(code: "inputServiceStopping", message: "The input service is stopping.")
+    }
 }
 
 struct HIDBrokerNotReadyError: LocalizedError, UserFacingError {
@@ -89,11 +148,10 @@ extension HIDBroker {
         let descriptor = try connector(endpoint)
         do {
             try configureReceiveTimeout(descriptor, milliseconds: timeoutMilliseconds)
-            let data = try readMessage(from: descriptor)
-            let handshake = try JSONDecoder().decode(HIDBrokerHandshake.self, from: data)
-            if handshake.rejection == "busy" { throw HIDBrokerAdmissionFailure.busy }
-            guard handshake.ready else { throw HIDBrokerNotReadyError() }
-            if let expectedVersion, handshake.version != expectedVersion {
+            let hello = try readFrame(Hello.self, from: descriptor)
+            if hello.failure?.code == Failure.busy.code { throw HIDBrokerAdmissionFailure.busy }
+            guard hello.failure == nil else { throw HIDBrokerNotReadyError() }
+            if let expectedVersion, hello.version != expectedVersion {
                 throw CLIError(errorDescription: "The running AXe input service is from another AXe version. Quit other AXe processes and try again.", code: .inputUnavailable)
             }
             try configureReceiveTimeout(descriptor, milliseconds: clientResponseTimeoutMilliseconds)
@@ -269,32 +327,59 @@ extension HIDBroker {
         guard unlink(path) == 0 || errno == ENOENT else { throw posixError("unlink") }
     }
 
-    static func readMessage(from descriptor: Int32, maximumBytes: Int = maximumMessageBytes) throws -> Data {
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while data.count <= maximumBytes {
-            let count = Darwin.read(descriptor, &buffer, buffer.count)
-            if count < 0 {
-                if errno == EINTR { continue }
-                if errno == EAGAIN || errno == EWOULDBLOCK {
-                    throw CLIError(errorDescription: "The AXe input service did not reply in time.", code: .timeout)
-                }
-                throw posixError("read")
-            }
-            if count == 0 { break }
-            if let newline = buffer[..<count].firstIndex(of: 0x0A) {
-                data.append(contentsOf: buffer[..<newline])
-                return data
-            }
-            data.append(contentsOf: buffer[..<count])
+    static let maximumFrameBytes = 16 * 1024 * 1024
+
+    /// A message on an input service's socket, for a simulator and a device alike: its length as four
+    /// big-endian bytes, then that many bytes of JSON.
+    static func frame(_ payload: Data) throws -> Data {
+        guard (1...maximumFrameBytes).contains(payload.count) else {
+            throw CLIError(errorDescription: "An AXe input service message is empty or too large.", code: .inputUnavailable)
         }
-        throw CLIError(errorDescription: "The AXe input service sent no reply, or one that is too large.", code: .inputUnavailable)
+        var length = UInt32(payload.count).bigEndian
+        return withUnsafeBytes(of: &length) { Data($0) } + payload
     }
 
-    static func writeHandshake(ready: Bool, version: Int? = nil, rejection: String? = nil, to descriptor: Int32) throws {
-        var data = try JSONEncoder().encode(HIDBrokerHandshake(ready: ready, version: version, rejection: rejection))
-        data.append(0x0A)
-        try writeAll(data, to: descriptor)
+    static func frame(_ value: some Encodable) throws -> Data {
+        try frame(JSONEncoder().encode(value))
+    }
+
+    /// Reads one message. A socket's receive timeout bounds each read.
+    static func readFrame(from descriptor: Int32, maximumBytes: Int = maximumFrameBytes) throws -> Data {
+        let header = try readExactly(4, from: descriptor)
+        let length = header.reduce(0) { ($0 << 8) | Int($1) }
+        guard (1...min(maximumBytes, maximumFrameBytes)).contains(length) else {
+            throw CLIError(errorDescription: "The AXe input service sent no reply, or one that is too large.", code: .inputUnavailable)
+        }
+        return try readExactly(length, from: descriptor)
+    }
+
+    static func readFrame<Value: Decodable>(_ type: Value.Type, from descriptor: Int32,
+                                            maximumBytes: Int = maximumFrameBytes) throws -> Value {
+        try JSONDecoder().decode(type, from: readFrame(from: descriptor, maximumBytes: maximumBytes))
+    }
+
+    private static func readExactly(_ length: Int, from descriptor: Int32) throws -> Data {
+        var data = Data(count: length)
+        var offset = 0
+        try data.withUnsafeMutableBytes { bytes in
+            while offset < length {
+                let count = Darwin.read(descriptor, bytes.baseAddress!.advanced(by: offset), length - offset)
+                if count > 0 { offset += count; continue }
+                if count < 0, errno == EINTR { continue }
+                if count < 0, errno == EAGAIN || errno == EWOULDBLOCK {
+                    throw CLIError(errorDescription: "The AXe input service did not reply in time.", code: .timeout)
+                }
+                if count < 0 { throw posixError("read") }
+                throw CLIError(errorDescription: "The AXe input service sent no reply, or one that is too large.", code: .inputUnavailable)
+            }
+        }
+        return data
+    }
+
+    /// The greeting a simulator's input service sends each client.
+    static func writeHello(version: Int, udid: String, failure: Failure? = nil, to descriptor: Int32) throws {
+        try writeAll(frame(Hello(version: version, workerPID: getpid(), build: BuildIdentity.current(), udid: udid,
+                                 failure: failure)), to: descriptor)
     }
 
     static func writeAll(_ data: Data, to descriptor: Int32) throws {
@@ -338,7 +423,7 @@ extension HIDBroker {
         }
     }
 
-    private static func configureReceiveTimeout(_ descriptor: Int32, milliseconds: Int) throws {
+    static func configureReceiveTimeout(_ descriptor: Int32, milliseconds: Int) throws {
         var readTimeout = socketTimeout(milliseconds: max(1, milliseconds))
         guard setsockopt(
             descriptor,

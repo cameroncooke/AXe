@@ -111,9 +111,8 @@ enum PhysicalDeviceBrokerValue: Codable, Sendable {
 }
 
 enum PhysicalDeviceBrokerProtocol {
-    static let version = 1
+    static let version = 2
     static let commandName = "hid-broker"
-    static let maximumFrameBytes = 16 * 1024 * 1024
     static let frameTimeoutMilliseconds = 3_000
     static let operationTimeoutMilliseconds = 90_000
     static let agentTimeoutMilliseconds = 240_000
@@ -143,32 +142,9 @@ enum PhysicalDeviceBrokerProtocol {
             message: "AXe could not confirm the result of the device input request. Check the device before sending more input.")
     }
 
-    struct BuildIdentity: Codable, Equatable, Sendable {
-        let executable: String
-        let device: Int32
-        let inode: UInt64
-        let bytes: Int64
-        let modifiedSeconds: Int
-        let modifiedNanoseconds: Int
-
-        static func current() throws -> Self {
-            guard let url = Bundle.main.executableURL else { throw unavailable }
-            let executable = url.resolvingSymlinksInPath().path
-            var info = stat()
-            guard lstat(executable, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw unavailable }
-            return Self(executable: executable, device: info.st_dev, inode: info.st_ino,
-                bytes: info.st_size, modifiedSeconds: info.st_mtimespec.tv_sec,
-                modifiedNanoseconds: info.st_mtimespec.tv_nsec)
-        }
-    }
-
-    struct Hello: Codable, Sendable {
-        let version: Int
-        let workerPID: Int32
-        let build: BuildIdentity
-        let udid: String
-        let failure: Failure?
-    }
+    typealias BuildIdentity = HIDBroker.BuildIdentity
+    typealias Hello = HIDBroker.Hello
+    typealias Failure = HIDBroker.Failure
 
     enum Request: Codable, Sendable {
         case open
@@ -181,28 +157,5 @@ enum PhysicalDeviceBrokerProtocol {
         case value(UUID, PhysicalDeviceBrokerValue)
         case failed(UUID, Failure)
         case closed(Failure?)
-    }
-
-    struct Failure: Codable, Sendable {
-        let code: String
-        let message: String
-
-        init(_ error: Error) {
-            if let failure = error as? CLIOutputFailure {
-                code = failure.code
-                message = String(failure.message.prefix(1_024))
-            } else if error is CancellationError {
-                code = "deviceOperationInterrupted"
-                message = "The device operation was interrupted."
-            } else {
-                code = "deviceOperationFailed"
-                let detail = (error as? UserFacingError)?.userFacingDescription ?? error.localizedDescription
-                message = String(detail.prefix(1_024))
-            }
-        }
-
-        var error: CLIOutputFailure {
-            CLIOutputFailure(code: code, message: message)
-        }
     }
 }

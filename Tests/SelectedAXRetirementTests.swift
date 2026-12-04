@@ -175,7 +175,8 @@ struct SelectedAXRetirementReadinessTests {
                 var pair = [Int32](repeating: -1, count: 2)
                 guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw HIDBroker.posixError("fixture socketpair") }
                 try HIDBroker.configureSocketTimeouts(pair[1], readMilliseconds: 100, writeMilliseconds: 100)
-                try HIDBroker.writeHandshake(ready: !oldAlive, version: SelectedHIDRequest.version, to: pair[1])
+                try HIDBroker.writeHello(version: SelectedHIDRequest.version, udid: "test",
+                    failure: oldAlive ? .stopping : nil, to: pair[1])
                 if oldAlive { oldPeers.append(pair[1]) } else { replacementPeer = pair[1] }
                 return pair[0]
             }, spawner: { _ in
@@ -206,16 +207,13 @@ struct SelectedAXRetirementReadinessTests {
         let requestID = UUID()
         let response = SelectedHIDResponse(version: SelectedHIDRequest.version, requestID: requestID, brokerID: UUID(),
             outcome: "failedBeforeInput", token: nil, enqueuedEventCount: 0, cleanup: "notNeeded", error: "fixture read", context: nil)
-        var responseBytes = try JSONEncoder().encode(response)
-        responseBytes.append(10)
-        try HIDBroker.writeAll(responseBytes, to: peer)
+        try HIDBroker.writeAll(HIDBroker.frame(response), to: peer)
         let ax = SelectedAXRequest(kind: .describe, expectedPID: 42, endpoint: nil, selectorKind: nil,
             selectorValue: nil, preDelay: 0, postDelay: 0)
         let request = SelectedHIDRequest(version: SelectedHIDRequest.version, requestID: requestID,
             screenID: 3, screenUUID: UUID(), operation: .complete, token: nil, payload: .ax(ax))
         try request.validate()
-        var requestBytes = try JSONEncoder().encode(request)
-        requestBytes.append(10)
+        let requestBytes = try HIDBroker.frame(request)
         let actual = try SelectedHIDBroker.exchange(requestBytes, requestID: requestID, descriptor: descriptor)
         #expect(actual.requestID == requestID && actual.brokerID == response.brokerID)
         var body = [UInt8](repeating: 0, count: 4096)

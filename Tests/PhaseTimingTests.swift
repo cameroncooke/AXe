@@ -178,7 +178,7 @@ struct PhaseTimingTests {
             PhaseTimer.Span(name: "phase \($0)", depth: 0, startMilliseconds: Double($0), durationMilliseconds: 1)
         })
         let bytes = try SelectedAXWire.boundedResponse(response, maximumBytes: untimedSize + 16)
-        let decoded = try JSONDecoder().decode(SelectedHIDResponse.self, from: bytes.dropLast())
+        let decoded = try JSONDecoder().decode(SelectedHIDResponse.self, from: bytes)
         #expect(decoded.timing == nil)
         #expect(decoded.outcome == "completed")
         #expect(decoded.enqueuedEventCount == 2)

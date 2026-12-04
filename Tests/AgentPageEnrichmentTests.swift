@@ -165,7 +165,7 @@ struct AgentPageEnrichmentTests {
             cache: .init(status: "refreshed", reason: nil, requiresRefresh: false))
         let original = try SelectedAXWire.encodeResponse(response, maximumBytes: SelectedAXBounds.responseBytes)
         response.readingContinuation = continuation
-        let delivered = try SelectedAXWire.boundedResponse(response, maximumBytes: original.count - 1)
+        let delivered = try SelectedAXWire.boundedResponse(response, maximumBytes: original.count)
         let value = try JSONDecoder().decode(SelectedHIDResponse.self, from: delivered)
         #expect(value.requestID == response.requestID)
         #expect(value.readingContinuation == nil)

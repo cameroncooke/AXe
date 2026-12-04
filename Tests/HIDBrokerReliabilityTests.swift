@@ -132,7 +132,7 @@ struct HIDBrokerReliabilityTests {
                     guard socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else {
                         throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
                     }
-                    try HIDBroker.writeAll(Data("{\"ready\":true}\n".utf8), to: descriptors[1])
+                    try HIDBroker.writeAll(HIDBroker.testHello(), to: descriptors[1])
                     peerDescriptors.append(descriptors[1])
                     return descriptors[0]
                 },
@@ -155,7 +155,7 @@ struct HIDBrokerReliabilityTests {
         var descriptors = [Int32](repeating: -1, count: 2)
         #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0)
         defer { Darwin.close(descriptors[1]) }
-        try HIDBroker.writeAll(Data("not-json\n".utf8), to: descriptors[1])
+        try HIDBroker.writeAll(HIDBroker.frame(Data("not-json".utf8)), to: descriptors[1])
 
         do {
             _ = try HIDBroker.connectAndAwaitHandshake(

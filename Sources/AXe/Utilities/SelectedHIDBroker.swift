@@ -115,9 +115,9 @@ enum SelectedHIDBroker {
 
     private static func encoded(_ request: SelectedHIDRequest) throws -> Data {
         try request.validate()
-        var data = try JSONEncoder().encode(request); data.append(10)
-        guard data.count <= maximumRequestBytes(request) else { throw SelectedHIDFailure.invalid("Request too large") }
-        return data
+        let payload = try JSONEncoder().encode(request)
+        guard payload.count <= maximumRequestBytes(request) else { throw SelectedHIDFailure.invalid("Request too large") }
+        return try HIDBroker.frame(payload)
     }
 
     /// Ordinary keyboard input may carry long text; every other request keeps the 64 KiB bound.
@@ -127,7 +127,7 @@ enum SelectedHIDBroker {
 
     /// Reads one request from an admitted client. The larger read bound applies only to ordinary keyboard input.
     static func readRequest(from descriptor: Int32) throws -> SelectedHIDRequest {
-        let bytes = try HIDBroker.readMessage(from: descriptor, maximumBytes: OrdinaryBrokerKeyboard.maximumMessageBytes)
+        let bytes = try HIDBroker.readFrame(from: descriptor, maximumBytes: OrdinaryBrokerKeyboard.maximumMessageBytes)
         let request = try JSONDecoder().decode(SelectedHIDRequest.self, from: bytes)
         guard bytes.count <= maximumRequestBytes(request) else { throw SelectedHIDFailure.invalid("Request too large") }
         return request
@@ -149,7 +149,7 @@ enum SelectedHIDBroker {
         // There is deliberately no reconnect or replay below this boundary.
         do {
             try HIDBroker.writeAll(data, to: descriptor)
-            let bytes = try SelectedAXWire.readResponse(from: descriptor, maximumBytes: maximumResponseBytes)
+            let bytes = try HIDBroker.readFrame(from: descriptor, maximumBytes: maximumResponseBytes)
             let response = try JSONDecoder().decode(SelectedHIDResponse.self, from: bytes)
             guard response.version == SelectedHIDRequest.version, response.requestID == requestID else {
                 throw SelectedHIDFailure.invalid("Response version or request identity mismatch")
@@ -208,8 +208,8 @@ enum SelectedHIDBroker {
                 guard tasks.count < 8 else {
                     try? await offMain {
                         try configureClient(client)
-                        try HIDBroker.writeHandshake(ready: false, version: SelectedHIDRequest.version,
-                            rejection: "busy", to: client)
+                        try HIDBroker.writeHello(version: SelectedHIDRequest.version, udid: simulatorUDID,
+                            failure: .busy, to: client)
                     }
                     Darwin.close(client)
                     continue
@@ -222,7 +222,8 @@ enum SelectedHIDBroker {
                         let ready = !owner.shouldStop
                         let request = try await offMain {
                             try configureClient(client)
-                            try HIDBroker.writeHandshake(ready: ready, version: SelectedHIDRequest.version, to: client)
+                            try HIDBroker.writeHello(version: SelectedHIDRequest.version, udid: simulatorUDID,
+                                failure: ready ? nil : .stopping, to: client)
                             guard ready else { throw SelectedHIDFailure.busy }
                             return try readRequest(from: client)
                         }
@@ -270,7 +271,7 @@ enum SelectedHIDBroker {
                         try await offMain {
                             let maximumBytes = request.ax == nil && request.keyboard == nil && request.agent == nil && request.agentBatch == nil ? HIDBroker.maximumMessageBytes : SelectedAXBounds.responseBytes
                             let bytes = try SelectedAXWire.boundedResponse(reply, maximumBytes: maximumBytes)
-                            try HIDBroker.writeAll(bytes, to: client)
+                            try HIDBroker.writeAll(HIDBroker.frame(bytes), to: client)
                         }
                     } catch { logger.error().log("Selected broker exchange failed; no replay: \(error)") }
                 }

@@ -145,7 +145,7 @@ struct OrdinaryBatchReply: Codable, Sendable, Equatable {
     }
 }
 
-/// Messages and replies, one JSON object to a line, off the main actor.
+/// Messages and replies, one frame each (`HIDBroker.frame`), off the main actor.
 struct OrdinaryBatchChannel: Sendable {
     let descriptor: Int32
     private static let io = DispatchQueue(label: "axe.ordinary-batch.socket", attributes: .concurrent)
@@ -160,18 +160,13 @@ struct OrdinaryBatchChannel: Sendable {
 
     func send(_ value: some Encodable & Sendable) async throws {
         let descriptor = descriptor
-        try await Self.offMain {
-            var data = try JSONEncoder().encode(value)
-            data.append(10)
-            try HIDBroker.writeAll(data, to: descriptor)
-        }
+        try await Self.offMain { try HIDBroker.writeAll(HIDBroker.frame(value), to: descriptor) }
     }
 
     func receive<Value: Decodable & Sendable>(_ type: Value.Type) async throws -> Value {
         let descriptor = descriptor
         return try await Self.offMain {
-            let bytes = try HIDBroker.readMessage(from: descriptor, maximumBytes: OrdinaryBrokerKeyboard.maximumMessageBytes)
-            return try JSONDecoder().decode(type, from: bytes)
+            try HIDBroker.readFrame(type, from: descriptor, maximumBytes: OrdinaryBrokerKeyboard.maximumMessageBytes)
         }
     }
 
