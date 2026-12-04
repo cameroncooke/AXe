@@ -159,6 +159,7 @@ private struct KeyboardInterruptionSession {
             // Read the new tree before a new tap. No old coordinates or action replay are used.
             let fresh = try await text(app: app, name: "fresh-field-before-tap")
             try #require(fresh == released)
+            try await closeAccentPicker(app: app)
             _ = try await app.run(["tap", "--id", "text-input-field", "--element-type", "TextField"])
             _ = try await app.waitFor("refocused normal text field") {
                 UIStateParser.findElement(in: $0, withIdentifier: "typing-active-indicator") != nil
@@ -215,6 +216,18 @@ private struct KeyboardInterruptionSession {
         let count = try #require(UIStateParser.findElement(in: roots, withIdentifier: "character-count")?.value)
         try #require(count == String(value.count), "Field text and the visible character count differ.")
         return value
+    }
+
+    /// A held letter opens the software keyboard's accent picker, whose dismiss region covers the whole
+    /// page. A tap on the field then only closes the picker, so a tap by ID refuses the covered field;
+    /// it is closed first, as a person would close it.
+    private func closeAccentPicker(app: AgentPlaygroundSession) async throws {
+        let roots = try UIStateParser.parseDescribeUIRoots(try await app.run(["describe-ui"]).output)
+        guard UIStateParser.findElement(in: roots, withIdentifier: "PopoverDismissRegion") != nil else { return }
+        _ = try await app.run(["tap", "--id", "PopoverDismissRegion"])
+        _ = try await app.waitFor("accent picker closed") {
+            UIStateParser.findElement(in: $0, withIdentifier: "PopoverDismissRegion") == nil
+        }
     }
 
     private func requireOnlyLettersAdded(_ value: String, prefix: String) throws {

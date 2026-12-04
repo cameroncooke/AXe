@@ -31,6 +31,14 @@ struct AccessibilityPoint: Equatable {
 // MARK: - Accessibility Fetcher
 @MainActor
 struct AccessibilityFetcher {
+    /// The simulator and measured screen a whole-tree read used, so that a lookup at a point straight
+    /// after it reads the same screen without finding the simulator, waiting for its displays or
+    /// measuring the screen again: about 20 ms on an iPhone Duo, whose screen is measured panel by panel.
+    struct ReadContext {
+        let target: FBSimulator
+        let observation: FBSimulatorHIDSessionObservation?
+    }
+
     static func fetchAccessibilityInfoJSONData(
         for simulatorUDID: String,
         point: AccessibilityPoint? = nil,
@@ -38,8 +46,24 @@ struct AccessibilityFetcher {
         recoveryDependencies: AccessibilityRecoveryDependencies = .live,
         keys: Set<FBAXKeys> = accessibilityRequestKeys
     ) async throws -> Data {
+        let target = try await readableSimulator(simulatorUDID, logger: logger)
+        return try await retryingAfterTestManagerRecovery(
+            simulatorUDID: simulatorUDID,
+            logger: logger,
+            dependencies: recoveryDependencies
+        ) {
+            if let point {
+                let context = ReadContext(target: target, observation: try await measuredObservation(for: target))
+                return try await pointData(at: point, on: context, keys: keys)
+            }
+            return try await frontmostData(on: target, keys: keys, logger: logger).data
+        }
+    }
+
+    /// The simulator, once its displays can be read.
+    private static func readableSimulator(_ simulatorUDID: String, logger: AxeLogger) async throws -> FBSimulator {
         let simulatorSet = try await getSimulatorSet(deviceSetPath: nil, logger: logger, reporter: EmptyEventReporter.shared)
-        
+
         guard let target = simulatorSet.allSimulators.first(where: { $0.udid == simulatorUDID }) else {
             throw CLIError.simulatorNotFound(udid: simulatorUDID)
         }
@@ -51,47 +75,53 @@ struct AccessibilityFetcher {
                 try requireStartedDisplay(try await FBSimulatorDisplayInfoReader.read(for: target).rows)
             }
         }
-        return try await retryingAfterTestManagerRecovery(
-            simulatorUDID: simulatorUDID,
-            logger: logger,
-            dependencies: recoveryDependencies
-        ) {
-            if let point {
-                // The Duo's default display query has no translation object; read on its measured panel.
-                let observation = try await measuredObservation(for: target)
-                let element: @MainActor (Bool) async throws -> FBAccessibilityElement = { bootstrap in
-                    if let observation {
-                        return try await target.accessibilityElement(atLogicalPoint: point.cgPoint,
-                            observation: observation, bootstrap: bootstrap)
-                    }
-                    return try await target.accessibilityElement(at: point.cgPoint, bootstrap: bootstrap)
-                }
-                return try await readingDirectlyFirst(direct: {
-                    let handle = try await element(false)
-                    defer { handle.close() }
-                    return try serializedAccessibilityData(from: handle, keys: keys)
-                }, isUsable: { try !isTransientPointFallback(in: $0, at: point) },
-                    bootstrapped: { try await fetchAccessibilityInfoJSONData(at: point, keys: keys) { try await element(true) } })
+        return target
+    }
+
+    /// The element at a point, serialised.
+    private static func pointData(at point: AccessibilityPoint, on context: ReadContext, keys: Set<FBAXKeys>) async throws -> Data {
+        let target = context.target
+        // The Duo's default display query has no translation object; read on its measured panel.
+        let element: @MainActor (Bool) async throws -> FBAccessibilityElement = { bootstrap in
+            if let observation = context.observation {
+                return try await target.accessibilityElement(atLogicalPoint: point.cgPoint,
+                    observation: observation, bootstrap: bootstrap)
             }
-            // On a Duo the default display lists both panels' SpringBoard windows, so every Home-screen
-            // control appears twice and the inner panel's are in native coordinates (#87). Each attempt
-            // measures the active panel again, so a retry after a fold reads the new one.
-            let frontmost: @MainActor (Bool) async throws -> FBAccessibilityElement = { bootstrap in
-                if let observation = try await measuredObservation(for: target) {
-                    return try await target.accessibilityElementForFrontmostApplication(displayID: observation.axDisplayID,
-                        displayContext: observation.displayContext, bootstrap: bootstrap)
-                }
-                return try await target.accessibilityElementForFrontmostApplication(bootstrap: bootstrap)
-            }
-            return try await retryingMissingTranslation(logger: logger) {
-                try await readingDirectlyFirst(direct: {
-                    let element = try await frontmost(false)
-                    defer { element.close() }
-                    return try serializedAccessibilityData(from: element, keys: keys)
-                }, isUsable: { try containsAccessibilityDescendant(in: $0) && !containsEmptyApplication(in: $0) },
-                    bootstrapped: { try await fetchFrontmostAccessibilityInfoJSONData(keys: keys) { try await frontmost(true) } })
-            }
+            return try await target.accessibilityElement(at: point.cgPoint, bootstrap: bootstrap)
         }
+        return try await readingDirectlyFirst(direct: {
+            let handle = try await element(false)
+            defer { handle.close() }
+            return try serializedAccessibilityData(from: handle, keys: keys)
+        }, isUsable: { try !isTransientPointFallback(in: $0, at: point) },
+            bootstrapped: { try await fetchAccessibilityInfoJSONData(at: point, keys: keys) { try await element(true) } })
+    }
+
+    /// The frontmost application's tree, serialised, and the screen it was read on.
+    private static func frontmostData(on target: FBSimulator, keys: Set<FBAXKeys>,
+                                      logger: AxeLogger) async throws -> (data: Data, context: ReadContext) {
+        var used = ReadContext(target: target, observation: nil)
+        // On a Duo the default display lists both panels' SpringBoard windows, so every Home-screen
+        // control appears twice and the inner panel's are in native coordinates (#87). Each attempt
+        // measures the active panel again, so a retry after a fold reads the new one.
+        let frontmost: @MainActor (Bool) async throws -> FBAccessibilityElement = { bootstrap in
+            let observation = try await measuredObservation(for: target)
+            used = ReadContext(target: target, observation: observation)
+            if let observation {
+                return try await target.accessibilityElementForFrontmostApplication(displayID: observation.axDisplayID,
+                    displayContext: observation.displayContext, bootstrap: bootstrap)
+            }
+            return try await target.accessibilityElementForFrontmostApplication(bootstrap: bootstrap)
+        }
+        let data = try await retryingMissingTranslation(logger: logger) {
+            try await readingDirectlyFirst(direct: {
+                let element = try await frontmost(false)
+                defer { element.close() }
+                return try serializedAccessibilityData(from: element, keys: keys)
+            }, isUsable: { try containsAccessibilityDescendant(in: $0) && !containsEmptyApplication(in: $0) },
+                bootstrapped: { try await fetchFrontmostAccessibilityInfoJSONData(keys: keys) { try await frontmost(true) } })
+        }
+        return (data, used)
     }
 
     /// Just after boot, once a display has started, the first whole-tree read on the iPhone Duo still
@@ -553,15 +583,44 @@ struct AccessibilityFetcher {
     }
 
     static func fetchAccessibilityElements(for simulatorUDID: String, logger: AxeLogger) async throws -> [AccessibilityElement] {
-        let jsonData = try await fetchAccessibilityInfoJSONData(for: simulatorUDID, point: nil, logger: logger)
-        let decoder = JSONDecoder()
-        
-        if let roots = try? decoder.decode([AccessibilityElement].self, from: jsonData) {
-            return roots
+        try decodeElements(try await fetchAccessibilityInfoJSONData(for: simulatorUDID, point: nil, logger: logger))
+    }
+
+    /// The tree with the attributes a selector needs, and the screen it was read on, for a lookup at a
+    /// point straight after it.
+    static func fetchSelectorTree(for simulatorUDID: String, logger: AxeLogger)
+        async throws -> (roots: [AccessibilityElement], context: ReadContext) {
+        let target = try await readableSimulator(simulatorUDID, logger: logger)
+        let read = try await retryingAfterTestManagerRecovery(simulatorUDID: simulatorUDID, logger: logger,
+                                                              dependencies: .live) {
+            try await frontmostData(on: target, keys: selectorRequestKeys, logger: logger)
         }
-        
-        let root = try decoder.decode(AccessibilityElement.self, from: jsonData)
-        return [root]
+        return (try decodeElements(read.data), read.context)
+    }
+
+    /// What a lookup at a point finds on the screen a tree read measured: the element there, with its
+    /// own parts, or none when nothing accessible is there.
+    static func fetchAccessibilityElements(at point: AccessibilityPoint, on context: ReadContext,
+                                           logger: AxeLogger) async throws -> [AccessibilityElement] {
+        do {
+            let data = try await retryingAfterTestManagerRecovery(simulatorUDID: context.target.udid, logger: logger,
+                                                                  dependencies: .live) {
+                try await pointData(at: point, on: context, keys: selectorRequestKeys)
+            }
+            return try decodeElements(data)
+        } catch let error as FBAccessibilityError {
+            guard case .noTranslationObject = error else { throw error }
+            return []
+        }
+    }
+
+    /// A read's elements: an array of roots, or the one element a point lookup returns.
+    nonisolated static func decodeElements(_ data: Data) throws -> [AccessibilityElement] {
+        let decoder = JSONDecoder()
+        if let elements = try? decoder.decode([AccessibilityElement].self, from: data) {
+            return elements
+        }
+        return [try decoder.decode(AccessibilityElement.self, from: data)]
     }
 
     static func serializeAccessibilityInfo(_ accessibilityInfo: Any) throws -> Data {
@@ -617,4 +676,9 @@ struct AccessibilityFetcher {
     nonisolated static let minimalRequestKeys: Set<FBAXKeys> = [
         .label, .frameDict, .value, .uniqueID, .type, .role, .roleDescription, .enabled,
     ]
+
+    /// What a plain selector tap reads: what matching, the switch and slider tests and the cover check
+    /// use. The output keys' title, help, custom actions and AXFrame string are left out, and their reads
+    /// paid for the lookup at the tap point.
+    nonisolated static let selectorRequestKeys = minimalRequestKeys.union([.subrole, .pid])
 }

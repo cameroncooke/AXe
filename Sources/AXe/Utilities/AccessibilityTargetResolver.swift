@@ -31,6 +31,8 @@ enum ElementResolutionError: LocalizedError, UserFacingError {
     case multipleMatches(count: Int, kind: String, value: String, hasUniqueIDs: Bool)
     case invalidFrame(reason: String)
     case multipleSwitchDescendants(count: Int, selectorDescription: String)
+    /// Another element, named, or nothing accessible is at the tap point.
+    case covered(by: String?)
 
     var errorDescription: String? {
         let tip = AccessibilityTargetResolver.describeUITip
@@ -46,6 +48,9 @@ enum ElementResolutionError: LocalizedError, UserFacingError {
             return "\(reason) \(tip)"
         case .multipleSwitchDescendants(let count, let selectorDescription):
             return "Matched element for \(selectorDescription) contains multiple (\(count)) switch/toggle controls. Target the switch more specifically with --id when available, or use coordinates. Use --element-type only when describe-ui reports a specific target type like Switch or Toggle. \(tip)"
+        case .covered(let cover):
+            let what = cover.map { "Another element, \($0), is" } ?? "Nothing accessible is"
+            return "\(what) at the matched element's tap point, so no input was sent. Scroll the element into view or close what covers it, then tap again."
         }
     }
 
@@ -135,8 +140,44 @@ struct AccessibilityTargetResolver {
 
         return TapResolution(
             point: activationPoint(for: activationElement, frame: frame),
-            isSwitchLikeControl: activationElement.isSwitchLikeControl
+            isSwitchLikeControl: activationElement.isSwitchLikeControl,
+            element: activationElement
         )
+    }
+
+    /// Whether a lookup at a point found `wanted` itself, something that holds it, or one of its own
+    /// parts: a row's centre is usually its label, and a tool button's its icon. Anything else is in the
+    /// way, as a navigation bar is over content scrolled under it, and a lookup that found nothing means
+    /// another view hides the point. A simulator's selector tap and scroll-until both judge by this, so
+    /// an element scroll-until stops at is one the next tap reaches.
+    static func owns(_ wanted: AccessibilityElement, hit: [AccessibilityElement]) -> Bool {
+        hit.contains { found in
+            holds(wanted, in: [found]) || holds(found, in: wanted.children ?? [])
+        }
+    }
+
+    /// Whether `wanted` is one of the elements or inside one of them.
+    private static func holds(_ wanted: AccessibilityElement, in elements: [AccessibilityElement]) -> Bool {
+        elements.contains { samePlace($0, wanted) || holds(wanted, in: $0.children ?? []) }
+    }
+
+    /// The same element in two reads: the same identifier, or without one the same label in the same
+    /// place. The type is not compared: a lookup at a point can name it differently from the tree (a
+    /// list row is a Group in the tree and a Button at its point). An identifier is enough on its own,
+    /// because a selector refuses one that two elements share, and a row still settling after a scroll
+    /// is a few points lower in the second read.
+    private static func samePlace(_ a: AccessibilityElement, _ b: AccessibilityElement) -> Bool {
+        if let id = a.normalizedUniqueId, !id.isEmpty, id == b.normalizedUniqueId { return true }
+        guard a.normalizedUniqueId == b.normalizedUniqueId, a.normalizedLabel == b.normalizedLabel else { return false }
+        guard let first = a.frame, let second = b.frame else { return a.frame == nil && b.frame == nil }
+        return abs(first.x - second.x) < 1 && abs(first.y - second.y) < 1
+            && abs(first.width - second.width) < 1 && abs(first.height - second.height) < 1
+    }
+
+    /// An element as a message names it: its type, then its identifier, label or value.
+    static func describe(_ element: AccessibilityElement) -> String {
+        let name = element.normalizedUniqueId ?? element.normalizedLabel ?? element.normalizedValue
+        return [element.type ?? "element", name.map { "'\($0)'" }].compactMap { $0 }.joined(separator: " ")
     }
 
     private static func activationPoint(

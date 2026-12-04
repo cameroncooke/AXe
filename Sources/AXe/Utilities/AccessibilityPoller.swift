@@ -10,7 +10,8 @@ struct AccessibilityPoller {
         elementType: String? = nil,
         logger: AxeLogger
     ) async throws -> TapResolution {
-        try await pollForResolution(
+        var context: AccessibilityFetcher.ReadContext?
+        let resolution = try await pollForResolution(
             query: query,
             waitTimeout: waitTimeout,
             pollInterval: pollInterval,
@@ -18,7 +19,33 @@ struct AccessibilityPoller {
             logger: logger,
             resolver: AccessibilityTargetResolver.resolveTap
         ) {
-            try await AccessibilityFetcher.fetchAccessibilityElements(for: simulatorUDID, logger: logger)
+            let read = try await AccessibilityFetcher.fetchSelectorTree(for: simulatorUDID, logger: logger)
+            context = read.context
+            return read.roots
+        }
+        if let target = resolution.element, let context {
+            try await requireOnTop(target, at: resolution.point, on: context, logger: logger)
+        }
+        return resolution
+    }
+
+    /// A selector tap sends nothing unless a lookup at its tap point finds the element, as on a physical
+    /// device: content scrolled under a navigation bar took the bar's tap and reported success. The rule
+    /// is scroll-until's (`AccessibilityTargetResolver.owns`). A lookup that fails lets the tap through.
+    static func requireOnTop(_ target: AccessibilityElement, at point: (x: Double, y: Double),
+                             on context: AccessibilityFetcher.ReadContext, logger: AxeLogger) async throws {
+        let hit: [AccessibilityElement]
+        do {
+            hit = try await AccessibilityFetcher.fetchAccessibilityElements(
+                at: AccessibilityPoint(x: point.x, y: point.y), on: context, logger: logger)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            logger.info().log("The tap point could not be looked up, so the tap goes ahead: \(error)")
+            return
+        }
+        guard AccessibilityTargetResolver.owns(target, hit: hit) else {
+            throw ElementResolutionError.covered(by: hit.first.map(AccessibilityTargetResolver.describe))
         }
     }
 

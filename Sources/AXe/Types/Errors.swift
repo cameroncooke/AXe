@@ -80,7 +80,7 @@ enum CLIErrorMapping {
             switch known {
             case .notFound: code = "elementNotFound"
             case .multipleMatches, .multipleSwitchDescendants: code = "ambiguousElement"
-            case .invalidFrame: code = "elementNotHittable"
+            case .invalidFrame, .covered: code = "elementNotHittable"
             }
             return CLIOutputFailure(code: code, message: known.userFacingDescription)
         case let known as SelectedHIDFailure:

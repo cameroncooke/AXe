@@ -105,11 +105,12 @@ struct ScrollUntilOptions: ParsableArguments {
     }
 
     /// A simulator's screen. The element counts as visible when it is in the tree, its centre is inside
-    /// the application and a lookup at that centre finds the element itself: inside a strip of controls
-    /// an element can be in the tree while it sits past the strip's edge or under another control.
+    /// the application and a lookup at that centre finds the element (`AccessibilityTargetResolver.owns`,
+    /// which a selector tap uses too): inside a strip of controls an element can be in the tree while it
+    /// sits past the strip's edge or under another control.
     @MainActor
     static func observe(_ query: AccessibilityQuery, simulatorUDID: String, logger: AxeLogger) async throws -> Observation {
-        let roots = try await AccessibilityFetcher.fetchAccessibilityElements(for: simulatorUDID, logger: logger)
+        let (roots, context) = try await AccessibilityFetcher.fetchSelectorTree(for: simulatorUDID, logger: logger)
         let signature = signature(of: roots)
         let match: AccessibilityMatch
         do {
@@ -124,35 +125,9 @@ struct ScrollUntilOptions: ParsableArguments {
         guard x >= screen.x, x <= screen.x + screen.width, y >= screen.y, y <= screen.y + screen.height else {
             return Observation(visible: false, signature: signature)
         }
-        // A lookup that finds nothing at the point fails; either way the element is not there to tap.
-        guard let data = try? await AccessibilityFetcher.fetchAccessibilityInfoJSONData(for: simulatorUDID,
-            point: AccessibilityPoint(x: x, y: y), logger: logger) else {
-            return Observation(visible: false, signature: signature)
-        }
-        let hit = (try? JSONDecoder().decode([AccessibilityElement].self, from: data))
-            ?? (try? JSONDecoder().decode(AccessibilityElement.self, from: data)).map { [$0] } ?? []
-        return Observation(visible: owns(match.element, hit: hit), signature: signature)
-    }
-
-    /// Whether a lookup at the element's centre found the element itself, something that holds it, or
-    /// one of its own parts: a row's centre is usually its label, and a tool button's its icon.
-    static func owns(_ wanted: AccessibilityElement, hit: [AccessibilityElement]) -> Bool {
-        hit.contains { found in
-            contains(wanted, in: [found]) || contains(found, in: wanted.children ?? [])
-        }
-    }
-
-    /// Whether `wanted` is one of the elements or inside one of them.
-    static func contains(_ wanted: AccessibilityElement, in elements: [AccessibilityElement]) -> Bool {
-        elements.contains { same($0, wanted) || contains(wanted, in: $0.children ?? []) }
-    }
-
-    /// The same identifier and label in the same place. The type is not compared: a lookup at a point
-    /// can name it differently from the tree (a list row is a Group in the tree and a Button at its point).
-    private static func same(_ a: AccessibilityElement, _ b: AccessibilityElement) -> Bool {
-        guard a.normalizedUniqueId == b.normalizedUniqueId, a.normalizedLabel == b.normalizedLabel else { return false }
-        guard let first = a.frame, let second = b.frame else { return a.frame == nil && b.frame == nil }
-        return abs(first.x - second.x) < 1 && abs(first.y - second.y) < 1
-            && abs(first.width - second.width) < 1 && abs(first.height - second.height) < 1
+        // A lookup that fails finds nothing; either way the element is not there to tap.
+        let hit = (try? await AccessibilityFetcher.fetchAccessibilityElements(
+            at: AccessibilityPoint(x: x, y: y), on: context, logger: logger)) ?? []
+        return Observation(visible: AccessibilityTargetResolver.owns(match.element, hit: hit), signature: signature)
     }
 }

@@ -10,6 +10,8 @@ enum TapStyle: String, CaseIterable, ExpressibleByArgument {
 struct TapResolution {
     let point: (x: Double, y: Double)
     let isSwitchLikeControl: Bool
+    /// The element a selector tap aims at, for the check that nothing covers it.
+    var element: AccessibilityElement? = nil
 }
 
 enum TapTiming {

@@ -102,14 +102,7 @@ final class AgentScreenObserver {
                 keys: requestKeys
             )
         )
-        let data = try JSONSerialization.data(withJSONObject: response.elements)
-        let decoder = JSONDecoder()
-        let roots: [AccessibilityElement]
-        if let array = try? decoder.decode([AccessibilityElement].self, from: data) {
-            roots = array
-        } else {
-            roots = [try decoder.decode(AccessibilityElement.self, from: data)]
-        }
+        let roots = try AccessibilityFetcher.decodeElements(try JSONSerialization.data(withJSONObject: response.elements))
         return roots.contains(where: { !($0.children ?? []).isEmpty }) ? roots : nil
     }
 

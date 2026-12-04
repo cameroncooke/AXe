@@ -230,22 +230,22 @@ struct GestureConvenienceTests {
             """)[0]
         // The lookup at a row's centre returns its label.
         let label = try elements(#"[{"type":"StaticText","AXLabel":"Row 5","frame":{"x":16,"y":110,"width":80,"height":24}}]"#)
-        #expect(ScrollUntilOptions.owns(row, hit: label))
-        #expect(ScrollUntilOptions.owns(row, hit: [row]))
+        #expect(AccessibilityTargetResolver.owns(row, hit: label))
+        #expect(AccessibilityTargetResolver.owns(row, hit: [row]))
         // A lookup at a point can give the same element another type.
         let asButton = try elements(#"[{"type":"Button","AXUniqueId":"row-5","frame":{"x":0,"y":100,"width":400,"height":44}}]"#)
-        #expect(ScrollUntilOptions.owns(row, hit: asButton))
+        #expect(AccessibilityTargetResolver.owns(row, hit: asButton))
         // The lookup returns a container that holds the row.
         let table = try elements("""
             [{"type":"Table","frame":{"x":0,"y":0,"width":400,"height":800},"children":[
               {"type":"Cell","AXUniqueId":"row-5","frame":{"x":0,"y":100,"width":400,"height":44}}]}]
             """)
-        #expect(ScrollUntilOptions.owns(row, hit: table))
+        #expect(AccessibilityTargetResolver.owns(row, hit: table))
         // Another control covers the centre.
         let cover = try elements(#"[{"type":"Button","AXLabel":"Color picker","frame":{"x":0,"y":100,"width":400,"height":44}}]"#)
-        #expect(!ScrollUntilOptions.owns(row, hit: cover))
+        #expect(!AccessibilityTargetResolver.owns(row, hit: cover))
         // The same kind of element somewhere else is not this one.
         let other = try elements(#"[{"type":"StaticText","AXLabel":"Row 5","frame":{"x":16,"y":300,"width":80,"height":24}}]"#)
-        #expect(!ScrollUntilOptions.owns(row, hit: other))
+        #expect(!AccessibilityTargetResolver.owns(row, hit: other))
     }
 }
