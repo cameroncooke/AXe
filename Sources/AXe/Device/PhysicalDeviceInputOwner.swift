@@ -210,20 +210,30 @@ actor PhysicalDeviceInputOwner {
         } catch {
             held = nil
             uncertain = true
-            throw await Self.failure(error, transport: transport)
+            throw await Self.failure(error, session: session, transport: transport)
         }
     }
 
     /// The device's own error for a failed operation: a release that did not go out, an interruption,
-    /// or what the connection threw.
-    private static func failure(_ error: Error, transport: PhysicalHIDTransport) async -> Error {
+    /// or what the connection threw. After an interruption the session cannot confirm a device's
+    /// display, so it calls every cleanup uncertain; whether each release went out decides here, as it
+    /// did before device input ran through the session.
+    private static func failure(_ error: Error, session: FBSimulatorHIDSession,
+                                transport: PhysicalHIDTransport) async -> Error {
         guard case let FBSimulatorHIDSessionError.interrupted(reason, cleanup) = error else { return error }
-        if cleanup == .uncertain {
+        if cleanup == .uncertain, await !releasesWentOut(session) {
             return CLIOutputFailure(code: "cleanupUncertain",
                 message: "AXe could not send all release events. Check the device before sending more input.")
         }
         if reason == .cancelled { return CancellationError() }
         return await transport.lastError ?? error
+    }
+
+    /// Whether the last cleanup sent every release and drained the connection in time.
+    private static func releasesWentOut(_ session: FBSimulatorHIDSession) async -> Bool {
+        guard let evidence = await session.cleanupEvidence(), !evidence.timedOut,
+              evidence.drainCompletedUptime != nil || evidence.releases.isEmpty else { return false }
+        return evidence.releases.allSatisfy { $0.returnedSuccessfully && $0.errorDescription == nil }
     }
 
     /// Lifts a held touch through the session that holds it.
