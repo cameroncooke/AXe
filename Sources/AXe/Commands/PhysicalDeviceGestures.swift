@@ -1,3 +1,4 @@
+import FBSimulatorControl
 import Foundation
 
 /// Maps the CLI's logical gestures to the phone's contact phases.
@@ -6,7 +7,7 @@ enum PhysicalDeviceGestures {
     /// refused when the display is no longer that one, as a tap by ID is.
     static func path(
         _ request: SelectedHIDPath,
-        edge: PhysicalTouchEdge = .none,
+        edge: FBSimulatorHIDLogicalEdge? = nil,
         on input: PhysicalDeviceInput,
         expecting measured: PhysicalDeviceDisplay? = nil
     ) async throws {
@@ -30,7 +31,7 @@ enum PhysicalDeviceGestures {
     /// Converts path primitives to contact phases. Each phase waits for every delay before the next phase:
     /// a drag holds after its down and then waits one movement interval before the first move. Delays before
     /// the first phase belong to the caller.
-    static func touchSteps(_ primitives: [SelectedHIDPrimitive], edge: PhysicalTouchEdge) -> [PhysicalTouchStep] {
+    static func touchSteps(_ primitives: [SelectedHIDPrimitive], edge: FBSimulatorHIDLogicalEdge?) -> [PhysicalTouchStep] {
         var isDown = false
         var steps: [PhysicalTouchStep] = []
         for primitive in primitives {

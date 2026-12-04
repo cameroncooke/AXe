@@ -1,19 +1,26 @@
 import CoreGraphics
 import Darwin
+import FBSimulatorControl
 import Foundation
-
-enum PhysicalTouchEdge: String, Codable, Sendable { case none, left, top, bottom, right }
 
 enum PhysicalTouchPhase: UInt64, Codable, Sendable {
     case down = 0
     case move = 1
     case up = 2
+
+    var wire: DigitizerEventType {
+        switch self {
+        case .down: .start
+        case .move: .position
+        case .up: .end
+        }
+    }
 }
 
 struct PhysicalTouchStep: Codable, Sendable {
     let points: [CGPoint]
     let phase: PhysicalTouchPhase
-    var edge: PhysicalTouchEdge = .none
+    var edge: FBSimulatorHIDLogicalEdge? = nil
     var delayAfter: TimeInterval = 0
 }
 
@@ -130,7 +137,7 @@ actor PhysicalDeviceInputOwner {
             }
             try Self.validateDelay(step.delayAfter)
             let sample = try HeldContact(points: step.points.map(geometry.normalized),
-                edge: geometry.wireEdge(step.edge), display: geometry)
+                edge: step.edge?.nativeEdge(for: geometry.context.rotation) ?? .none, display: geometry)
             switch step.phase {
             case .down:
                 guard activeCount == nil else { throw Self.invalidContactSequence }
@@ -416,37 +423,21 @@ actor PhysicalDeviceInputOwner {
     }
 
     private static func keyMessage(_ code: UInt64, pressed: Bool) -> [String: RemoteXPCValue] {
-        hidMessage("IndigoKeyboardButtonEvent", feature: "keyboard",
-                   payload: ["usageCode": .uint64(code), "state": .uint64(pressed ? 1 : 2)])
+        CoreDeviceHIDMessage.key(code, down: pressed)
     }
 
     private static func buttonMessage(_ button: PhysicalDeviceButton, pressed: Bool) -> [String: RemoteXPCValue] {
-        hidMessage("IndigoButtonEvent", feature: "button", payload: [
-            "usagePage": .uint64(0x0C), "usageCode": .uint64(button.rawValue), "state": .uint64(pressed ? 1 : 2),
-        ])
-    }
-
-    private static func hidMessage(_ type: String, feature: String,
-                                   payload: [String: RemoteXPCValue]) -> [String: RemoteXPCValue] {
-        [
-            "messageType": .string(type),
-            "featureIdentifier": .string("com.apple.coredevice.feature.remote.hid.\(feature)"),
-            "payload": .dictionary(payload),
-        ]
+        CoreDeviceHIDMessage.button(page: 0x0C, usage: button.rawValue, down: pressed)
     }
 
     private struct HeldContact {
-        let points: [RemoteXPCValue]
-        let edge: UInt64
+        let points: [CGPoint]
+        let edge: FBSimulatorHIDNativeEdge
         let display: PhysicalDeviceDisplay
 
         func message(_ phase: PhysicalTouchPhase) -> [String: RemoteXPCValue] {
-            var payload: [String: RemoteXPCValue] = [
-                "pointOne": points[0], "eventType": .uint64(phase.rawValue), "edge": .uint64(edge),
-                "target": .uint64(display.hidTarget),
-            ]
-            if points.count == 2 { payload["pointTwo"] = points[1] }
-            return hidMessage("IndigoDigitizerEvent", feature: "digitizer", payload: payload)
+            CoreDeviceHIDMessage.touch(points[0], points.count == 2 ? points[1] : nil, phase: phase.wire, edge: edge,
+                                       target: display.hidTarget)
         }
     }
 }

@@ -37,9 +37,8 @@ struct DigitizerContactTracker {
  The DTUHID transport (Xcode 27 / macOS 26 / iOS 26+).
 
  Drives the modern `dtuhidd` daemon: events cross the host→guest boundary as plain-XPC dictionaries
- delivered to the `com.apple.coredevice.feature.remote.hid.digitizer` service. Each message is built
- as an `Encodable` model (e.g. `IndigoDigitizerEvent`) wrapped in a `DTUHIDMessage` envelope and
- serialized with `XPCEncoder`, rather than hand-rolled `xpc_dictionary_set_*` calls. The host XPC
+ delivered to the `com.apple.coredevice.feature.remote.hid.digitizer` service. The messages are the
+ ones a device's HID service takes (`CoreDeviceHIDMessage`), sent as plain XPC. The host XPC
  connection is built from the simulator's Mach port via the private `_4sim` endpoint symbols
  (resolved with `dlsym`) and must be marked simulator-to-host with `xpc_connection_enable_sim2host_4sim`
  before messages reach the service handler.
@@ -208,12 +207,7 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
       if hold == .anyInput { await awaitSetUpBeforeFirstInput() }
       try refuseIgnoredTouch()
     }
-    let ratio = try normalizedPoint(CGPoint(x: x, y: y))
-    let event = IndigoDigitizerEvent(
-      pointOne: DigitizerPoint(x: Double(ratio.x), y: Double(ratio.y)),
-      eventType: contact.eventType(for: direction),
-      edge: nativeEdge.rawValue, target: displayContext?.hidTarget ?? 0)
-    try await send(messageType: "IndigoDigitizerEvent", payload: event)
+    try await send(touch(CGPoint(x: x, y: y), nil, contact.eventType(for: direction)))
   }
 
   func sendTwoFingerTouch(direction: FBSimulatorHIDDirection, finger1: CGPoint, finger2: CGPoint) async throws {
@@ -221,14 +215,12 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
       if hold == .anyInput { await awaitSetUpBeforeFirstInput() }
       try refuseIgnoredTouch()
     }
-    let r1 = try normalizedPoint(finger1)
-    let r2 = try normalizedPoint(finger2)
-    let event = IndigoDigitizerEvent(
-      pointOne: DigitizerPoint(x: Double(r1.x), y: Double(r1.y)),
-      pointTwo: DigitizerPoint(x: Double(r2.x), y: Double(r2.y)),
-      eventType: twoFingerContact.eventType(for: direction),
-      edge: nativeEdge.rawValue, target: displayContext?.hidTarget ?? 0)
-    try await send(messageType: "IndigoDigitizerEvent", payload: event)
+    try await send(touch(finger1, finger2, twoFingerContact.eventType(for: direction)))
+  }
+
+  private func touch(_ first: CGPoint, _ second: CGPoint?, _ phase: DigitizerEventType) throws -> [String: RemoteXPCValue] {
+    CoreDeviceHIDMessage.touch(try normalizedPoint(first), try second.map(normalizedPoint), phase: phase,
+                               edge: nativeEdge, target: displayContext?.hidTarget ?? 0)
   }
 
   private func normalizedPoint(_ point: CGPoint) throws -> CGPoint {
@@ -245,18 +237,12 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
         operation: "sendButton(.applePay) — Apple Pay is a double side-button press, not a single HID usage; send two .sideButton presses instead")
     }
     if hold == .anyInput { await awaitSetUpBeforeFirstInput() }
-    let state: HIDButtonState = direction == .down ? .down : .up
-    try await send(
-      messageType: "IndigoButtonEvent",
-      payload: IndigoButtonEvent(usagePage: UInt64(usage.page), usageCode: UInt64(usage.code), state: state))
+    try await send(CoreDeviceHIDMessage.button(page: UInt64(usage.page), usage: UInt64(usage.code), down: direction == .down))
   }
 
   func sendKeyboard(direction: FBSimulatorHIDDirection, keyCode: UInt32) async throws {
     await awaitSetUpBeforeFirstInput()
-    let state: HIDButtonState = direction == .down ? .down : .up
-    try await send(
-      messageType: "IndigoKeyboardButtonEvent",
-      payload: IndigoKeyboardButtonEvent(usageCode: UInt64(keyCode), state: state))
+    try await send(CoreDeviceHIDMessage.key(UInt64(keyCode), down: direction == .down))
   }
 
   // MARK: Connection set-up
@@ -314,55 +300,32 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
   func releaseOwnedInput(_ release: FBSimulatorHIDOwnedRelease) async throws {
     switch release {
     case let .touch(point):
-      let ratio = try normalizedPoint(point)
-      let event = IndigoDigitizerEvent(
-        pointOne: DigitizerPoint(x: Double(ratio.x), y: Double(ratio.y)),
-        eventType: contact.eventType(for: .up), edge: nativeEdge.rawValue,
-        target: displayContext?.hidTarget ?? 0)
-      try await send(messageType: "IndigoDigitizerEvent", payload: event, ownedRelease: true)
+      try await send(touch(point, nil, contact.eventType(for: .up)), ownedRelease: true)
     case let .pair(first, second):
-      let r1 = try normalizedPoint(first)
-      let r2 = try normalizedPoint(second)
-      let event = IndigoDigitizerEvent(
-        pointOne: DigitizerPoint(x: Double(r1.x), y: Double(r1.y)),
-        pointTwo: DigitizerPoint(x: Double(r2.x), y: Double(r2.y)),
-        eventType: twoFingerContact.eventType(for: .up), edge: nativeEdge.rawValue,
-        target: displayContext?.hidTarget ?? 0)
-      try await send(messageType: "IndigoDigitizerEvent", payload: event, ownedRelease: true)
+      try await send(touch(first, second, twoFingerContact.eventType(for: .up)), ownedRelease: true)
     case let .key(code):
-      try await send(messageType: "IndigoKeyboardButtonEvent",
-        payload: IndigoKeyboardButtonEvent(usageCode: UInt64(code), state: .up), ownedRelease: true)
+      try await send(CoreDeviceHIDMessage.key(UInt64(code), down: false), ownedRelease: true)
     case let .button(button):
       guard let usage = button.dtuhidUsage else {
         throw FBSimulatorHIDError.notImplementedOnDTUHIDTransport(operation: "Owned Apple Pay release")
       }
-      try await send(messageType: "IndigoButtonEvent",
-        payload: IndigoButtonEvent(usagePage: UInt64(usage.page), usageCode: UInt64(usage.code), state: .up),
-        ownedRelease: true)
+      try await send(CoreDeviceHIDMessage.button(page: UInt64(usage.page), usage: UInt64(usage.code), down: false),
+                     ownedRelease: true)
     }
   }
 
   // MARK: Sending
 
-  /// Wraps `payload` in a `DTUHIDMessage` and serializes it to the `xpc_object_t` `dtuhidd` decodes.
-  /// Pure and stateless, so the envelope shape is unit-testable without a live daemon connection.
-  nonisolated func encode(messageType: String, payload: some Encodable) throws -> xpc_object_t {
-    let message = DTUHIDMessage(
-      messageType: messageType, featureIdentifier: Self.digitizerServiceName, payload: payload)
-    return try XPCEncoder().encode(message)
-  }
-
   /// Bounds host enqueue and the separate guest service reply. A failed session send closes
   /// normal input admission but preserves the connection for owned UP cleanup only. Other
   /// transports, XPC errors and failed cleanup still cancel the connection. A guest reply
   /// confirms service order; it does not confirm a UIKit event or an application effect.
-  func send(messageType: String, payload: some Encodable, ownedRelease: Bool = false) async throws {
-    latestSendEvidence = FBSimulatorHIDSendEvidence(messageType: messageType,
+  func send(_ message: [String: RemoteXPCValue], ownedRelease: Bool = false) async throws {
+    latestSendEvidence = FBSimulatorHIDSendEvidence(messageType: message["messageType"]?.stringValue ?? "",
       startedUptime: ProcessInfo.processInfo.systemUptime)
-    var phase = "encode"
+    var phase = "hostEnqueue"
     do {
-      let object = try encode(messageType: messageType, payload: payload)
-      phase = "hostEnqueue"
+      let object = RemoteXPCValue.dictionary(message).xpcObject
       try await enqueueGate.perform(ownedRelease: ownedRelease) { connection.send(object, completion: $0) }
       latestSendEvidence?.hostEnqueueCompletedUptime = ProcessInfo.processInfo.systemUptime
       phase = "guestBarrier"

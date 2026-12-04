@@ -1,4 +1,4 @@
-import AXeCore
+import FBSimulatorControl
 import Foundation
 
 /// A raw snapshot of the display in use plus the point geometry AXe derives from it: the one built-in
@@ -23,7 +23,7 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     private let currentOrientation: String
     /// The reported non-flat device orientation, recorded only on panels whose native orientation is not `rot0`.
     private let sensorOrientation: String?
-    private let orientation: OrientationCoordinateMath.Orientation
+    private let orientation: FBSimulatorHIDDisplayRotation
     /// The display's ID, which the native display stream requests; nil when the reply omits it.
     let displayID: Int64?
     /// The digitizer `target`: the active display's ID on a device with several built-in displays (an
@@ -36,7 +36,7 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     /// one: an iPhone Duo's inner screen, the only one that shows two apps side by side.
     let isSecondaryBuiltIn: Bool
     /// The interface orientation a tree read chose when the display and the device orientation disagreed.
-    private var settledOrientation: OrientationCoordinateMath.Orientation?
+    private var settledOrientation: FBSimulatorHIDDisplayRotation?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.modeWidth == rhs.modeWidth && lhs.modeHeight == rhs.modeHeight && lhs.scale == rhs.scale
@@ -48,11 +48,21 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     }
 
     var width: Double {
-        get throws { try resolvedOrientation().isLandscape ? portraitHeight : portraitWidth }
+        get throws { try context.logicalSize.width }
     }
 
     var height: Double {
-        get throws { try resolvedOrientation().isLandscape ? portraitWidth : portraitHeight }
+        get throws { try context.logicalSize.height }
+    }
+
+    /// The display as the digitizer takes it, as a simulator's is: the panel in its native
+    /// orientation, turned by the interface.
+    var context: FBSimulatorHIDDisplayContext {
+        get throws {
+            try FBSimulatorHIDDisplayContext(hidTarget: hidTarget,
+                nativePixelSize: CGSize(width: portraitWidth * scale, height: portraitHeight * scale),
+                scale: scale, rotation: resolvedOrientation())
+        }
     }
 
     private var swapsAxes: Bool { nativeOrientation == "rot90" || nativeOrientation == "rot270" }
@@ -109,7 +119,7 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
         self.scale = scale
         nativeOrientation = native
         currentOrientation = current
-        orientation = Self.interfaceOrientation[(currentDegrees + nativeDegrees) % 360] ?? .portrait
+        orientation = FBSimulatorHIDDisplayRotation(rawValue: (currentDegrees + nativeDegrees) % 360) ?? .rot0
         sensorOrientation = native == "rot0" ? nil
             : output?["orientation"]?.dictionaryValue?["currentDeviceNonFlatOrientation"]?.stringValue ?? Self.missingSensor
     }
@@ -120,7 +130,7 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
         guard let settledOrientation, let native = Self.displayDegrees[nativeOrientation] else {
             return Self.displayDegrees[currentOrientation] ?? 0
         }
-        return (Self.degrees(settledOrientation) - native + 360) % 360
+        return (settledOrientation.rawValue - native + 360) % 360
     }
 
     /// True when the display and the device orientation disagree and no tree read has settled which is right.
@@ -151,9 +161,9 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
         let landscape = first.width > first.height
         guard screen.allSatisfy({ ($0.width > $0.height) == landscape }) else { return nil }
         var settled = self
-        if reported.isLandscape == landscape, orientation.isLandscape != landscape {
+        if Self.isLandscape(reported) == landscape, Self.isLandscape(orientation) != landscape {
             settled.settledOrientation = reported
-        } else if orientation.isLandscape == landscape, reported.isLandscape != landscape {
+        } else if Self.isLandscape(orientation) == landscape, Self.isLandscape(reported) != landscape {
             settled.settledOrientation = orientation
         } else {
             return nil
@@ -166,7 +176,7 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
 
     /// Clockwise degrees the interface is turned from the device's portrait.
     var interfaceDegrees: Int {
-        get throws { Self.degrees(try resolvedOrientation()) }
+        get throws { try resolvedOrientation().rawValue }
     }
 
     /// The ID a live point lookup names: the display's own, or the digitizer target when the reply
@@ -180,25 +190,27 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
         Self.deviceOrientation[deviceOrientation] == orientation
     }
 
-    func normalized(_ point: CGPoint) throws -> RemoteXPCValue {
-        let orientation = try resolvedOrientation()
-        let width = try width, height = try height
-        let x = Double(point.x)
-        let y = Double(point.y)
-        guard x.isFinite, y.isFinite, x >= 0, y >= 0, x < width, y < height else {
+    /// A point of the current interface as the digitizer's 0 to 1 coordinates of the panel. A device
+    /// takes no point on the display's far edges.
+    func normalized(_ point: CGPoint) throws -> CGPoint {
+        let context = try context
+        let size = context.logicalSize
+        guard point.x < size.width, point.y < size.height, let unit = try? context.normalizedPoint(from: point) else {
             throw CLIOutputFailure(code: "pointOutsideDisplay",
-                message: "Touch points must lie inside the \(width) × \(height) point device display.")
+                message: "Touch points must lie inside the \(size.width) × \(size.height) point device display.")
         }
-        let portrait = OrientationCoordinateMath.translateToPhysical(x: x, y: y, orientation: orientation,
-            portraitWidth: portraitWidth, portraitHeight: portraitHeight)
-        return .dictionary(["x": .double(portrait.x / portraitWidth), "y": .double(portrait.y / portraitHeight)])
+        return unit
     }
 
     /// A point of the current interface in the display's own upright points, which a device hit test takes.
     func nativePoint(_ point: CGPoint) throws -> CGPoint {
-        let native = OrientationCoordinateMath.translateToPhysical(x: Double(point.x), y: Double(point.y),
-            orientation: try resolvedOrientation(), portraitWidth: portraitWidth, portraitHeight: portraitHeight)
-        return CGPoint(x: native.x, y: native.y)
+        let (x, y) = (Double(point.x), Double(point.y))
+        switch try resolvedOrientation() {
+        case .rot0: return CGPoint(x: x, y: y)
+        case .rot180: return CGPoint(x: portraitWidth - x, y: portraitHeight - y)
+        case .rot90: return CGPoint(x: y, y: portraitHeight - x)
+        case .rot270: return CGPoint(x: portraitWidth - y, y: x)
+        }
     }
 
     /// A frame in the display's own upright points, as SpringBoard reports its own elements, in the
@@ -207,10 +219,10 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
         let orientation = try resolvedOrientation()
         func interface(_ x: Double, _ y: Double) -> CGPoint {
             switch orientation {
-            case .portrait: CGPoint(x: x, y: y)
-            case .portraitUpsideDown: CGPoint(x: portraitWidth - x, y: portraitHeight - y)
-            case .landscape: CGPoint(x: portraitHeight - y, y: x)
-            case .landscapeFlipped: CGPoint(x: y, y: portraitWidth - x)
+            case .rot0: CGPoint(x: x, y: y)
+            case .rot180: CGPoint(x: portraitWidth - x, y: portraitHeight - y)
+            case .rot90: CGPoint(x: portraitHeight - y, y: x)
+            case .rot270: CGPoint(x: y, y: portraitWidth - x)
             }
         }
         let first = interface(Double(rect.minX), Double(rect.minY))
@@ -219,32 +231,12 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
                       width: abs(first.x - second.x), height: abs(first.y - second.y))
     }
 
-    /// The digitizer's number for an edge of the interface. The digitizer numbers the panel's own edges,
-    /// whichever way the interface is turned: left 1, bottom 3, right 4, and 0 for the top, which is also
-    /// "no edge". Left, bottom and top were measured on an iPhone and an iPad; the panel's right edge
-    /// was measured as the bottom of the interface on an iPhone Duo's inner screen in landscape, first
-    /// on the simulator and on 2 December 2026 on the device, where a stroke from it went home. The
-    /// other three places the panel's right edge can be are filled in from that, and are not measured.
-    func wireEdge(_ edge: PhysicalTouchEdge) throws -> UInt64 {
-        switch (try resolvedOrientation(), edge) {
-        case (_, .none), (.portrait, .top), (.portraitUpsideDown, .bottom), (.landscapeFlipped, .left),
-             (.landscape, .right):
-            return 0
-        case (.portrait, .left), (.landscape, .top), (.landscapeFlipped, .bottom), (.portraitUpsideDown, .right):
-            return 1
-        case (.portrait, .bottom), (.landscape, .left), (.portraitUpsideDown, .top), (.landscapeFlipped, .right):
-            return 3
-        case (.landscape, .bottom), (.portrait, .right), (.portraitUpsideDown, .left), (.landscapeFlipped, .top):
-            return 4
-        }
-    }
-
     /// Refuses commands that need the interface orientation when the display state is not trustworthy.
     func requireResolvedOrientation() throws {
         _ = try resolvedOrientation()
     }
 
-    private func resolvedOrientation() throws -> OrientationCoordinateMath.Orientation {
+    private func resolvedOrientation() throws -> FBSimulatorHIDDisplayRotation {
         if let settledOrientation { return settledOrientation }
         if sensorOrientation == Self.missingSensor {
             throw CLIOutputFailure(code: "displayOrientationMismatch",
@@ -264,21 +256,12 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     /// Recorded when the reply has no orientation field. A reported value such as `unknown` (flat since
     /// boot) is kept and accepted; only a missing field refuses, because the check cannot run at all.
     private static let missingSensor = "<missing>"
-    private static func degrees(_ orientation: OrientationCoordinateMath.Orientation) -> Int {
-        switch orientation {
-        case .portrait: 0
-        case .landscape: 90
-        case .portraitUpsideDown: 180
-        case .landscapeFlipped: 270
-        }
+    private static func isLandscape(_ rotation: FBSimulatorHIDDisplayRotation) -> Bool {
+        rotation == .rot90 || rotation == .rot270
     }
     private static let displayDegrees = ["rot0": 0, "rot90": 90, "rot180": 180, "rot270": 270]
-    private static let interfaceOrientation: [Int: OrientationCoordinateMath.Orientation] = [
-        0: .portrait, 90: .landscape, 180: .portraitUpsideDown, 270: .landscapeFlipped,
-    ]
     /// Device orientation names as CoreDevice reports them, mapped to the matching interface orientation.
-    private static let deviceOrientation: [String: OrientationCoordinateMath.Orientation] = [
-        "portrait": .portrait, "landscapeRight": .landscape,
-        "portraitUpsideDown": .portraitUpsideDown, "landscapeLeft": .landscapeFlipped,
+    private static let deviceOrientation: [String: FBSimulatorHIDDisplayRotation] = [
+        "portrait": .rot0, "landscapeRight": .rot90, "portraitUpsideDown": .rot180, "landscapeLeft": .rot270,
     ]
 }

@@ -66,7 +66,7 @@ public enum FBSimulatorHIDDeviceOrientation: Int32, Sendable, CaseIterable {
 }
 
 /// Guest CADisplay currentOrientation, independent of requested device orientation.
-public enum FBSimulatorHIDDisplayRotation: Int, Sendable, CaseIterable {
+public enum FBSimulatorHIDDisplayRotation: Int, Codable, Sendable, CaseIterable {
   case rot0 = 0
   case rot90 = 90
   case rot180 = 180

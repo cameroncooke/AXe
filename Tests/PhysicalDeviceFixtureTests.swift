@@ -323,11 +323,7 @@ struct PhysicalDeviceDisplayTests {
             mode: (1320, 2868), scale: 3, sensor: sensor))
     }
 
-    private static func point(_ value: RemoteXPCValue) -> (Double, Double)? {
-        guard case let .dictionary(values) = value, case let .double(x)? = values["x"],
-              case let .double(y)? = values["y"] else { return nil }
-        return (x, y)
-    }
+    private static func point(_ value: CGPoint) -> (Double, Double)? { (Double(value.x), Double(value.y)) }
 
     private static func failureCode(_ body: () throws -> Void) -> String? {
         do { try body(); return nil } catch let failure as CLIOutputFailure { return failure.code } catch { return "other" }

@@ -1,4 +1,5 @@
 import Darwin
+import FBSimulatorControl
 import Foundation
 
 /// One point-to-point RemoteXPC connection. Its caller owns and serializes all I/O.

@@ -568,13 +568,13 @@ struct Gesture: PhysicalDeviceCommand {
     func runOnDevice(_ input: PhysicalDeviceInput) async throws {
         switch gesture {
         case .preset(let preset):
-            let edge: PhysicalTouchEdge
+            let edge: FBSimulatorHIDLogicalEdge?
             switch preset {
             case .swipeFromLeftEdge: edge = .left
             case .swipeFromBottomEdge: edge = .bottom
             case .swipeFromRightEdge: edge = .right
             case .swipeFromTopRightCorner: edge = .top
-            default: edge = .none
+            default: edge = nil
             }
             // The same preset, laid out inside an element's frame instead of the screen, as on a
             // simulator. A device's tree holds an app's accessibility elements and not the views around

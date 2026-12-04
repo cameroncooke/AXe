@@ -1,4 +1,5 @@
 import Darwin
+import FBSimulatorControl
 import Foundation
 
 enum DeviceServiceError: LocalizedError {

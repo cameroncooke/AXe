@@ -1,3 +1,4 @@
+import FBSimulatorControl
 import Foundation
 
 /// Owns the negotiated control connection, UDP receiver and client session identity.
