@@ -55,8 +55,9 @@ struct PlaygroundInputHandoverTests {
             let refused = try await session.command(["touch", "--down", "--up"]
                 + Self.coordinates(start) + session.selectedFlags, allowFailure: true)
             let receipt = try session.rawReceipt(refused.output)
-            let expectedOutcome = isDuoPlaygroundE2EEnabled ? "rejectedBeforeInput" : "failedNoReplay"
-            try #require(refused.exitCode != 0 && receipt.outcome == expectedOutcome
+            // The broker holds the plain DOWN itself on every simulator in the matrix, so it refuses the
+            // selected press before input rather than after failing to take the lease.
+            try #require(refused.exitCode != 0 && receipt.outcome == "rejectedBeforeInput"
                 && receipt.enqueuedEventCount == 0 && receipt.cleanup == "notNeeded"
                 && receipt.error == "busy" && receipt.quarantine == nil)
             try Self.requireSameHeldContact(try session.document.read(), as: held)
