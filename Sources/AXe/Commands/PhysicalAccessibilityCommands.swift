@@ -98,19 +98,7 @@ enum PhysicalAccessibilityCommands {
         }
         try Task.checkCancellation()
         _ = try budget()
-        if fresh.overlapped {
-            // The tree alone cannot say which of two overlapping branches is on top, so the device is
-            // asked what is at the point. Before this the tap was refused: on the Playground's controls
-            // page a button under another branch's frame could not be tapped by ID on a device at all.
-            let roots = try PhysicalAgentTree.roots(json: fresh.json, scrollAreas: false)
-            guard let application = roots.first(where: { $0.pid == fresh.rootPID }),
-                  let node = Self.node(at: fresh.path, in: roots) else { throw ambiguousPoint }
-            let hit = try await input.hit(at: fresh.point, on: fresh.display)
-            guard PhysicalAgentTree.cover(of: node, at: fresh.point, hit: hit, in: application) == .clear else {
-                throw CLIOutputFailure(code: "elementNotHittable",
-                    message: "Another element is at the matched element's tap point on the device.")
-            }
-        }
+        try await requireOnTop(fresh) { try await input.hit(at: $0, on: $1) }
         // A long press, double tap or two-finger tap supplies its own event for the point.
         try await input.send(event?(fresh.point) ?? .press([fresh.point], hold: 0.05), on: fresh.display,
                              admissionDeadline: deadline)
@@ -125,14 +113,8 @@ enum PhysicalAccessibilityCommands {
             do {
                 let snapshot = try await input.readAccessibility(timeout: readBudget)
                 try snapshot.display.requireResolvedOrientation()
-                let signature = ScrollUntilOptions.signature(of: snapshot.roots)
-                do {
-                    let visible = try VisibleTree(snapshot).target(matching: query, elementType: nil) != nil
-                    return .init(visible: visible, signature: signature)
-                } catch let failure as CLIOutputFailure where failure.code == "elementNotHittable" {
-                    // In the tree but not yet fully on screen, or under another control: keep scrolling.
-                    return .init(visible: false, signature: signature)
-                }
+                return .init(visible: try await visible(query, in: snapshot) { try await input.hit(at: $0, on: $1) },
+                             signature: ScrollUntilOptions.signature(of: snapshot.roots))
             } catch let failure as CLIOutputFailure where failure.code == "ambiguousElement" {
                 throw failure
             } catch is CancellationError {
@@ -143,6 +125,36 @@ enum PhysicalAccessibilityCommands {
             }
         }
         throw lastError
+    }
+
+    typealias Hit = (CGPoint, PhysicalDeviceDisplay) async throws -> PhysicalAgentHit?
+
+    /// Whether one visible element that owns its tap point matches the selector, as a tap by selector
+    /// would find it. One in the tree but not yet fully on screen, or under another control, is not.
+    static func visible(_ query: AccessibilityQuery, in snapshot: PhysicalAccessibilitySnapshot,
+                        hit: Hit) async throws -> Bool {
+        do {
+            guard let target = try VisibleTree(snapshot).target(matching: query, elementType: nil) else { return false }
+            try await requireOnTop(target, hit: hit)
+            return true
+        } catch let failure as CLIOutputFailure where failure.code == "elementNotHittable" {
+            return false
+        }
+    }
+
+    /// The tree alone cannot say which of two overlapping branches is on top, so for a target another
+    /// branch's frame also covers, the device is asked what is at the point. Before a tap asked, a button
+    /// under another branch's frame on the Playground's controls page could not be tapped by ID at all.
+    private static func requireOnTop(_ target: Target, hit: Hit) async throws {
+        guard target.overlapped else { return }
+        let roots = try PhysicalAgentTree.roots(json: target.json, scrollAreas: false)
+        guard let application = roots.first(where: { $0.pid == target.rootPID }),
+              let node = node(at: target.path, in: roots) else { throw ambiguousPoint }
+        let found = try await hit(target.point, target.display)
+        guard PhysicalAgentTree.cover(of: node, at: target.point, hit: found, in: application) == .clear else {
+            throw CLIOutputFailure(code: "elementNotHittable",
+                message: "Another element is at the matched element's tap point on the device.")
+        }
     }
 
     private static func node(at path: [Int], in roots: [FBSimulatorAXNode]) -> FBSimulatorAXNode? {

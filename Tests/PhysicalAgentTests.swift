@@ -5,6 +5,36 @@ import Testing
 
 /// Agent mode on a physical device: the pure parts. The tree shapes follow reads of the AXe Playground
 /// on an iPhone Duo (iOS 27.3) on 2 December 2026; process numbers and names are invented.
+@Suite("Physical scroll-until visibility")
+struct PhysicalScrollUntilVisibilityTests {
+    /// A row whose centre a toolbar of the same app also covers, in another branch of the tree.
+    static let tree = #"""
+    [{"type":"Application","AXLabel":"Playground","pid":101,"frame":{"x":0,"y":0,"width":669,"height":951},"children":[
+       {"type":"Group","pid":101,"frame":{"x":0,"y":0,"width":669,"height":951},"children":[
+          {"type":"Button","AXUniqueId":"row.target","AXLabel":"Target row","pid":101,"enabled":true,
+           "frame":{"x":20,"y":880,"width":600,"height":44},"children":[]}]},
+       {"type":"Group","AXUniqueId":"toolbar","pid":101,"frame":{"x":0,"y":860,"width":669,"height":91},"children":[]}]}]
+    """#
+
+    static func visible(hit: PhysicalAgentHit?) async throws -> Bool {
+        let json = Data(tree.utf8)
+        let snapshot = PhysicalAccessibilitySnapshot(json: json,
+            roots: try JSONDecoder().decode([AccessibilityElement].self, from: json),
+            display: try PhysicalAgentTreeTests.display(current: "rot0", id: 2, secondary: true))
+        return try await PhysicalAccessibilityCommands.visible(.id("row.target"), in: snapshot) { _, _ in hit }
+    }
+
+    @Test("A row under another branch's toolbar is not visible until the device finds the row at its centre")
+    func overlappedTarget() async throws {
+        #expect(try await Self.visible(hit: PhysicalAgentHit(pid: 101, identifier: "toolbar",
+            frame: CGRect(x: 0, y: 860, width: 669, height: 91))) == false)
+        #expect(try await Self.visible(hit: PhysicalAgentHit(pid: 101, identifier: "row.target",
+            frame: CGRect(x: 20, y: 880, width: 600, height: 44))))
+        #expect(try await Self.visible(hit: PhysicalAgentHit(pid: 202, identifier: nil,
+            frame: CGRect(x: 0, y: 0, width: 669, height: 951))) == false)
+    }
+}
+
 @Suite("Physical agent tree")
 struct PhysicalAgentTreeTests {
     static let tree = #"""
