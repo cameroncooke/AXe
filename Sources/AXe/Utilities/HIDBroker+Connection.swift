@@ -376,9 +376,12 @@ extension HIDBroker {
         return data
     }
 
-    /// The greeting a simulator's input service sends each client.
-    static func writeHello(version: Int, udid: String, failure: Failure? = nil, to descriptor: Int32) throws {
-        try writeAll(frame(Hello(version: version, workerPID: getpid(), build: BuildIdentity.current(), udid: udid,
+    /// The greeting a simulator's input service sends each client. `build` is read once, when the
+    /// service starts: an upgrade can replace the executable under a running service, and reading it
+    /// again for a later client then fails, which closed that client with no reply.
+    static func writeHello(version: Int, udid: String, build: BuildIdentity, failure: Failure? = nil,
+                           to descriptor: Int32) throws {
+        try writeAll(frame(Hello(version: version, workerPID: getpid(), build: build, udid: udid,
                                  failure: failure)), to: descriptor)
     }
 

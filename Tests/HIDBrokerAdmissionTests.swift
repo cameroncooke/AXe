@@ -19,10 +19,11 @@ struct HIDBrokerAdmissionTests {
                     connections += 1
                     let pair = try socketPair()
                     peers.append(pair.1)
-                    try HIDBroker.writeHello(version: HIDBroker.protocolVersion, udid: "test", failure: .busy, to: pair.1)
+                    try HIDBroker.writeHello(version: SelectedHIDRequest.version, udid: "test",
+                        build: .current(), failure: .busy, to: pair.1)
                     return pair.0
                 }, spawner: { _ in spawns += 1 }, sleeper: { _ in sleeps += 1 },
-                expectedVersion: HIDBroker.protocolVersion)
+                expectedVersion: SelectedHIDRequest.version)
             Darwin.close(unexpected)
             Issue.record("A busy client must not receive an admitted descriptor.")
         } catch let error as HIDBrokerAdmissionFailure {
@@ -50,18 +51,18 @@ struct HIDBrokerAdmissionTests {
                 connections += 1
                 let pair = try socketPair()
                 peers.append(pair.1)
-                try HIDBroker.writeHello(version: HIDBroker.protocolVersion, udid: "test",
-                    failure: connections > 1 ? nil : .stopping, to: pair.1)
+                try HIDBroker.writeHello(version: SelectedHIDRequest.version, udid: "test",
+                    build: .current(), failure: connections > 1 ? nil : .stopping, to: pair.1)
                 return pair.0
             }, spawner: { _ in spawns += 1 }, sleeper: { _ in sleeps += 1 },
-            expectedVersion: HIDBroker.protocolVersion)
+            expectedVersion: SelectedHIDRequest.version)
         Darwin.close(descriptor)
         #expect(connections == 2 && spawns == 0 && sleeps == 0)
     }
 
     private func endpointPath() throws -> String {
         try HIDBroker.endpointPath(simulatorUDID: UUID().uuidString,
-            developerDirectory: FileManager.default.temporaryDirectory.path)
+            developerDirectory: FileManager.default.temporaryDirectory.path, version: SelectedHIDRequest.version)
     }
 
     private func socketPair() throws -> (Int32, Int32) {

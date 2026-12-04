@@ -176,7 +176,7 @@ struct SelectedAXRetirementReadinessTests {
                 guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw HIDBroker.posixError("fixture socketpair") }
                 try HIDBroker.configureSocketTimeouts(pair[1], readMilliseconds: 100, writeMilliseconds: 100)
                 try HIDBroker.writeHello(version: SelectedHIDRequest.version, udid: "test",
-                    failure: oldAlive ? .stopping : nil, to: pair[1])
+                    build: .current(), failure: oldAlive ? .stopping : nil, to: pair[1])
                 if oldAlive { oldPeers.append(pair[1]) } else { replacementPeer = pair[1] }
                 return pair[0]
             }, spawner: { _ in

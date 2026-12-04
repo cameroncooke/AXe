@@ -188,6 +188,8 @@ enum SelectedHIDBroker {
     @MainActor
     static func serve(simulatorUDID: String, logger: AxeLogger) async throws {
         let endpoint = try endpoint(simulatorUDID: simulatorUDID)
+        // Read once: every client's greeting carries the build this service started from.
+        let build = try HIDBroker.BuildIdentity.current()
         let lifetime = try HIDBroker.acquireLifetimeLock(endpoint: endpoint)
         defer { _ = flock(lifetime, LOCK_UN); Darwin.close(lifetime) }
         let listener = try HIDBroker.makeListener(at: endpoint)
@@ -209,7 +211,7 @@ enum SelectedHIDBroker {
                     try? await offMain {
                         try configureClient(client)
                         try HIDBroker.writeHello(version: SelectedHIDRequest.version, udid: simulatorUDID,
-                            failure: .busy, to: client)
+                            build: build, failure: .busy, to: client)
                     }
                     Darwin.close(client)
                     continue
@@ -223,7 +225,7 @@ enum SelectedHIDBroker {
                         let request = try await offMain {
                             try configureClient(client)
                             try HIDBroker.writeHello(version: SelectedHIDRequest.version, udid: simulatorUDID,
-                                failure: ready ? nil : .stopping, to: client)
+                                build: build, failure: ready ? nil : .stopping, to: client)
                             guard ready else { throw SelectedHIDFailure.busy }
                             return try readRequest(from: client)
                         }
