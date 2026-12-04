@@ -60,20 +60,6 @@ struct HIDBrokerAdmissionTests {
         #expect(connections == 2 && spawns == 0 && sleeps == 0)
     }
 
-    @Test("Only the active reservation can release admission")
-    func reservationOwnership() throws {
-        let admission = HIDBrokerRequestAdmission()
-        let first = try #require(admission.reserve())
-        #expect(admission.reserve() == nil)
-        admission.release(first)
-        let second = try #require(admission.reserve())
-        #expect(second != first)
-        admission.release(first)
-        #expect(admission.reserve() == nil, "An old request released a newer request.")
-        admission.release(second)
-        #expect(admission.reserve() != nil)
-    }
-
     private func endpointPath() throws -> String {
         try HIDBroker.endpointPath(simulatorUDID: UUID().uuidString,
             developerDirectory: FileManager.default.temporaryDirectory.path)

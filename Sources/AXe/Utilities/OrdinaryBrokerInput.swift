@@ -2,19 +2,13 @@ import Foundation
 import FBControlCore
 import FBSimulatorControl
 
-/// Keep the legacy CLI surface while using the measured input owner on the verified Duo.
+/// Plain simulator input through the broker, the one route for every simulator AXe can take.
 enum OrdinaryBrokerInput {
     static let duoDeviceTypeIdentifier = "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"
 
     /// The measured context for the shared input owner.
     struct Route {
         let context: SelectedHIDContext
-    }
-
-    /// Whether a plain key or button went through the broker, or keeps the direct route.
-    enum PlainBrokerRoute {
-        case sent
-        case direct(FBSimulator)
     }
 
     @MainActor
@@ -39,25 +33,24 @@ enum OrdinaryBrokerInput {
         return true
     }
 
-    /// The measured route binds the built-in display by its UUID. A runtime before iOS 27 names
-    /// that display "PurpleMain" (measured on iOS 26.5 with Xcode 27), so it keeps the existing route.
+    /// iOS 27 and later: the runtime whose `dtuhidd` AXe starts itself and whose strokes can carry a
+    /// system edge. A runtime before iOS 27 names its built-in display "PurpleMain" (measured on iOS 26.5
+    /// with Xcode 27), which the broker binds from the host catalogue instead.
     static func runtimeHasMeasuredRoute(majorVersion: Int) -> Bool {
         majorVersion >= 27
     }
 
-    /// The measured context for the broker, or nil when the broker does not take this simulator's
-    /// plain input (`brokerTakesPlainInput`) and the caller keeps its direct route. The broker's
-    /// retained connection saves a DTUHID device about 0.6 s to open and 0.4 s to drain a connection
-    /// per command.
+    /// The measured context for the broker. The broker's retained connection saves a DTUHID device
+    /// about 0.6 s to open and 0.4 s to drain a connection per command.
     @MainActor
     static func captureRoute(
         simulatorUDID: String,
         preDelay: Double?,
         logger: AxeLogger
-    ) async throws -> Route? {
+    ) async throws -> Route {
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
         await startDTUHIDIfNeeded(for: simulator, logger: logger)
-        guard try brokerTakesPlainInput(on: simulator) else { return nil }
+        try requirePlainInput(on: simulator)
         try await wait(preDelay)
         let discovery = try await ActivePanelReader.discoverWithMetadata(for: simulator)
         let panel = discovery.readback.snapshot.activePanel.identity
@@ -120,8 +113,7 @@ enum OrdinaryBrokerInput {
     /// display, which the broker binds from the host catalogue as agent mode and the slider do. The
     /// broker's session sends through DTUHID where `dtuhidd` runs or starts, and through Indigo on
     /// Xcode 26 and on iOS 27 before `dtuhidd` runs, the first seconds after a boot; it checks the
-    /// display before every event. A profile without that metadata keeps the direct route, and a
-    /// measured read failure never changes routes.
+    /// display before every event. A measured read failure is an error, not a refusal.
     @MainActor
     static func brokerTakesPlainInput(on simulator: FBSimulator) throws -> Bool {
         if isDuo(simulator) {
@@ -130,6 +122,16 @@ enum OrdinaryBrokerInput {
         }
         guard hasProfileMetadata(simulator) else { return false }
         return try FBSimulatorNativeContextReader.capability(for: simulator).hinge == .unsupported
+    }
+
+    /// Refuses, before any input, a simulator the broker does not take: in practice a device type whose
+    /// profile has no metadata AXe can read. Every device type that ships with Xcode has it.
+    @MainActor
+    static func requirePlainInput(on simulator: FBSimulator) throws {
+        guard try brokerTakesPlainInput(on: simulator) else {
+            throw CLIError(errorDescription: "AXe cannot send input to this simulator: its device type has no profile "
+                + "AXe can read. Use a device type that ships with Xcode. No input was sent.", code: .inputUnavailable)
+        }
     }
 
     /// Whether a stroke can carry an edge on this simulator: the iPhone Duo, or a verified DTUHID
@@ -142,7 +144,8 @@ enum OrdinaryBrokerInput {
         return (try? brokerTakesPlainInput(on: simulator)) == true
     }
 
-    /// Choose the Slider route before input. Older profiles keep their existing raw path.
+    /// Choose the Slider route before input. Nil sends the drag planned from the slider's frame through
+    /// the broker instead: a profile without metadata, or a single-screen slider without a stable ID.
     /// This discovery returns only a display pair; the broker performs full live admission.
     @MainActor
     static func captureSliderDisplay(
@@ -179,46 +182,23 @@ enum OrdinaryBrokerInput {
         logger: AxeLogger,
         verbose: Bool = false
     ) async throws {
-        if let keyboard = try? OrdinaryBrokerKeyboard(event) {
-            var route = PlainBrokerRoute.sent
-            try await SignalScope.cancellingOnSignal {
-                route = try await performPlainThroughBroker(.ordinaryKeyboard(keyboard), simulatorUDID: simulatorUDID,
-                    logger: logger, verbose: verbose)
-            }
-            if case .direct(let simulator) = route {
-                try await HIDInteractor.performHIDEvent(event, for: simulatorUDID, loaded: simulator, logger: logger)
-            }
-            return
-        }
-        guard let context = try await captureRoute(
-            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger
-        )?.context else {
-            try await HIDInteractor.performHIDEvent(event, for: simulatorUDID, logger: logger)
-            return
-        }
-        guard let uuid = UUID(uuidString: context.screenUUID) else {
-            throw SelectedHIDFailure.invalid("Invalid measured display identity")
-        }
-        let request = SelectedHIDRequest(version: SelectedHIDRequest.version, requestID: UUID(),
-            screenID: context.screenID, screenUUID: uuid, operation: .complete, token: nil,
-            payload: .ordinaryKeyboard(try OrdinaryBrokerKeyboard(event)), expectedContext: context)
+        let keyboard = try OrdinaryBrokerKeyboard(event)
         try await SignalScope.cancellingOnSignal {
-            try await send(request, simulatorUDID: simulatorUDID, postDelay: nil, verbose: verbose)
+            try await performPlainThroughBroker(.ordinaryKeyboard(keyboard), simulatorUDID: simulatorUDID,
+                logger: logger, verbose: verbose)
         }
     }
 
-    /// A plain key or hardware button through the broker, which binds the active screen itself, on a
-    /// simulator whose plain input uses the shared owner. The direct DTUHID route opens and drains a
-    /// connection in every command: on iOS 27.3 a key took about 0.27 s and Home about 0.75 s that way,
-    /// against about 0.08 s through the broker. `.direct` means nothing was sent and the caller keeps
-    /// its direct route, with the simulator already read here.
+    /// A plain key or hardware button through the broker, which binds the active screen itself. A
+    /// command that opened and drained its own DTUHID connection took about 0.27 s for a key and 0.75 s
+    /// for Home on iOS 27.3, against about 0.08 s through the broker.
     @MainActor
     static func performPlainThroughBroker(
         _ payload: SelectedHIDRequest.Payload,
         simulatorUDID: String,
         logger: AxeLogger,
         verbose: Bool
-    ) async throws -> PlainBrokerRoute {
+    ) async throws {
         func request() -> SelectedHIDRequest {
             var request = SelectedHIDRequest(version: SelectedHIDRequest.version, requestID: UUID(),
                 screenID: nil, screenUUID: nil, operation: .complete, token: nil, payload: payload)
@@ -240,11 +220,11 @@ enum OrdinaryBrokerInput {
         }
         if let running, !refusedBeforeInput(running) {
             try finish(running)
-            return .sent
+            return
         }
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
         await startDTUHIDIfNeeded(for: simulator, logger: logger)
-        guard try brokerTakesPlainInput(on: simulator) else { return .direct(simulator) }
+        try requirePlainInput(on: simulator)
         let response: SelectedHIDResponse
         if case .ordinaryKeyboard = payload {
             response = try await SelectedHIDBroker.sendOrdinaryKeyboard(request(), simulatorUDID: simulatorUDID)
@@ -252,7 +232,6 @@ enum OrdinaryBrokerInput {
             response = try SelectedHIDBroker.send(request(), simulatorUDID: simulatorUDID)
         }
         try finish(response)
-        return .sent
     }
 
     /// Sends a plain command for the broker to bind to the active screen, when a broker is already

@@ -1,5 +1,4 @@
 import ArgumentParser
-import Darwin
 import FBControlCore
 
 struct HIDBrokerCommand: AsyncParsableCommand {
@@ -17,22 +16,11 @@ struct HIDBrokerCommand: AsyncParsableCommand {
     var selected = false
 
     func run() async throws {
-        if selected {
-            let logger = AxeLogger()
-            try await setup(logger: logger)
-            try await performGlobalSetup(logger: logger)
-            try await SelectedHIDBroker.serve(simulatorUDID: simulatorUDID, logger: logger)
-            return
-        }
-        let endpoint = try HIDBroker.endpointPath(simulatorUDID: simulatorUDID)
-        let lifetimeLock = try HIDBroker.acquireLifetimeLock(endpoint: endpoint)
-        defer {
-            _ = flock(lifetimeLock, LOCK_UN)
-            Darwin.close(lifetimeLock)
-        }
+        // The selected broker is AXe's only simulator input service; the raw touch broker is gone.
+        guard selected else { throw ValidationError("hid-broker requires --selected.") }
         let logger = AxeLogger()
         try await setup(logger: logger)
         try await performGlobalSetup(logger: logger)
-        try await HIDBroker.serve(simulatorUDID: simulatorUDID, logger: logger)
+        try await SelectedHIDBroker.serve(simulatorUDID: simulatorUDID, logger: logger)
     }
 }

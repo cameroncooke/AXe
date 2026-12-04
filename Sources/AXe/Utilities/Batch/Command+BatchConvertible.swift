@@ -101,11 +101,9 @@ extension Tap: BatchConvertible {
             throw CLIError(errorDescription: "tap --semantic-press is not a batch step. Run it as its own command.", code: .invalidArguments)
         }
         let resolution: TapResolution
-        let resolvedRoots: [AccessibilityElement]?
 
         if let pointX, let pointY {
             resolution = TapResolution(point: (x: pointX, y: pointY), isSwitchLikeControl: false)
-            resolvedRoots = nil
         } else {
             let query: AccessibilityQuery
             if let elementID {
@@ -125,10 +123,9 @@ extension Tap: BatchConvertible {
                 logger: logger
             )
             resolution = resolved.resolution
-            resolvedRoots = resolved.roots
         }
 
-        let physicalPoint = try await context.inputPoint(resolution.point, roots: resolvedRoots, logger: logger)
+        let physicalPoint = try await context.inputPoint(resolution.point, logger: logger)
 
         let style = resolvedTapStyle(for: resolution, context: context)
         switch style {
@@ -182,16 +179,12 @@ extension Gesture: BatchConvertible {
 extension Draw: BatchConvertible {
     var batchInputMode: SimulatorInputMode { selectedInput.mode }
 
-    /// One composite for the whole stroke, between its delays. A Duo batch owns the measured display.
+    /// One composite for the whole stroke, between its delays, inside the screen the batch measured.
     func toBatchPrimitives(context: BatchContext, logger: AxeLogger) async throws -> [BatchPrimitive] {
-        let stroke: [CGPoint]
-        if let size = context.duoLogicalSize, context.duoOwner != nil {
+        if let size = context.duoLogicalSize {
             try TouchStroke.requireInside(strokePoints, width: size.width, height: size.height)
-            stroke = strokePoints
-        } else {
-            stroke = try await Self.directPoints(strokePoints, simulatorUDID: context.simulatorUDID, logger: logger)
         }
-        return [.hostSleep(preDelay ?? 0), .hidBarrier(directEvent(through: stroke)), .hostSleep(postDelay ?? 0)]
+        return [.hostSleep(preDelay ?? 0), .hidBarrier(directEvent(through: strokePoints)), .hostSleep(postDelay ?? 0)]
     }
 }
 
@@ -210,25 +203,19 @@ extension Touch: BatchConvertible {
 
         if touchDown && touchUp {
             return Self.pressPrimitives(down: touchDownEvent, up: touchUpEvent,
-                hold: delay ?? TapTiming.defaultHoldDuration, duo: context.duoOwner != nil)
+                hold: delay ?? TapTiming.defaultHoldDuration)
         }
 
         if touchDown {
             return [.hidMergeable(touchDownEvent)]
         }
 
-        if context.duoOwner != nil { return [.duoTouchUp(point: physicalPoint)] }
-        return [.hidMergeable(touchUpEvent)]
+        return [.duoTouchUp(point: physicalPoint)]
     }
 
-    /// A complete press. The Duo owner keeps its connection across the parts and times the hold
-    /// itself. The legacy session waits after every event it sends, 380 ms on DTUHID, so its press
-    /// is one event and that wait follows the UP: with the DOWN sent on its own it sat inside the
-    /// hold, and a 0.1 s press lasted about 0.53 s (#108).
-    static func pressPrimitives(down: FBSimulatorHIDEvent, up: FBSimulatorHIDEvent, hold: Double,
-                                duo: Bool) -> [BatchPrimitive] {
-        guard !duo else { return [.hidBarrier(down), .hostSleep(hold), .hidBarrier(up)] }
-        return [.hidBarrier(.composite([down] + (hold > 0 ? [.delay(hold)] : []) + [up]))]
+    /// A complete press. The batch's owner keeps its connection across the parts and times the hold itself.
+    static func pressPrimitives(down: FBSimulatorHIDEvent, up: FBSimulatorHIDEvent, hold: Double) -> [BatchPrimitive] {
+        [.hidBarrier(down), .hostSleep(hold), .hidBarrier(up)]
     }
 }
 

@@ -76,19 +76,13 @@ final class BatchContext {
         catch { cachedRoots = nil; throw error }
     }
 
-    func inputPoint(_ point: (x: Double, y: Double), roots: [AccessibilityElement]? = nil,
-                    logger: AxeLogger) async throws -> (x: Double, y: Double) {
-        if duoOwner != nil { return point }
-        if let roots {
-            return try await OrientationAwareCoordinates.translate(point: point, roots: roots,
-                for: simulatorUDID, logger: logger)
-        }
-        return try await OrientationAwareCoordinates.translate(point: point, for: simulatorUDID, logger: logger)
+    /// The batch's input takes screen points: the input service turns them for the screen it binds.
+    func inputPoint(_ point: (x: Double, y: Double), logger: AxeLogger) async throws -> (x: Double, y: Double) {
+        point
     }
 
     func inputPoints(_ points: [(x: Double, y: Double)], logger: AxeLogger) async throws -> [(x: Double, y: Double)] {
-        if duoOwner != nil { return points }
-        return try await OrientationAwareCoordinates.translateBatch(points: points, for: simulatorUDID, logger: logger)
+        points
     }
 
     func validateSwipeAllocation(from start: (x: Double, y: Double), to end: (x: Double, y: Double),

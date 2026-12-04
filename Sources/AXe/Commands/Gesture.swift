@@ -678,15 +678,13 @@ struct Gesture: PhysicalDeviceCommand {
             return
         }
 
-        // Duo and verified DTUHID devices use the broker's retained input connection.
-        let route = try await OrdinaryBrokerInput.captureRoute(
+        // The broker's retained input connection.
+        let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
-        )
-        let context = route?.context
+        ).context
 
         // Explicit overrides win; omitted dimensions use the display the route already measured.
-        // A route without a measured context (older rigid input) keeps 390×844.
-        var swipe = try legacySwipe(preset, measured: context.map { ($0.logicalWidth, $0.logicalHeight) })
+        var swipe = try legacySwipe(preset, measured: (context.logicalWidth, context.logicalHeight))
         if let insideQuery {
             // The same preset, laid out inside the element's frame instead of the screen.
             let match = try await AccessibilityPoller.resolveElementWithPolling(query: insideQuery,
@@ -711,32 +709,20 @@ struct Gesture: PhysicalDeviceCommand {
                 try await ScrollUntilOptions.observe(query, simulatorUDID: simulatorUDID, logger: logger)
             }) {
                 // Each step ends at rest; see `Swipe.restingPath`.
-                if let context {
-                    let path = SelectedHIDPath(kind: .swipe, startX: swipe.startX, startY: swipe.startY,
-                        endX: swipe.endX, endY: swipe.endY, duration: swipe.duration, delta: swipe.delta,
-                        endsAtRest: true, generator: .ordinary)
-                    try await OrdinaryBrokerInput.perform(path: path, context: context,
-                        simulatorUDID: simulatorUDID, postDelay: nil, logger: logger, verbose: false)
-                } else {
-                    try await HIDInteractor.performHIDEvent(swipe.event(preDelay: nil, postDelay: nil, endsAtRest: true),
-                        for: simulatorUDID, logger: logger)
-                }
+                let path = SelectedHIDPath(kind: .swipe, startX: swipe.startX, startY: swipe.startY,
+                    endX: swipe.endX, endY: swipe.endY, duration: swipe.duration, delta: swipe.delta,
+                    endsAtRest: true, generator: .ordinary)
+                try await OrdinaryBrokerInput.perform(path: path, context: context,
+                    simulatorUDID: simulatorUDID, postDelay: nil, logger: logger, verbose: false)
             }
             if let postDelay, postDelay > 0 { try await Task.sleep(for: .seconds(postDelay)) }
             return
         }
 
-        if let context {
-            let path = SelectedHIDPath(kind: .swipe, startX: swipe.startX, startY: swipe.startY,
-                endX: swipe.endX, endY: swipe.endY, duration: swipe.duration, delta: swipe.delta, generator: .ordinary)
-            try await OrdinaryBrokerInput.perform(path: path, context: context,
-                simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose)
-            logger.info().log("Gesture completed successfully")
-            return
-        }
-
-        try await HIDInteractor.performHIDEvent(swipe.event(preDelay: preDelay, postDelay: postDelay),
-            for: simulatorUDID, logger: logger)
+        let path = SelectedHIDPath(kind: .swipe, startX: swipe.startX, startY: swipe.startY,
+            endX: swipe.endX, endY: swipe.endY, duration: swipe.duration, delta: swipe.delta, generator: .ordinary)
+        try await OrdinaryBrokerInput.perform(path: path, context: context,
+            simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose)
         logger.info().log("Gesture completed successfully")
     }
 } 

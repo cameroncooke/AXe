@@ -180,63 +180,25 @@ struct Touch: PhysicalDeviceCommand {
             return
         }
 
-        // The broker holds a down until a later command lifts it, on every simulator whose plain input
-        // it takes. Any other simulator keeps the raw broker below, so a held contact has one owner.
-        if let context = try await OrdinaryBrokerInput.captureRoute(
+        // The broker holds a down until a later command lifts it.
+        let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: nil, logger: logger
-        )?.context {
-            if touchDown, touchUp {
-                // One complete contact, as a tap is. The retained-touch payload is for a down that a later
-                // command lifts: it closes the input session when it ends, and the next command then
-                // spent 0.6 to 0.9 s opening another.
-                logger.info().log("Touch down")
-                logger.info().log("Touch up")
-                try await OrdinaryBrokerInput.perform(
-                    contact: OrdinaryBrokerInput.touchPrimitives(x: pointX, y: pointY, hold: delay), context: context,
-                    simulatorUDID: simulatorUDID, postDelay: nil, verbose: selectedOutput.verbose)
-                logger.info().log("Touch events completed successfully")
-                return
-            }
-            let touch = OrdinaryBrokerTouch(x: pointX, y: pointY, down: touchDown, up: touchUp, delay: delay)
-            try await OrdinaryBrokerInput.perform(touch: touch, context: context,
-                simulatorUDID: simulatorUDID, logger: logger, verbose: selectedOutput.verbose)
+        ).context
+        if touchDown, touchUp {
+            // One complete contact, as a tap is. The retained-touch payload is for a down that a later
+            // command lifts: it closes the input session when it ends, and the next command then
+            // spent 0.6 to 0.9 s opening another.
+            logger.info().log("Touch down")
+            logger.info().log("Touch up")
+            try await OrdinaryBrokerInput.perform(
+                contact: OrdinaryBrokerInput.touchPrimitives(x: pointX, y: pointY, hold: delay), context: context,
+                simulatorUDID: simulatorUDID, postDelay: nil, verbose: selectedOutput.verbose)
             logger.info().log("Touch events completed successfully")
             return
         }
-
-        let physicalPoint = try await OrientationAwareCoordinates.translate(
-            point: (x: pointX, y: pointY),
-            for: simulatorUDID,
-            logger: logger
-        )
-
-        var primitives: [HIDBrokerPrimitive] = []
-        if touchDown && touchUp {
-            // Down, the hold and up are separate primitives, so iOS recognizers observe a real hold
-            // for long-press gestures. The broker sends them as one event, so nothing but the hold
-            // comes between the down and the up (#108).
-            let touchDelay = delay ?? TapTiming.defaultHoldDuration
-
-            logger.info().log("Touch down")
-            primitives.append(.touch(.down, x: physicalPoint.x, y: physicalPoint.y))
-
-            if touchDelay > 0 {
-                logger.info().log("Delay: \(touchDelay) seconds")
-                primitives.append(.delay(touchDelay))
-            }
-
-            logger.info().log("Touch up")
-            primitives.append(.touch(.up, x: physicalPoint.x, y: physicalPoint.y))
-        } else if touchDown {
-            logger.info().log("Touch down")
-            primitives.append(.touch(.down, x: physicalPoint.x, y: physicalPoint.y))
-        } else {
-            logger.info().log("Touch up")
-            primitives.append(.touch(.up, x: physicalPoint.x, y: physicalPoint.y))
-        }
-
-        try HIDBroker.sendTouchPrimitives(primitives, simulatorUDID: simulatorUDID)
-        
+        let touch = OrdinaryBrokerTouch(x: pointX, y: pointY, down: touchDown, up: touchUp, delay: delay)
+        try await OrdinaryBrokerInput.perform(touch: touch, context: context,
+            simulatorUDID: simulatorUDID, logger: logger, verbose: selectedOutput.verbose)
         logger.info().log("Touch events completed successfully")
     }
 } 

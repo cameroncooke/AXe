@@ -166,43 +166,12 @@ struct Drag: PhysicalDeviceCommand {
             return
         }
 
-        // Duo and verified DTUHID devices use the broker's retained input connection.
-        if let context = try await OrdinaryBrokerInput.captureRoute(
+        // The broker's retained input connection.
+        let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
-        )?.context {
-            try await OrdinaryBrokerInput.perform(path: path, context: context,
-                simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose)
-            logger.info().log("Low-level drag completed successfully")
-            return
-        }
-
-        if let preDelay, preDelay > 0 {
-            logger.info().log("Pre-delay: \(preDelay)s")
-            try await Task.sleep(for: .seconds(preDelay))
-        }
-
-        let physicalPoints = try await OrientationAwareCoordinates.translateBatch(
-            points: [(x: startX, y: startY), (x: endX, y: endY)],
-            for: simulatorUDID,
-            logger: logger
-        )
-
-        try await HIDInteractor.performCompositeDrag(
-            from: physicalPoints[0],
-            to: physicalPoints[1],
-            duration: duration,
-            steps: steps,
-            initialHold: hold ?? Self.initialHold,
-            finalHold: Self.finalHold,
-            for: simulatorUDID,
-            logger: logger
-        )
-
-        if let postDelay, postDelay > 0 {
-            logger.info().log("Post-delay: \(postDelay)s")
-            try await Task.sleep(for: .seconds(postDelay))
-        }
-
+        ).context
+        try await OrdinaryBrokerInput.perform(path: path, context: context,
+            simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose)
         logger.info().log("Low-level drag completed successfully")
     }
 }

@@ -166,10 +166,8 @@ struct Button: PhysicalDeviceCommand {
             logger.info().log("Duration: \(duration) seconds")
         }
 
-        if case .direct(let simulator) = try await OrdinaryBrokerInput.performPlainThroughBroker(
-            .button(selectedButtonPayload), simulatorUDID: simulatorUDID, logger: logger, verbose: selectedOutput.verbose) {
-            try await HIDInteractor.performHIDEvent(hidEvent, for: simulatorUDID, loaded: simulator, logger: logger)
-        }
+        try await OrdinaryBrokerInput.performPlainThroughBroker(
+            .button(selectedButtonPayload), simulatorUDID: simulatorUDID, logger: logger, verbose: selectedOutput.verbose)
         logger.info().log("\(buttonType.description) press completed successfully")
     }
 } 

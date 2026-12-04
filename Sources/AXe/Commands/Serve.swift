@@ -65,9 +65,6 @@ struct Serve: AsyncParsableCommand {
                 reply = ServeProtocol.refusal(command: command, message: message)
             case .command(let arguments):
                 let result = await Axe.formattedOutput(for: CLIOutputInvocation(arguments: arguments), format: .json)
-                // A one-off command closes its direct input connection when it exits. Close it here
-                // too, so no connection outlives its command or a simulator reboot.
-                HIDInteractor.discardConnection(for: simulatorUDID)
                 try Self.write(result.bytes)
                 // An interrupted command ends serve, as it ends a one-off command.
                 if result.exitCode > 128 { Darwin.exit(result.exitCode) }

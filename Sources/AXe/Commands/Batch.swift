@@ -175,39 +175,23 @@ struct Batch: AsyncParsableCommand {
         try SelectedBatchRunner.writeSummary(steps: lines.count)
     }
 
-    /// On a simulator whose plain input uses the shared owner, the batch's input goes through the
-    /// input service, on the connection it keeps open, as a single command's does. Any other
-    /// simulator keeps a connection of the batch's own.
+    /// The batch's input goes through the input service, on the connection it keeps open, as a single
+    /// command's does.
     @MainActor
     private func runOrdinaryBatch(_ lines: [String], logger: AxeLogger) async throws {
         let measured = try await OrdinaryBrokerInput.captureRoute(
-            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger)?.context
-        func context(owner: (any OrdinaryBatchOwner)?) -> BatchContext {
-            BatchContext(simulatorUDID: simulatorUDID, axCachePolicy: axCachePolicy,
+            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger).context
+        try await SignalScope.cancellingOnSignal {
+            let owner = try await RemoteOrdinaryBatch.open(context: measured,
+                sendsKeys: ConnectionSetUpLog.sendsKeys(lines), simulatorUDID: simulatorUDID, logger: logger)
+            let context = BatchContext(simulatorUDID: simulatorUDID, axCachePolicy: axCachePolicy,
                 typeSubmissionMode: typeSubmissionMode, typeChunkSize: typeChunkSize ?? 200, tapStyle: tapStyle,
                 waitTimeout: waitTimeout, pollInterval: pollInterval ?? 0.25, duoOwner: owner,
-                duoLogicalSize: measured.map { ($0.logicalWidth, $0.logicalHeight) })
-        }
-
-        if let measured {
-            try await SignalScope.cancellingOnSignal {
-                let owner = try await RemoteOrdinaryBatch.open(context: measured,
-                    sendsKeys: ConnectionSetUpLog.sendsKeys(lines), simulatorUDID: simulatorUDID, logger: logger)
-                let runner = BatchPlanRunner(duoOwner: owner, logger: logger)
-                try await owner.run {
-                    try await runSteps(lines, context: context(owner: owner), runner: runner, logger: logger)
-                }
+                duoLogicalSize: (measured.logicalWidth, measured.logicalHeight))
+            let runner = BatchPlanRunner(duoOwner: owner, logger: logger)
+            try await owner.run {
+                try await runSteps(lines, context: context, runner: runner, logger: logger)
             }
-            return
-        }
-        // The batch's own connection reads its set-up from the log; see `ConnectionSetUpLog`.
-        let setUpLog = ConnectionSetUpLog.start()
-        defer { setUpLog.stop() }
-        let session = try await HIDInteractor.makeSession(for: simulatorUDID, logger: logger, setUpLog: setUpLog)
-        let runner = BatchPlanRunner(session: session, logger: logger)
-        let batch = context(owner: nil)
-        try await runner.finishing {
-            try await runSteps(lines, context: batch, runner: runner, logger: logger)
         }
     }
 

@@ -513,11 +513,11 @@ struct Tap: PhysicalDeviceCommand {
             }
         }
 
-        // Verified DTUHID devices use the broker's retained connection, as the Duo does, so
-        // a plain tap neither opens a new guest connection nor waits to drain before exit.
-        let duoContext = try await OrdinaryBrokerInput.captureRoute(
+        // The broker's retained connection, so a plain tap neither opens a new guest connection nor
+        // waits to drain before exit.
+        let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
-        )?.context
+        ).context
         let resolution: TapResolution
         let resolvedDescription: String
 
@@ -550,14 +550,10 @@ struct Tap: PhysicalDeviceCommand {
 
         logger.info().log("Tapping at \(resolvedDescription)")
 
-        if let duoContext {
-            try await OrdinaryBrokerInput.perform(
-                at: resolution.point, style: resolvedTapStyle(for: resolution), context: duoContext,
-                simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose
-            )
-        } else {
-            try await performLegacyTap(resolution: resolution, logger: logger)
-        }
+        try await OrdinaryBrokerInput.perform(
+            at: resolution.point, style: resolvedTapStyle(for: resolution), context: context,
+            simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose
+        )
 
         logger.info().log("Tap completed successfully")
         CLIOutput.message("✓ Tap at \(resolvedDescription) completed successfully")
@@ -595,42 +591,6 @@ struct Tap: PhysicalDeviceCommand {
         if let postDelay, postDelay > 0 { try await Task.sleep(for: .seconds(postDelay)) }
         let kind = touches == 2 ? "Two-finger tap" : count == 2 ? "Double tap" : "Long press"
         CLIOutput.message("✓ \(kind) at (\(point.x), \(point.y)) completed successfully")
-    }
-
-    private func performLegacyTap(resolution: TapResolution, logger: AxeLogger) async throws {
-        let physicalPoint = try await OrientationAwareCoordinates.translate(
-            point: resolution.point,
-            for: simulatorUDID,
-            logger: logger
-        )
-
-        switch resolvedTapStyle(for: resolution) {
-        case .physical:
-            try await HIDInteractor.performPhysicalTap(
-                at: physicalPoint,
-                preDelay: preDelay,
-                postDelay: postDelay,
-                for: simulatorUDID,
-                logger: logger
-            )
-        case .simulator:
-            var events: [FBSimulatorHIDEvent] = []
-            if let preDelay, preDelay > 0 {
-                logger.info().log("Pre-delay: \(preDelay)s")
-                events.append(.delay(preDelay))
-            }
-            events.append(.tapAt(x: physicalPoint.x, y: physicalPoint.y))
-            if let postDelay, postDelay > 0 {
-                logger.info().log("Post-delay: \(postDelay)s")
-                events.append(.delay(postDelay))
-            }
-
-            let finalEvent = events.count == 1 ? events[0] : FBSimulatorHIDEvent.composite(events)
-            try await HIDInteractor.performHIDEvent(finalEvent, for: simulatorUDID, logger: logger)
-        case .automatic:
-            throw CLIError(errorDescription: "Pass --tap-style physical or simulator.", code: .invalidArguments)
-        }
-
     }
 
     private func resolvedTapStyle(for resolution: TapResolution) -> TapStyle {

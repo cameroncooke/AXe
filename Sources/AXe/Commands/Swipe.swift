@@ -224,52 +224,27 @@ struct Swipe: PhysicalDeviceCommand {
             return
         }
 
-        // Duo and verified DTUHID devices use the broker's retained input connection.
-        if let context = try await OrdinaryBrokerInput.captureRoute(
+        // The broker's retained input connection.
+        let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
-        )?.context {
-            if let query = until.query {
-                // The same swipe, ending at rest, repeated until the element is on screen or the content stops moving.
-                var path = path
-                path.endsAtRest = true
-                try await until.run(query, observe: {
-                    try await ScrollUntilOptions.observe(query, simulatorUDID: simulatorUDID, logger: logger)
-                }) {
-                    try await OrdinaryBrokerInput.perform(path: path, context: context,
-                        simulatorUDID: simulatorUDID, postDelay: nil, logger: logger, verbose: false)
-                }
-                if let postDelay, postDelay > 0 { try await Task.sleep(for: .seconds(postDelay)) }
-                return
-            }
-            try await OrdinaryBrokerInput.perform(path: path, context: context,
-                simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose)
-        } else if let query = until.query {
+        ).context
+        if let query = until.query {
+            // The same swipe, ending at rest, repeated until the element is on screen or the content stops moving.
+            var path = path
+            path.endsAtRest = true
             try await until.run(query, observe: {
                 try await ScrollUntilOptions.observe(query, simulatorUDID: simulatorUDID, logger: logger)
             }) {
-                try await performLegacySwipe(startX: startX, startY: startY, endX: endX, endY: endY,
-                    swipeDuration: swipeDuration, swipeDelta: swipeDelta, endsAtRest: true, logger: logger)
+                try await OrdinaryBrokerInput.perform(path: path, context: context,
+                    simulatorUDID: simulatorUDID, postDelay: nil, logger: logger, verbose: false)
             }
-        } else {
-            try await performLegacySwipe(startX: startX, startY: startY, endX: endX, endY: endY,
-                swipeDuration: swipeDuration, swipeDelta: swipeDelta, logger: logger)
+            if let postDelay, postDelay > 0 { try await Task.sleep(for: .seconds(postDelay)) }
+            return
         }
+        try await OrdinaryBrokerInput.perform(path: path, context: context,
+            simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose)
 
         logger.info().log("Swipe gesture completed successfully")
-    }
-    private func performLegacySwipe(
-        startX: Double, startY: Double, endX: Double, endY: Double,
-        swipeDuration: Double, swipeDelta: Double, endsAtRest: Bool = false, logger: AxeLogger
-    ) async throws {
-        let physicalPoints = try await OrientationAwareCoordinates.translateBatch(
-            points: [(x: startX, y: startY), (x: endX, y: endY)],
-            for: simulatorUDID,
-            logger: logger
-        )
-        try await HIDInteractor.performHIDEvent(
-            hidEvent(from: physicalPoints[0], to: physicalPoints[1], duration: swipeDuration, delta: swipeDelta,
-                     endsAtRest: endsAtRest),
-            for: simulatorUDID, logger: logger)
     }
 
     /// The ordinary swipe between physical points with its pre and post delays, for the

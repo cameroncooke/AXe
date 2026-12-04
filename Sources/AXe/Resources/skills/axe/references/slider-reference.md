@@ -1,7 +1,7 @@
 # Slider percentages
 
 - Use exactly one of `--endpoint minimum|maximum` or `--value <0...100>`; values must be finite.
-- No-flag (plain `axe slider`) interior percentages, on the Duo and on other simulators for a slider with a stable accessibility ID, use the measured native value-feedback route with the existing final raw AX verification; no-flag 0 and 100 there use the semantic endpoint route. Other no-flag cases keep the direct drag.
+- No-flag (plain `axe slider`) interior percentages, on the Duo and on other simulators for a slider with a stable accessibility ID, use the measured native value-feedback route with the existing final raw AX verification; no-flag 0 and 100 there use the semantic endpoint route. Other no-flag cases, such as a slider found by label, send a drag planned from the slider's frame through the same input service.
 
 ## Agent command
 

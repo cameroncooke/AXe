@@ -167,43 +167,6 @@ struct HIDBrokerTests {
         }
     }
 
-    @Test("Touch primitives preserve their wire values")
-    func primitiveRoundTrip() throws {
-        let primitives = [
-            HIDBrokerPrimitive.touch(.down, x: 12.5, y: 42),
-            HIDBrokerPrimitive.delay(0.25),
-            HIDBrokerPrimitive.touch(.up, x: 13, y: 43.5),
-        ]
-
-        let data = try JSONEncoder().encode(primitives)
-        #expect(try JSONDecoder().decode([HIDBrokerPrimitive].self, from: data) == primitives)
-    }
-
-    @Test("Ambiguous broker responses are not replayed")
-    func ambiguousResponseIsNotReplayed() throws {
-        var descriptors = [Int32](repeating: -1, count: 2)
-        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0)
-        defer { Darwin.close(descriptors[1]) }
-
-        try HIDBroker.writeAll(Data("not-json\n".utf8), to: descriptors[1])
-        var descriptorRequests = 0
-        do {
-            try HIDBroker.sendTouchPrimitives([]) {
-                descriptorRequests += 1
-                return descriptors[0]
-            }
-            Issue.record("An invalid response should fail with an ambiguous outcome")
-        } catch {
-            let cliError = error as? CLIError
-            #expect(cliError?.errorDescription.contains("result is unknown") == true)
-            #expect(cliError?.errorDescription.contains("was not repeated") == true)
-        }
-
-        let request = try HIDBroker.readMessage(from: descriptors[1])
-        #expect(descriptorRequests == 1)
-        #expect(String(decoding: request, as: UTF8.self) == #"{"primitives":[]}"#)
-    }
-
     @Test("Concurrent cold starts spawn one broker")
     func concurrentColdStartSpawnsOnce() throws {
         let endpoint = try HIDBroker.endpointPath(
@@ -246,7 +209,7 @@ struct HIDBrokerTests {
         #expect(state.errors.isEmpty, "Broker diagnostics: \(diagnostics)")
     }
 
-    @Test("A stale broker is replaced without receiving or replaying the touch request")
+    @Test("A stale broker is replaced without receiving or replaying the request")
     func staleBrokerIsSafelyReplaced() throws {
         let endpoint = try HIDBroker.endpointPath(
             simulatorUDID: UUID().uuidString,
@@ -282,8 +245,9 @@ struct HIDBrokerTests {
             }
         }
 
-        try HIDBroker.sendTouchPrimitives([.touch(.down, x: 10, y: 20)]) {
-            try HIDBroker.connectToReadyBroker(
+        let request = Data("{\"request\":\"down\"}\n".utf8)
+        do {
+            let descriptor = try HIDBroker.connectToReadyBroker(
                 simulatorUDID: "simulator-a",
                 endpoint: endpoint,
                 connector: HIDBroker.connect(to:),
@@ -324,6 +288,9 @@ struct HIDBrokerTests {
                 },
                 sleeper: { _ = usleep($0) }
             )
+            defer { Darwin.close(descriptor) }
+            try HIDBroker.writeAll(request, to: descriptor)
+            _ = try HIDBroker.readMessage(from: descriptor)
         }
 
         #expect(staleFinished.wait(timeout: .now() + 2) == .success)
@@ -332,14 +299,7 @@ struct HIDBrokerTests {
         #expect(snapshot.staleRequestByteCount == 0)
         #expect(snapshot.replacementRequests.count == 1)
         #expect(snapshot.errors.isEmpty)
-        if let request = snapshot.replacementRequests.first {
-            let json = try #require(JSONSerialization.jsonObject(with: request) as? [String: Any])
-            let primitives = try #require(json["primitives"] as? [[String: Any]])
-            #expect(primitives.count == 1)
-            #expect(primitives[0]["kind"] as? String == "down")
-            #expect(primitives[0]["x"] as? Double == 10)
-            #expect(primitives[0]["y"] as? Double == 20)
-        }
+        #expect(snapshot.replacementRequests.first.map { $0 + Data([0x0A]) } == request)
     }
 
     @Test("An exiting broker cannot unlink a replacement endpoint")
@@ -454,113 +414,15 @@ struct HIDBrokerTests {
     }
 }
 
-@Suite("Raw broker contact lifetime")
-@MainActor
-struct HIDBrokerContactLifetimeTests {
-    @Test("An invalid delay refuses the request before its DOWN is sent")
-    func invalidDelayRejectsBeforeDown() {
-        let request: [HIDBrokerPrimitive] = [.touch(.down, x: 10, y: 20), .delay(11), .touch(.up, x: 10, y: 20)]
-        #expect(throws: CLIError.self) { try HIDBroker.validate(request) }
-        let missing = HIDBrokerPrimitive(kind: .up, x: nil, y: 4, duration: nil)
-        #expect(throws: CLIError.self) { try HIDBroker.validate([.touch(.down, x: 1, y: 2), missing]) }
-        #expect(throws: CLIError.self) { try HIDBroker.validate([.touch(.down, x: .nan, y: 2)]) }
-        #expect(throws: CLIError.self) {
-            try HIDBroker.validate(Array(repeating: .delay(0), count: 1025))
-        }
-        #expect(throws: Never.self) { try HIDBroker.validate(Array(request.prefix(1)) + [.delay(10)]) }
-    }
-
-    @Test("A broker that exits while a contact is held sends its UP first")
-    func idleExitReleasesRetainedContact() async throws {
-        var sent: [FBSimulatorHIDEvent] = []
-        var contact: HIDBrokerRetainedContact?
-        try await HIDBroker.send([.touch(.down, x: 10, y: 20)], retainedContact: &contact) { sent.append($0) }
-        #expect(contact == HIDBrokerRetainedContact(x: 10, y: 20))
-
-        await HIDBroker.releaseRetainedContact(&contact, logger: AxeLogger()) { sent.append($0) }
-        #expect(contact == nil)
-        #expect(sent == [.touch(direction: .down, x: 10, y: 20), .touch(direction: .up, x: 10, y: 20)])
-
-        await HIDBroker.releaseRetainedContact(&contact, logger: AxeLogger()) { sent.append($0) }
-        #expect(sent.count == 2)
-    }
-
-    @Test("A completed contact leaves nothing to release")
-    func completedContactIsNotRetained() async throws {
-        var sent: [FBSimulatorHIDEvent] = []
-        var contact: HIDBrokerRetainedContact?
-        try await HIDBroker.send([.touch(.down, x: 1, y: 2), .delay(0), .touch(.up, x: 3, y: 4)],
-            retainedContact: &contact) { sent.append($0) }
-        #expect(contact == nil)
-        await HIDBroker.releaseRetainedContact(&contact, logger: AxeLogger()) { sent.append($0) }
-        #expect(sent.count == 1)
-    }
-
-    /// The transport keeps its connection open after every event it sends, 380 ms on DTUHID. A DOWN
-    /// sent on its own put that wait inside the hold, so a 0.1 s press lasted about 0.53 s (#108).
-    @Test("A press lifted in the same request is one event, so the transport's wait follows its UP")
-    func completePressIsOneEvent() async throws {
-        var sent: [FBSimulatorHIDEvent] = []
-        var contact: HIDBrokerRetainedContact?
-        try await HIDBroker.send([.touch(.down, x: 1, y: 2), .delay(0.1), .touch(.up, x: 1, y: 2)],
-            retainedContact: &contact) { sent.append($0) }
-        #expect(sent == [.composite([.touch(direction: .down, x: 1, y: 2), .delay(0.1),
-                                     .touch(direction: .up, x: 1, y: 2)])])
-
-        sent = []
-        try await HIDBroker.send([.touch(.down, x: 1, y: 2), .touch(.up, x: 1, y: 2)],
-            retainedContact: &contact) { sent.append($0) }
-        #expect(sent == [.composite([.touch(direction: .down, x: 1, y: 2), .touch(direction: .up, x: 1, y: 2)])])
-        #expect(contact == nil)
-    }
-
-    @Test("A press whose send fails stays recorded, so the broker lifts it before it exits")
-    func failedPressStaysRetained() async throws {
-        struct SendFailure: Error {}
-        var contact: HIDBrokerRetainedContact?
-        await #expect(throws: SendFailure.self) {
-            try await HIDBroker.send([.touch(.down, x: 5, y: 6), .delay(0), .touch(.up, x: 5, y: 6)],
-                retainedContact: &contact) { _ in throw SendFailure() }
-        }
-        #expect(contact == HIDBrokerRetainedContact(x: 5, y: 6))
-    }
-
-    @Test("A DOWN or an UP on its own is still sent on its own")
-    func partialTouchIsSentAlone() async throws {
-        var sent: [FBSimulatorHIDEvent] = []
-        var contact: HIDBrokerRetainedContact?
-        try await HIDBroker.send([.touch(.down, x: 1, y: 2)], retainedContact: &contact) { sent.append($0) }
-        try await HIDBroker.send([.touch(.up, x: 1, y: 2)], retainedContact: &contact) { sent.append($0) }
-        #expect(sent == [.touch(direction: .down, x: 1, y: 2), .touch(direction: .up, x: 1, y: 2)])
-        #expect(contact == nil)
-    }
-}
-
 @Suite("Plain batch press")
 @MainActor
 struct PlainBatchPressTests {
     private let down = FBSimulatorHIDEvent.touch(direction: .down, x: 1, y: 2)
     private let up = FBSimulatorHIDEvent.touch(direction: .up, x: 1, y: 2)
 
-    /// The same wait as the raw broker's: a DOWN sent on its own held the press 380 ms longer (#108).
-    @Test("A complete press on the legacy session is one event with its hold inside")
-    func legacyPressIsOneEvent() {
-        let held = Touch.pressPrimitives(down: down, up: up, hold: 0.1, duo: false)
-        guard held.count == 1, case .hidBarrier(let event) = held[0] else {
-            Issue.record("A legacy press is not one barrier event"); return
-        }
-        #expect(event == .composite([down, .delay(0.1), up]))
-
-        let immediate = Touch.pressPrimitives(down: down, up: up, hold: 0, duo: false)
-        guard immediate.count == 1, case .hidBarrier(let tap) = immediate[0] else {
-            Issue.record("A legacy press without a hold is not one barrier event"); return
-        }
-        #expect(tap == .composite([down, up]))
-    }
-
     @Test("The Duo owner still takes the press in parts and times the hold itself")
     func duoPressKeepsItsParts() {
-        let parts = Touch.pressPrimitives(down: down, up: up, hold: 0.1, duo: true)
+        let parts = Touch.pressPrimitives(down: down, up: up, hold: 0.1)
         guard parts.count == 3, case .hidBarrier(let first) = parts[0], case .hostSleep(let hold) = parts[1],
               case .hidBarrier(let last) = parts[2] else {
             Issue.record("A Duo press is not DOWN, the hold, UP"); return

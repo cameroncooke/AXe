@@ -94,23 +94,11 @@ struct Draw: PhysicalDeviceCommand {
         try selectedInput.pathRequest(selectedPath)
     }
 
-    /// The stroke on the direct input route: one composite of physical points.
+    /// The stroke as one composite event, as a batch step sends it.
     func directEvent(through physical: [CGPoint]) -> FBSimulatorHIDEvent {
         .composite(TouchStroke.primitives(through: physical, duration: duration,
             moves: TouchStroke.moveCount(duration: duration),
             initialHold: Drag.initialHold, finalHold: Drag.finalHold).map(\.event))
-    }
-
-    /// The direct route reads the app frame once: it bounds the points and maps them to physical points.
-    @MainActor
-    static func directPoints(_ points: [CGPoint], simulatorUDID: String, logger: AxeLogger) async throws -> [CGPoint] {
-        let roots = try await AccessibilityFetcher.fetchAccessibilityElements(for: simulatorUDID, logger: logger)
-        guard let frame = OrientationAwareCoordinates.applicationFrame(from: roots) else {
-            throw CLIError(errorDescription: "The screen size is unavailable because the accessibility application frame is missing.", code: .readFailed)
-        }
-        try TouchStroke.requireInside(points, width: frame.width, height: frame.height)
-        return try await OrientationAwareCoordinates.translateBatch(points: points.map { (x: $0.x, y: $0.y) },
-            roots: roots, for: simulatorUDID, logger: logger).map { CGPoint(x: $0.x, y: $0.y) }
     }
 
     func validateOnDevice(inBatch: Bool) throws {
@@ -143,29 +131,14 @@ struct Draw: PhysicalDeviceCommand {
             return
         }
 
-        // Duo and verified DTUHID devices use the broker's retained input connection.
-        if let context = try await OrdinaryBrokerInput.captureRoute(
+        // The broker's retained input connection.
+        let context = try await OrdinaryBrokerInput.captureRoute(
             simulatorUDID: simulatorUDID, preDelay: preDelay, logger: logger
-        )?.context {
-            try TouchStroke.requireInside(stroke, width: context.logicalWidth, height: context.logicalHeight)
-            let path = SelectedHIDPath(kind: .draw, duration: duration,
-                points: stroke.map { SelectedHIDCompleteGesture.Point(x: $0.x, y: $0.y) }, generator: .ordinary)
-            try await OrdinaryBrokerInput.perform(path: path, context: context,
-                simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose)
-            return
-        }
-
-        let physical = try await Self.directPoints(stroke, simulatorUDID: simulatorUDID, logger: logger)
-        let session = try await HIDInteractor.makeSession(for: simulatorUDID, logger: logger)
-        if let preDelay, preDelay > 0 { try await Task.sleep(for: .seconds(preDelay)) }
-        do {
-            try await HIDInteractor.performHIDEvent(directEvent(through: physical), in: session, logger: logger)
-        } catch {
-            // A failed send can leave the finger down. Release only; never replay the stroke.
-            let last = physical[physical.count - 1]
-            try? await HIDInteractor.performHIDEvent(.touch(direction: .up, x: last.x, y: last.y), in: session, logger: logger)
-            throw error
-        }
-        if let postDelay, postDelay > 0 { try await Task.sleep(for: .seconds(postDelay)) }
+        ).context
+        try TouchStroke.requireInside(stroke, width: context.logicalWidth, height: context.logicalHeight)
+        let path = SelectedHIDPath(kind: .draw, duration: duration,
+            points: stroke.map { SelectedHIDCompleteGesture.Point(x: $0.x, y: $0.y) }, generator: .ordinary)
+        try await OrdinaryBrokerInput.perform(path: path, context: context,
+            simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose)
     }
 }

@@ -11,10 +11,6 @@ private struct HIDBrokerHandshake: Codable {
     let rejection: String?
 }
 
-private struct HIDBrokerResponse: Codable {
-    let error: String?
-}
-
 struct HIDBrokerNotReadyError: LocalizedError, UserFacingError {
     let userFacingDescription = "AXe could not establish simulator input. Wait for the simulator to finish booting and try again."
     let diagnosticDescription: String
@@ -185,20 +181,6 @@ extension HIDBroker {
             (error.code == Int(ECONNREFUSED) || error.code == Int(ENOENT))
     }
 
-    static func exchange(_ requestData: Data, on descriptor: Int32) throws {
-        let response: HIDBrokerResponse
-        do {
-            try writeAll(requestData, to: descriptor)
-            let responseData = try readMessage(from: descriptor)
-            response = try JSONDecoder().decode(HIDBrokerResponse.self, from: responseData)
-        } catch {
-            throw CLIError(errorDescription: "AXe lost contact with its input service, so the result is unknown. The request was not repeated; read the screen before trying again.", code: .inputFailed)
-        }
-        if let error = response.error {
-            throw CLIError(errorDescription: error, code: .inputUnavailable)
-        }
-    }
-
     static func waitForStaleEndpointShutdown(
         _ path: String,
         deadline: UInt64,
@@ -300,12 +282,6 @@ extension HIDBroker {
             data.append(contentsOf: buffer[..<count])
         }
         throw CLIError(errorDescription: "The AXe input service sent no reply, or one that is too large.", code: .inputUnavailable)
-    }
-
-    static func writeResponse(error: String?, to descriptor: Int32) throws {
-        var data = try JSONEncoder().encode(HIDBrokerResponse(error: error))
-        data.append(0x0A)
-        try writeAll(data, to: descriptor)
     }
 
     static func writeHandshake(ready: Bool, version: Int? = nil, rejection: String? = nil, to descriptor: Int32) throws {

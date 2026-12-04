@@ -19,6 +19,18 @@ final class SelectedHIDOwner {
     private var quarantined = false
     /// `dtuhidd` runs, or never needs starting, on this simulator; see `open`.
     private var dtuhidSettled = false
+
+    /// A pause after a legacy keyboard or batch part, so the simulator takes it before the next one:
+    /// 25 ms, or AXE_HID_STABILIZATION_MS up to 1 s.
+    private static func waitForStabilization(logger: AxeLogger) async throws {
+        var milliseconds: UInt64 = 25
+        if let value = ProcessInfo.processInfo.environment["AXE_HID_STABILIZATION_MS"], let parsed = UInt64(value) {
+            milliseconds = min(parsed, 1000)
+        }
+        guard milliseconds > 0 else { return }
+        logger.info().log("Applying stabilization delay of \(milliseconds)ms...")
+        try await Task.sleep(nanoseconds: milliseconds * 1_000_000)
+    }
     private var maintainingRetainedInput = false
     private var batchRunning = false
     /// What closing the last ordinary batch released; nil while none has closed.
@@ -171,7 +183,7 @@ final class SelectedHIDOwner {
                 if let ordinaryKeyboardEvents {
                     // Keep the raw keyboard lifecycle, including repeated modifier credits and boundary checks.
                     receipt = try await session.executeLegacyKeyboard(.composite(ordinaryKeyboardEvents.map(\.event)))
-                    try await HIDInteractor.waitForStabilization(logger: logger)
+                    try await Self.waitForStabilization(logger: logger)
                     try await session.validateLegacyBatchBoundary()
                     break
                 }
@@ -386,8 +398,8 @@ final class SelectedHIDOwner {
     private func bindActiveDisplay(_ request: SelectedHIDRequest) async throws -> SelectedHIDRequest {
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
         if request.plainRoute == true {
-            // The same rule the client applies before it measures a screen itself: other simulators
-            // keep their direct input route, and the client falls back to it on this refusal.
+            // The same rule the client applies before it measures a screen itself. A refused simulator
+            // gets the client's own refusal, which says why, before any input.
             guard try await OrdinaryBrokerInput.brokerTakesPlainInput(on: simulator) else {
                 throw SelectedHIDFailure.invalid("This simulator's plain input does not use the shared input owner")
             }
@@ -404,7 +416,7 @@ final class SelectedHIDOwner {
     }
 
     private func acquireLease() throws {
-        // Every current input route, including the raw broker, takes this common lease.
+        // Every input route takes this common lease, which older AXe versions take too.
         try PhaseTimer.measureSync("owner.lease") {
             lease = try HIDInputLease.acquire(simulatorUDID: simulatorUDID)
         }
@@ -597,7 +609,7 @@ final class SelectedHIDOwner {
         guard let session else { throw SelectedHIDFailure.invalid("Missing Duo batch session") }
         let receipt = try await session.submitLegacyBatchPart(event)
         logger.info().log("Duo batch part completed; events=\(receipt.enqueuedEventCount); outcome=\(receipt.outcome.rawValue)")
-        try await HIDInteractor.waitForStabilization(logger: logger)
+        try await Self.waitForStabilization(logger: logger)
     }
 
     /// Only the typed ordinary UP-only step has the legacy no-contact no-op policy.
