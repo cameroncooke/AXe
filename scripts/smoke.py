@@ -45,6 +45,7 @@ COMMANDS = ['describe-ui', 'list-simulators', 'displays', 'settings', 'list-devi
 
 # Failures already tracked, so a run that shows only these still passes: (target, check text) -> why.
 KNOWN = {}
+PASTEBOARD = threading.Lock()
 
 
 class Fail(Exception):
@@ -67,10 +68,18 @@ def must(command, timeout=120, **options):
     return done.stdout
 
 
-def quiet_mac(seconds=45):
-    """Waits, up to a limit, until the Mac is less busy. Every target runs at once, and a slider set while
-    the load average is 10 to 14 on this 18-core Mac can pass its 15 s limit, where alone it takes 10 s."""
+SWEEPS = threading.Condition()
+SWEEPING = [0]
+
+
+def quiet_mac(seconds=150):
+    """Waits, up to a limit, until no other target is in a sweep and the Mac is less busy. Every target
+    runs at once, and a slider set while the load average is 10 to 18 on this 18-core Mac can pass its
+    15 s limit, where alone it takes 10 s; on 4 Dec two runs in a row failed it on retry while the other
+    targets were still sweeping."""
     deadline = time.time() + seconds
+    with SWEEPS:
+        SWEEPS.wait_for(lambda: SWEEPING[0] == 0, timeout=seconds)
     while os.getloadavg()[0] > os.cpu_count() / 2 and time.time() < deadline:
         time.sleep(3)
 
@@ -262,7 +271,14 @@ class Target:
         command += ['--device'] if self.device else []
         command += ['--pid'] if pid and mode == 'agent' else []
         command += ['--only', ','.join(only)] if only else []
-        done = run(command, 900)
+        with SWEEPS:
+            SWEEPING[0] += 1
+        try:
+            done = run(command, 900)
+        finally:
+            with SWEEPS:
+                SWEEPING[0] -= 1
+                SWEEPS.notify_all()
         (self.results.out / 'logs').mkdir(exist_ok=True)
         (self.results.out / 'logs' / f'{label}-{mode}.log').write_text(done.stdout + done.stderr)
         try:
@@ -355,8 +371,11 @@ class Target:
 
         def clipboard():
             text = 'AXe smoke ' + uuid.uuid4().hex[:8]
-            self.ok('clipboard', 'copy', '--stdin', input=text)
-            pasted = must(['xcrun', 'simctl', 'pbpaste', self.udid])
+            # Simulators share the Mac's pasteboard, so a copy on another target between this copy and
+            # its readback replaces it: the targets take turns.
+            with PASTEBOARD:
+                self.ok('clipboard', 'copy', '--stdin', input=text)
+                pasted = must(['xcrun', 'simctl', 'pbpaste', self.udid])
             if pasted != text:
                 raise Fail(f'the clipboard holds {pasted[:40]!r}')
 
