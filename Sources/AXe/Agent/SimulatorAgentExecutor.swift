@@ -106,12 +106,7 @@ final class SimulatorAgentExecutor {
             )
 
         case .pressReturn:
-            let session = try await session()
-            try await HIDInteractor.performHIDEvent(
-                .shortKeyPress(40),
-                in: session,
-                logger: logger
-            )
+            try await OrdinaryBrokerInput.performKeyboard(.shortKeyPress(40), simulatorUDID: simulatorUDID, logger: logger)
             return AgentExecutedAction(targetDescription: "keyboard Return", text: nil, launchedApplication: nil)
 
         case .wait:
@@ -126,9 +121,12 @@ final class SimulatorAgentExecutor {
 
     private func tap(_ element: RuntimeSnapshotElement, screen: AgentScreenSnapshot) async throws {
         let logicalPoint = element.activationPoint
+        // rs/1 activates switches with a touch rather than a synthetic tap.
+        let style: TapStyle = element.role == .switch ? .physical : .simulator
+        let contact = try OrdinaryBrokerInput.tapPrimitives(style, at: (x: logicalPoint.x, y: logicalPoint.y))
+        if try await sendThroughBroker(.contact(contact)) { return }
         let physicalPoint = try await physicalPoints([logicalPoint], screen: screen)[0]
         let session = try await session()
-        // rs/1 activates switches with a touch rather than a synthetic tap.
         if element.role == .switch {
             try await HIDInteractor.performPhysicalTap(
                 at: physicalPoint,
@@ -154,7 +152,6 @@ final class SimulatorAgentExecutor {
         try await tap(element, screen: screen)
         try await Task.sleep(for: .milliseconds(75))
 
-        let session = try await session()
         // Each HID event is a separate round trip, so skip select-all and delete for an empty field.
         var events: [FBSimulatorHIDEvent] = element.value == nil ? [] : [
             .keyboard(direction: .down, keyCode: 227),
@@ -168,11 +165,7 @@ final class SimulatorAgentExecutor {
             events.append(contentsOf: try typingEvents(for: text))
         }
 
-        try await HIDInteractor.performHIDEvent(
-            .composite(events),
-            in: session,
-            logger: logger
-        )
+        try await OrdinaryBrokerInput.performKeyboard(.composite(events), simulatorUDID: simulatorUDID, logger: logger)
     }
 
     /// The key presses for `text` on the simulator's own keyboard layout.
@@ -201,9 +194,12 @@ final class SimulatorAgentExecutor {
             throw CLIError(errorDescription: "The scroll area '\(area.displayName)' is too small for a reliable swipe.")
         }
 
+        // rs/1 swipe geometry with a shorter drag than `axe swipe`'s 1 second default.
+        let path = SelectedHIDPath(kind: .swipe, startX: points.from.x, startY: points.from.y,
+            endX: points.to.x, endY: points.to.y, duration: 0.5, delta: 50, generator: .ordinary)
+        if try await sendThroughBroker(.path(path)) { return }
         let physicalPoints = try await physicalPoints([points.from, points.to], screen: screen)
         let session = try await session()
-        // rs/1 swipe geometry with a shorter drag than `axe swipe`'s 1 second default.
         try await HIDInteractor.performHIDEvent(
             .swipe(
                 physicalPoints[0].x,
@@ -219,7 +215,28 @@ final class SimulatorAgentExecutor {
         )
     }
 
-    /// Maps logical points to HID coordinates. Orientation detection from a fresh hierarchy costs
+    /// Sends through the broker on every simulator whose plain input it takes, as the plain commands
+    /// do; the broker measures the screen before every event. False means nothing was sent, and the
+    /// caller keeps its direct route.
+    private func sendThroughBroker(_ payload: SelectedHIDRequest.Payload) async throws -> Bool {
+        if try await OrdinaryBrokerInput.performBound(payload, simulatorUDID: simulatorUDID, postDelay: nil) { return true }
+        guard let context = try await OrdinaryBrokerInput.captureRoute(
+            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger
+        )?.context else { return false }
+        switch payload {
+        case .contact(let primitives):
+            try await OrdinaryBrokerInput.perform(contact: primitives, context: context,
+                simulatorUDID: simulatorUDID, postDelay: nil)
+        case .path(let path):
+            try await OrdinaryBrokerInput.perform(path: path, context: context,
+                simulatorUDID: simulatorUDID, postDelay: nil, logger: logger)
+        default:
+            throw SelectedHIDFailure.invalid("The agent loop sends a contact or a path only")
+        }
+        return true
+    }
+
+    /// The direct route, for a simulator the broker does not take. Maps logical points to HID coordinates. Orientation detection from a fresh hierarchy costs
     /// about 250 ms, so the mapping is derived from the observer's latest hierarchy (about 3 ms) and
     /// reused until the viewport changes.
     private func physicalPoints(

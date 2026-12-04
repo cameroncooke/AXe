@@ -31,7 +31,7 @@ Each run:
 3. Ask Jev for the next operation and speculative compatible targets in one `/v1/systemone` request.
 4. Validate only the target head selected by the operation head. An unused speculative answer cannot cause an action.
 5. Re-read the hierarchy while Jev decides and check the decision is still valid (see [Freshness](#freshness)).
-6. Execute one action through a cached AXe HID session, then read the screen once for the next request.
+6. Execute one action through AXe's background input service, as the plain commands do, then read the screen once for the next request.
 7. Repeat until Jev selects `DONE`, `BLOCKED`, or the configured action limit is reached.
 
 No screenshot is sent to TypeSafe. The state consists of compact rs/1 rows, the installed-app candidates relevant to the goal and a short action history.
