@@ -57,8 +57,7 @@ struct Axe: AsyncParsableCommand {
             RemoteCommand.self,
             MirrorCommand.self,
             SliderReadWorkerCommand.self,
-            HIDBrokerCommand.self,
-            PhysicalDeviceBrokerCommand.self
+            HIDBrokerCommand.self
         ]
     )
 
@@ -107,7 +106,7 @@ struct Axe: AsyncParsableCommand {
                 var command = try parseAsRoot(invocation.arguments)
                 parsed = true
                 output.command = commandPath(of: command)
-                if command is StreamVideo || command is HIDBrokerCommand || command is SliderReadWorkerCommand || command is PhysicalDeviceBrokerCommand {
+                if command is StreamVideo || command is HIDBrokerCommand || command is SliderReadWorkerCommand {
                     throw CLIOutputFailure(code: "unsupportedOutput",
                         message: "--output text|json is not supported for binary streaming or internal worker commands.")
                 }

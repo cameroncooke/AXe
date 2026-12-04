@@ -15,9 +15,9 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
     case semanticPress(identifier: String)
     /// Reads the split-view divider, first performing one of its actions when one is named.
     case splitView(action: String?)
-    /// One agent-mode request, as `SelectedHIDRequest` JSON. The broker keeps the capture's table
-    /// between commands, as a simulator's helper does. `sendsInput` is false for a capture or a read.
-    case agent(Data, sendsInput: Bool)
+    /// One agent-mode request. The broker keeps the capture's table between commands, as a
+    /// simulator's helper does. `sendsInput` is false for a capture or a read.
+    case agent(SelectedHIDRequest, sendsInput: Bool)
     /// What the device finds at a point of the interface, asked of the tree last read on `display`.
     case hit(x: Double, y: Double, display: PhysicalDeviceDisplay)
     /// A native press on the checkbox with this ID that the device finds at a point: the route to a
@@ -82,8 +82,7 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
         case let .hit(x, y, _), let .pressAt(x, y, _, _):
             guard x.isFinite, y.isFinite, x >= 0, y >= 0 else { throw Self.invalidOperation }
             duration = 0
-        case let .agent(request, _):
-            guard !request.isEmpty, request.count <= 4 * 1024 * 1024 else { throw Self.invalidOperation }
+        case .agent:
             duration = 0
         case let .slider(selector, value, elementType, percent):
             guard ["id", "label"].contains(selector), !value.isEmpty, value.utf8.count <= 4_096,
@@ -106,14 +105,14 @@ enum PhysicalDeviceBrokerValue: Codable, Sendable {
     case tree(Data, display: PhysicalDeviceDisplay)
     case semanticPress(PhysicalSemanticPressReceipt)
     case splitView(SplitViewState)
-    /// The agent reply, as `SelectedHIDResponse` JSON.
-    case agent(Data)
+    /// The agent reply.
+    case agent(SelectedHIDResponse)
     case hit(PhysicalAgentHit?)
 }
 
 enum PhysicalDeviceBrokerProtocol {
     static let version = 1
-    static let commandName = "physical-device-broker"
+    static let commandName = "hid-broker"
     static let maximumFrameBytes = 16 * 1024 * 1024
     static let frameTimeoutMilliseconds = 3_000
     static let operationTimeoutMilliseconds = 90_000

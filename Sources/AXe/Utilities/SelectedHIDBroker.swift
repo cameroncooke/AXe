@@ -139,7 +139,7 @@ enum SelectedHIDBroker {
             spawner: { udid in
                 guard let executable = Bundle.main.executableURL else { throw SelectedHIDFailure.invalid("Missing executable") }
                 let child = Process(); child.executableURL = executable
-                child.arguments = ["hid-broker", "--selected", "--udid", udid]
+                child.arguments = ["hid-broker", "--udid", udid]
                 child.standardInput = FileHandle.nullDevice; child.standardOutput = FileHandle.nullDevice
                 child.standardError = FileHandle.nullDevice; try child.run()
             }, sleeper: { _ = usleep($0) }, expectedVersion: SelectedHIDRequest.version)
@@ -202,15 +202,7 @@ enum SelectedHIDBroker {
                 if owner.shouldStop { break }
                 await agentController.maintain()
                 if owner.shouldStop { break }
-                let client = try await offMain {
-                    var descriptor = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-                    let count = Darwin.poll(&descriptor, 1, 250)
-                    if count == 0 || (count < 0 && errno == EINTR) { return Int32(-1) }
-                    guard count > 0 else { throw HIDBroker.posixError("poll") }
-                    let accepted = Darwin.accept(listener, nil, nil)
-                    guard accepted >= 0 else { throw HIDBroker.posixError("accept") }
-                    return accepted
-                }
+                let client = try await offMain { try HIDBroker.acceptClient(listener) ?? -1 }
                 guard client >= 0 else { continue }
                 // Capacity is terminal busy. EOF would let clients retry readiness and send later.
                 guard tasks.count < 8 else {

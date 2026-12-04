@@ -142,9 +142,8 @@ struct PhysicalDeviceInput: Sendable {
         case .describe?, .read?: sendsInput = false
         default: sendsInput = true
         }
-        let operation = PhysicalDeviceBrokerOperation.agent(try JSONEncoder().encode(request), sendsInput: sendsInput)
-        guard case let .agent(reply) = try await client.exchange(operation) else { throw Self.badReply }
-        return try JSONDecoder().decode(SelectedHIDResponse.self, from: reply)
+        guard case let .agent(reply) = try await client.exchange(.agent(request, sendsInput: sendsInput)) else { throw Self.badReply }
+        return reply
     }
 
     /// A plain `slider` command on a device: the slider with this ID or label, dragged to a percentage.
@@ -153,7 +152,7 @@ struct PhysicalDeviceInput: Sendable {
         let operation = PhysicalDeviceBrokerOperation.slider(selector: selector.rawValue, value: value,
             elementType: elementType, percent: percent)
         guard case let .agent(reply) = try await client.exchange(operation) else { throw Self.badReply }
-        return try JSONDecoder().decode(SelectedHIDResponse.self, from: reply)
+        return reply
     }
 
     /// What the device finds at a point of the interface, asked of the tree this session last read.

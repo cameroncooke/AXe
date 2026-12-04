@@ -67,6 +67,19 @@ extension HIDBroker {
         }
     }
 
+    /// Waits up to 250 ms for a client of an input service's listener. Nil when none came or the wait
+    /// was interrupted.
+    static func acceptClient(_ listener: Int32) throws -> Int32? {
+        var event = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+        let count = Darwin.poll(&event, 1, 250)
+        if count == 0 || (count < 0 && errno == EINTR) { return nil }
+        guard count > 0, event.revents & Int16(POLLIN) != 0 else { throw posixError("poll") }
+        let descriptor = Darwin.accept(listener, nil, nil)
+        if descriptor >= 0 { return descriptor }
+        if [EINTR, EAGAIN, EWOULDBLOCK].contains(errno) { return nil }
+        throw posixError("accept")
+    }
+
     static func connectAndAwaitHandshake(
         endpoint: String,
         connector: (String) throws -> Int32,

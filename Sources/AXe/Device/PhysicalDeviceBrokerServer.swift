@@ -1,26 +1,10 @@
-import ArgumentParser
 import Darwin
 import Dispatch
 import Foundation
 
-struct PhysicalDeviceBrokerCommand: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: PhysicalDeviceBrokerProtocol.commandName,
-        shouldDisplay: false
-    )
-
-    @Option var udid: String
-
-    @MainActor
-    func run() async throws {
-        // Listen before resolving the device, so a missing device reaches the client as `targetNotFound`.
-        guard AutomationTarget.isPhysicalInputUDID(udid) else { throw PhysicalDeviceBrokerProtocol.unavailable }
-        try await PhysicalDeviceBrokerServer.serve(udid: udid, backend: PhysicalDeviceBrokerOwner(udid: udid))
-    }
-}
-
+/// A device's input service: one lease at a time, each running its operations on the device's owner.
 @MainActor
-private enum PhysicalDeviceBrokerServer {
+enum PhysicalDeviceBrokerServer {
     private typealias Wire = PhysicalDeviceBrokerProtocol
 
     static func serve(udid: String, backend: PhysicalDeviceBrokerOwner) async throws {
@@ -57,7 +41,7 @@ private enum PhysicalDeviceBrokerServer {
                 let idle = DispatchTime.now().uptimeNanoseconds - lastActivity
                 if active == nil, idle >= UInt64(Wire.leaseIdleMilliseconds) * 1_000_000 { break }
                 guard let descriptor = try await PhysicalDeviceBrokerSocket.offMain({
-                    try acceptClient(listener.descriptor)
+                    try HIDBroker.acceptClient(listener.descriptor)
                 }) else { continue }
                 guard let socket = try? PhysicalDeviceBrokerSocket(descriptor),
                       (try? socket.verifiedPeerPID(executable: build.executable)) != nil else { continue }
@@ -190,16 +174,5 @@ private enum PhysicalDeviceBrokerServer {
         // next request, and the current reply need not wait for the poll interval.
         monitor.cancel()
         return result
-    }
-
-    private static nonisolated func acceptClient(_ listener: Int32) throws -> Int32? {
-        var event = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-        let count = Darwin.poll(&event, 1, 250)
-        if count == 0 || (count < 0 && errno == EINTR) { return nil }
-        guard count > 0, event.revents & Int16(POLLIN) != 0 else { throw Wire.unavailable }
-        let descriptor = Darwin.accept(listener, nil, nil)
-        if descriptor >= 0 { return descriptor }
-        if [EINTR, EAGAIN, EWOULDBLOCK].contains(errno) { return nil }
-        throw Wire.unavailable
     }
 }

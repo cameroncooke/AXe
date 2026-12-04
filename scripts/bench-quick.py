@@ -83,7 +83,7 @@ def stop_brokers(udid):
     for line in listing.splitlines():
         pid, _, command = line.strip().partition(' ')
         arguments = command.split()
-        if len(arguments) >= 3 and arguments[1] in ('hid-broker', 'physical-device-broker') \
+        if len(arguments) >= 3 and arguments[1] == 'hid-broker' \
                 and udid.lower() in (a.lower() for a in arguments):
             pids.append(int(pid))
     for pid in pids:

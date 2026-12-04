@@ -38,7 +38,6 @@ struct CLIOutputInvocation: Sendable {
                 continue
             }
             let internalCommand = commandName == "hid-broker" || commandName == "slider-read-worker"
-                || commandName == "physical-device-broker"
             let mediaPath = commandName == "screenshot" || commandName == "record-video"
             let outputToken = token == "--output" || token.hasPrefix("--output=")
             if outputToken, !mediaPath, !internalCommand {

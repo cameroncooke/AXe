@@ -694,25 +694,18 @@ final class PhysicalAgentSession {
     func invalidate() { controller.invalidate() }
 
     /// A plain `slider` command, which uses the agent executor's slider without a capture.
-    func setSlider(selector: String, value: String, elementType: String?, percent: Double) async throws -> Data {
+    func setSlider(selector: String, value: String, elementType: String?, percent: Double) async throws -> SelectedHIDResponse {
         guard let kind = SelectedAXRequest.SelectorKind(rawValue: selector) else {
             throw CLIOutputFailure(code: "invalidArguments", message: "A device slider is named by its ID or label.")
         }
         controller.invalidate()
-        return try JSONEncoder().encode(await owner.setSlider(selector: kind, value: value, elementType: elementType, percent: percent))
+        return await owner.setSlider(selector: kind, value: value, elementType: elementType, percent: percent)
     }
 
-    func perform(_ data: Data) async throws -> Data {
-        let request = try JSONDecoder().decode(SelectedHIDRequest.self, from: data)
+    func perform(_ request: SelectedHIDRequest) async throws -> SelectedHIDResponse {
         await controller.maintain()
-        let response: SelectedHIDResponse
-        if request.agentBatch != nil {
-            response = await controller.performBatch(request)
-        } else if request.agent != nil {
-            response = await controller.perform(request)
-        } else {
-            throw CLIOutputFailure(code: "invalidArguments", message: "The device broker's agent operation takes agent requests only.")
-        }
-        return try JSONEncoder().encode(response)
+        if request.agentBatch != nil { return await controller.performBatch(request) }
+        if request.agent != nil { return await controller.perform(request) }
+        throw CLIOutputFailure(code: "invalidArguments", message: "The device broker's agent operation takes agent requests only.")
     }
 }

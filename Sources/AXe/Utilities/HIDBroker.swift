@@ -113,6 +113,24 @@ enum HIDBroker {
         monotonicNow: () -> UInt64 = monotonicTimeNanoseconds,
         expectedVersion: Int? = nil
     ) throws -> Int32 {
+        try connectToReadyBroker(udid: simulatorUDID, endpoint: endpoint, spawner: spawner, sleeper: sleeper,
+                                 monotonicNow: monotonicNow) { timeout in
+            try connectAndAwaitHandshake(endpoint: endpoint, connector: connector, timeoutMilliseconds: timeout,
+                                         expectedVersion: expectedVersion)
+        }
+    }
+
+    /// A connection to the input service for a simulator or device, starting one when none is ready.
+    /// `attempt` connects and checks the service's greeting within the timeout it is given; a
+    /// `HIDBrokerNotReadyError` or a refused connection means there is no service to talk to yet.
+    static func connectToReadyBroker<Connection>(
+        udid: String,
+        endpoint: String,
+        spawner: (String) throws -> Void,
+        sleeper: (useconds_t) -> Void,
+        monotonicNow: () -> UInt64 = monotonicTimeNanoseconds,
+        attempt: (Int) throws -> Connection
+    ) throws -> Connection {
         let startedAt = monotonicNow()
         let deadlineResult = startedAt.addingReportingOverflow(startupTimeoutNanoseconds)
         let deadline = deadlineResult.overflow ? UInt64.max : deadlineResult.partialValue
@@ -126,12 +144,7 @@ enum HIDBroker {
         }
 
         do {
-            return try connectAndAwaitHandshake(
-                endpoint: endpoint,
-                connector: connector,
-                timeoutMilliseconds: handshakeTimeout(),
-                expectedVersion: expectedVersion
-            )
+            return try attempt(handshakeTimeout())
         } catch {
             guard isBrokerUnavailable(error) else { throw error }
         }
@@ -148,12 +161,7 @@ enum HIDBroker {
             Darwin.close(lockDescriptor)
         }
         do {
-            return try connectAndAwaitHandshake(
-                endpoint: endpoint,
-                connector: connector,
-                timeoutMilliseconds: handshakeTimeout(),
-                expectedVersion: expectedVersion
-            )
+            return try attempt(handshakeTimeout())
         } catch {
             guard isBrokerUnavailable(error) else { throw error }
         }
@@ -165,19 +173,14 @@ enum HIDBroker {
                 monotonicNow: monotonicNow,
                 sleeper: sleeper
             )
-            try spawner(simulatorUDID)
+            try spawner(udid)
             didSpawnBroker = true
         }
         var lastError: Error?
         for _ in 0..<startupAttempts {
             guard monotonicNow() < deadline else { break }
             do {
-                return try connectAndAwaitHandshake(
-                    endpoint: endpoint,
-                    connector: connector,
-                    timeoutMilliseconds: handshakeTimeout(),
-                    expectedVersion: expectedVersion
-                )
+                return try attempt(handshakeTimeout())
             } catch {
                 guard isBrokerUnavailable(error) else { throw error }
                 lastError = error
@@ -189,7 +192,7 @@ enum HIDBroker {
                         monotonicNow: monotonicNow,
                         sleeper: sleeper
                     )
-                    try spawner(simulatorUDID)
+                    try spawner(udid)
                     didSpawnBroker = true
                 } else if let notReady = error as? HIDBrokerNotReadyError,
                           notReady.allowsReplacementAfterProcessExit,
@@ -200,7 +203,7 @@ enum HIDBroker {
                         monotonicNow: monotonicNow,
                         sleeper: sleeper
                     )
-                    try spawner(simulatorUDID)
+                    try spawner(udid)
                     didSpawnBroker = true
                 } else if try !isBrokerProcessAlive(endpoint: endpoint), !didSpawnBroker {
                     try waitForStaleEndpointShutdown(
@@ -209,7 +212,7 @@ enum HIDBroker {
                         monotonicNow: monotonicNow,
                         sleeper: sleeper
                     )
-                    try spawner(simulatorUDID)
+                    try spawner(udid)
                     didSpawnBroker = true
                 }
                 sleeper(100_000)
