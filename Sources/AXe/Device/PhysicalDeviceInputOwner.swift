@@ -454,7 +454,7 @@ actor PhysicalHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDOwnedCleanupT
     private func touch(_ first: CGPoint, _ second: CGPoint?, _ phase: DigitizerEventType) throws -> [String: RemoteXPCValue] {
         guard let display else { throw CLIOutputFailure(code: "inputUnavailable", message: "A touch needs the device display.") }
         return CoreDeviceHIDMessage.touch(try display.normalized(first), try second.map(display.normalized), phase: phase,
-                                          edge: edge, target: display.hidTarget)
+                                          edge: edge.deviceNumber, target: display.hidTarget)
     }
 
     private func send(_ message: [String: RemoteXPCValue], cleanup: Bool = false) async throws {

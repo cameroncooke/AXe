@@ -222,7 +222,7 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
 
   private func touch(_ first: CGPoint, _ second: CGPoint?, _ phase: DigitizerEventType) throws -> [String: RemoteXPCValue] {
     CoreDeviceHIDMessage.touch(try normalizedPoint(first), try second.map(normalizedPoint), phase: phase,
-                               edge: nativeEdge, target: displayContext?.hidTarget ?? 0)
+                               edge: nativeEdge.simulatorNumber, target: displayContext?.hidTarget ?? 0)
   }
 
   private func normalizedPoint(_ point: CGPoint) throws -> CGPoint {

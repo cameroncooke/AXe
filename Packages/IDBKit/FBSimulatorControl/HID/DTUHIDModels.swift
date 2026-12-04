@@ -100,14 +100,16 @@ public enum DigitizerEventType: UInt64, Codable, Sendable {
 /// The Indigo messages the CoreDevice HID service takes, on a device over the tunnel and in a
 /// simulator from `dtuhidd` alike. Points are the panel's own 0 to 1 coordinates, top-left origin;
 /// `target` names the display (0 is the default one); a button or key state is 1 down, 2 up.
+/// `edge` is the number the receiving side gives the native edge: `FBSimulatorHIDNativeEdge.simulatorNumber`
+/// or `.deviceNumber`.
 public enum CoreDeviceHIDMessage {
   public static func touch(_ first: CGPoint, _ second: CGPoint? = nil, phase: DigitizerEventType,
-                           edge: FBSimulatorHIDNativeEdge, target: UInt64) -> [String: RemoteXPCValue] {
+                           edge: UInt64, target: UInt64) -> [String: RemoteXPCValue] {
     func point(_ value: CGPoint) -> RemoteXPCValue {
       .dictionary(["x": .double(Double(value.x)), "y": .double(Double(value.y))])
     }
     var payload: [String: RemoteXPCValue] = ["pointOne": point(first), "eventType": .uint64(phase.rawValue),
-                                             "edge": .uint64(edge.rawValue), "target": .uint64(target)]
+                                             "edge": .uint64(edge), "target": .uint64(target)]
     if let second { payload["pointTwo"] = point(second) }
     return message("IndigoDigitizerEvent", feature: "digitizer", payload)
   }
@@ -127,22 +129,44 @@ public enum CoreDeviceHIDMessage {
   }
 }
 
-/// The digitizer's number for an edge of the panel in its native orientation, on a device and on a
-/// simulator alike. Measured on an iPhone and an iPad (November 2026): left 1, bottom 3, right 4; a
-/// stroke from the top works with none. On an iOS 27.3 simulator a stroke flagged 3 acts as one from
-/// the bottom edge wherever it starts, and 1 or 2 on a stroke down from mid-screen changed nothing.
-public enum FBSimulatorHIDNativeEdge: UInt64, Codable, Sendable, CaseIterable {
-  case none = 0, left = 1, bottom = 3, right = 4
+/// An edge of the panel in its native orientation. A simulator and a device number the edges
+/// differently, so each side sends its own number.
+public enum FBSimulatorHIDNativeEdge: String, Codable, Sendable, CaseIterable {
+  case none, top, left, bottom, right
+
+  /// A simulator's `dtuhidd`: top 1, left 2, bottom 3, right 4. The iPhone Duo simulator's inner screen
+  /// in landscape at rotation 270 has its logical bottom on the panel's left edge, and its split-view
+  /// stroke from the bottom works only flagged 2 (iOS 27.3, December 2026).
+  public var simulatorNumber: UInt64 {
+    switch self {
+    case .none: return 0
+    case .top: return 1
+    case .left: return 2
+    case .bottom: return 3
+    case .right: return 4
+    }
+  }
+
+  /// A device's digitizer, measured on an iPhone and an iPad (November 2026): left 1, bottom 3, right 4;
+  /// a stroke from the top works with none.
+  public var deviceNumber: UInt64 {
+    switch self {
+    case .none, .top: return 0
+    case .left: return 1
+    case .bottom: return 3
+    case .right: return 4
+    }
+  }
 }
 
 /// Edge of the currently oriented logical display. Convert once for the immutable session.
 public enum FBSimulatorHIDLogicalEdge: String, Codable, Sendable, CaseIterable {
   case top, left, bottom, right
 
-  /// Matches the logical-to-panel-native point transform. The panel's top takes no number.
+  /// Matches the logical-to-panel-native point transform.
   public func nativeEdge(for rotation: FBSimulatorHIDDisplayRotation) -> FBSimulatorHIDNativeEdge {
     switch (rotation, self) {
-    case (.rot0, .top), (.rot90, .right), (.rot180, .bottom), (.rot270, .left): return .none
+    case (.rot0, .top), (.rot90, .right), (.rot180, .bottom), (.rot270, .left): return .top
     case (.rot0, .left), (.rot90, .top), (.rot180, .right), (.rot270, .bottom): return .left
     case (.rot0, .bottom), (.rot90, .left), (.rot180, .top), (.rot270, .right): return .bottom
     case (.rot0, .right), (.rot90, .bottom), (.rot180, .left), (.rot270, .top): return .right
