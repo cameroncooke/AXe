@@ -427,11 +427,11 @@ actor PhysicalHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDOwnedCleanupT
     func flush() async throws {}
 
     func sendTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double) async throws {
-        try await send(touch(CGPoint(x: x, y: y), nil, contact.eventType(for: direction)))
+        try await send(touch(CGPoint(x: x, y: y), nil) { contact.eventType(for: direction) })
     }
 
     func sendTwoFingerTouch(direction: FBSimulatorHIDDirection, finger1: CGPoint, finger2: CGPoint) async throws {
-        try await send(touch(finger1, finger2, pair.eventType(for: direction)))
+        try await send(touch(finger1, finger2) { pair.eventType(for: direction) })
     }
 
     func sendButton(direction: FBSimulatorHIDDirection, button: FBSimulatorHIDButton) async throws {
@@ -444,17 +444,20 @@ actor PhysicalHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDOwnedCleanupT
 
     func releaseOwnedInput(_ release: FBSimulatorHIDOwnedRelease) async throws {
         switch release {
-        case let .touch(point): try await send(touch(point, nil, contact.eventType(for: .up)), cleanup: true)
-        case let .pair(first, second): try await send(touch(first, second, pair.eventType(for: .up)), cleanup: true)
+        case let .touch(point): try await send(touch(point, nil) { contact.eventType(for: .up) }, cleanup: true)
+        case let .pair(first, second): try await send(touch(first, second) { pair.eventType(for: .up) }, cleanup: true)
         case let .key(code): try await send(CoreDeviceHIDMessage.key(UInt64(code), down: false), cleanup: true)
         case let .button(button): try await send(button.message(down: false), cleanup: true)
         }
     }
 
-    private func touch(_ first: CGPoint, _ second: CGPoint?, _ phase: DigitizerEventType) throws -> [String: RemoteXPCValue] {
+    /// The phase is taken only once the points are on the display, so a refused touch leaves the
+    /// contact as it was.
+    private func touch(_ first: CGPoint, _ second: CGPoint?,
+                       phase: () -> DigitizerEventType) throws -> [String: RemoteXPCValue] {
         guard let display else { throw CLIOutputFailure(code: "inputUnavailable", message: "A touch needs the device display.") }
-        return CoreDeviceHIDMessage.touch(try display.normalized(first), try second.map(display.normalized), phase: phase,
-                                          edge: edge.deviceNumber, target: display.hidTarget)
+        let points = (try display.normalized(first), try second.map(display.normalized))
+        return CoreDeviceHIDMessage.touch(points.0, points.1, phase: phase(), edge: edge.deviceNumber, target: display.hidTarget)
     }
 
     private func send(_ message: [String: RemoteXPCValue], cleanup: Bool = false) async throws {

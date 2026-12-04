@@ -209,7 +209,7 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
       if hold == .anyInput { await awaitSetUpBeforeFirstInput() }
       try refuseIgnoredTouch()
     }
-    try await send(touch(CGPoint(x: x, y: y), nil, contact.eventType(for: direction)))
+    try await send(touch(CGPoint(x: x, y: y), nil) { contact.eventType(for: direction) })
   }
 
   func sendTwoFingerTouch(direction: FBSimulatorHIDDirection, finger1: CGPoint, finger2: CGPoint) async throws {
@@ -217,12 +217,16 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
       if hold == .anyInput { await awaitSetUpBeforeFirstInput() }
       try refuseIgnoredTouch()
     }
-    try await send(touch(finger1, finger2, twoFingerContact.eventType(for: direction)))
+    try await send(touch(finger1, finger2) { twoFingerContact.eventType(for: direction) })
   }
 
-  private func touch(_ first: CGPoint, _ second: CGPoint?, _ phase: DigitizerEventType) throws -> [String: RemoteXPCValue] {
-    CoreDeviceHIDMessage.touch(try normalizedPoint(first), try second.map(normalizedPoint), phase: phase,
-                               edge: nativeEdge.simulatorNumber, target: displayContext?.hidTarget ?? 0)
+  /// The phase is taken only once the points are on the screen, so a refused touch leaves the
+  /// contact as it was and the next press still starts.
+  private func touch(_ first: CGPoint, _ second: CGPoint?,
+                     phase: () -> DigitizerEventType) throws -> [String: RemoteXPCValue] {
+    let points = (try normalizedPoint(first), try second.map(normalizedPoint))
+    return CoreDeviceHIDMessage.touch(points.0, points.1, phase: phase(),
+                                      edge: nativeEdge.simulatorNumber, target: displayContext?.hidTarget ?? 0)
   }
 
   private func normalizedPoint(_ point: CGPoint) throws -> CGPoint {
@@ -302,9 +306,9 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
   func releaseOwnedInput(_ release: FBSimulatorHIDOwnedRelease) async throws {
     switch release {
     case let .touch(point):
-      try await send(touch(point, nil, contact.eventType(for: .up)), ownedRelease: true)
+      try await send(touch(point, nil) { contact.eventType(for: .up) }, ownedRelease: true)
     case let .pair(first, second):
-      try await send(touch(first, second, twoFingerContact.eventType(for: .up)), ownedRelease: true)
+      try await send(touch(first, second) { twoFingerContact.eventType(for: .up) }, ownedRelease: true)
     case let .key(code):
       try await send(CoreDeviceHIDMessage.key(UInt64(code), down: false), ownedRelease: true)
     case let .button(button):
