@@ -519,6 +519,9 @@ class Target:
         self.launch()
         self.sweep('full')
         self.stage = 'commands'
+        # Back to the top of the page: a device's tree holds only what is on screen, and the sweep's
+        # scrolling leaves the counter above it.
+        self.launch()
         self.readers()
         self.media()
         self.check('device-port prints the line that finds the port', 'device-port', lambda: self.ok('device-port'))
