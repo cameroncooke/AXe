@@ -83,8 +83,20 @@ enum SelectedInputOutput {
         else if response.cleanup == "uncertain" { code = "cleanupUncertain" }
         else if response.enqueuedEventCount > 0 { code = "inputFailed" }
         else { code = "rejectedBeforeInput" }
-        let detail = CLIErrorMapping.readable(response.error)
+        let detail = outsideScreen(response) ?? CLIErrorMapping.readable(response.error)
             ?? (response.enqueuedEventCount == 0 ? "The input was refused." : "Input stopped.")
         return CLIOutputFailure(code: code, message: "\(detail) \(sent)")
+    }
+
+    /// The session refuses a touch off the screen it bound before it sends anything, and its reply
+    /// carries only the error's name, `pointOutsideDisplay`. Say so, with the screen's size in points
+    /// when the reply has the screen it bound.
+    private static func outsideScreen(_ response: SelectedHIDResponse) -> String? {
+        guard response.error?.contains("pointOutsideDisplay") == true else { return nil }
+        guard let context = response.context else { return "The point is outside the screen." }
+        func points(_ value: Double) -> String {
+            value.rounded() == value ? String(Int(value)) : String(format: "%.1f", value)
+        }
+        return "The point is outside the \(points(context.logicalWidth))x\(points(context.logicalHeight)) screen."
     }
 }
