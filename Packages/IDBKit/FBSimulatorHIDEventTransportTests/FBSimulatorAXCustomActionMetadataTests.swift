@@ -73,8 +73,7 @@ struct FBSimulatorAXCustomActionMetadataTests {
 
   private func serialize(_ element: MetadataElement, keys: Set<FBAXKeys>) throws -> [[String: FBSimulatorAXValue]] {
     let raw = try FBSimulatorAccessibilitySerializer.recursiveDescription(fromElement: element,
-      token: "metadata-only", nestedFormat: true, keys: keys, collector: nil,
-      coverageGrid: nil, seenPids: nil)
+      token: "metadata-only", nestedFormat: true, keys: keys)
     return try JSONDecoder().decode([[String: FBSimulatorAXValue]].self,
       from: JSONSerialization.data(withJSONObject: raw))
   }

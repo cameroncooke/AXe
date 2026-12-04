@@ -301,9 +301,9 @@ struct AccessibilityTargetResolverTests {
             """
         )
         let left = try AccessibilityTargetResolver.resolveElement(roots: roots, query: .id("brightness"))
-        #expect(left.applicationPID == 100 && left.inFrontmostApplication)
+        #expect(left.applicationPID == 100)
         let right = try AccessibilityTargetResolver.resolveElement(roots: roots, query: .id("volume"))
-        #expect(right.applicationPID == 200 && !right.inFrontmostApplication)
+        #expect(right.applicationPID == 200)
         // Two apps may use the same identifier for different things; a label that only one has still
         // belongs to that one's process.
         let shared = try decodeElements(
@@ -319,12 +319,12 @@ struct AccessibilityTargetResolverTests {
             """
         )
         let close = try AccessibilityTargetResolver.resolveElement(roots: shared, query: .label("Close"))
-        #expect(close.applicationPID == 200 && !close.inFrontmostApplication)
+        #expect(close.applicationPID == 200)
         let save = try AccessibilityTargetResolver.resolveElement(roots: shared, query: .label("Save"))
-        #expect(save.applicationPID == 100 && save.inFrontmostApplication)
+        #expect(save.applicationPID == 100)
         // One application, as always outside split view.
         let alone = try AccessibilityTargetResolver.resolveElement(roots: [roots[1]], query: .id("volume"))
-        #expect(alone.applicationPID == 200 && alone.inFrontmostApplication)
+        #expect(alone.applicationPID == 200)
     }
 
     private func decodeElements(_ json: String) throws -> [AccessibilityElement] {

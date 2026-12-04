@@ -212,27 +212,6 @@ public enum FBPhysicalAXTreeProjection {
       }
     }
 
-    /// The same application read twice, one element at a time and then a level at a time, for an
-    /// experiment that checks the device answers a level's requests in the order they went. Returns
-    /// the second read and whether the two were the same.
-    public func applicationJSONCompared(_ application: LiveElement) throws -> (json: Data?, same: Bool, serial: TimeInterval, batched: TimeInterval) {
-      guard application.isApplication, objects.indices.contains(application.index),
-            let element = translator.macPlatformElement(fromTranslation: objects[application.index]) as? FBAXPlatformElement else {
-        return (nil, false, 0, 0)
-      }
-      let started = ProcessInfo.processInfo.systemUptime
-      let serial = try bridge.live {
-        try FBPhysicalAXTreeProjection.serialize(element, token: token, additionalKeys: additionalKeys)
-      }
-      let middle = ProcessInfo.processInfo.systemUptime
-      bridge.forgetLiveAnswers()
-      let batched = try bridge.prefetching {
-        try FBPhysicalAXTreeProjection.serialize(element, token: token, additionalKeys: additionalKeys)
-      }
-      let ended = ProcessInfo.processInfo.systemUptime
-      return (batched, serial == batched, middle - started, ended - middle)
-    }
-
     private func objects(attribute: UInt64, parameter: Int?, of element: LiveElement) throws -> [AXPTranslationObject] {
       try Task.checkCancellation()
       guard objects.indices.contains(element.index),
@@ -301,9 +280,7 @@ public enum FBPhysicalAXTreeProjection {
                                 additionalKeys: Set<FBAXKeys> = []) throws -> Data {
     let keys = FBAXKeys.defaultSet.union([.pid, .hidden, .enabled, .frameDict]).union(additionalKeys)
     let descriptions = try FBSimulatorAccessibilitySerializer.recursiveDescription(
-      fromElement: element, token: token, nestedFormat: true, keys: keys,
-      collector: nil, coverageGrid: nil, seenPids: nil
-    )
+      fromElement: element, token: token, nestedFormat: true, keys: keys)
     return try JSONSerialization.data(withJSONObject: descriptions, options: [.sortedKeys])
   }
 

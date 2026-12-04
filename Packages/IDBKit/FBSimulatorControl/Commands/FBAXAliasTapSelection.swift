@@ -232,7 +232,7 @@ extension FBSimulatorAXWorker {
       guard root.acquisitionPID == selection.identity.pid else {
         throw FBSimulatorAXTargetError.wrongPID(expected: selection.identity.pid, actual: root.acquisitionPID)
       }
-      let tree = try serialize(root, observation: observation, remoteContentOptions: nil, includeNativeIdentity: true)
+      let tree = try serialize(root, observation: observation, includeNativeIdentity: true)
       freshRoots = tree.roots
       let index = try selection.currentIndex(in: tree)
       root.close()
@@ -246,7 +246,7 @@ extension FBSimulatorAXWorker {
       let hitHandle = try await commands.accessibilityElementForAcquisition(request: request, worker: self)
       defer { hitHandle.close() }
       hitPID = hitHandle.acquisitionPID
-      let initial = try serialize(hitHandle, observation: observation, remoteContentOptions: nil, includeNativeIdentity: true)
+      let initial = try serialize(hitHandle, observation: observation, includeNativeIdentity: true)
       initialRoots = initial.roots
       let kind = try selection.match(pointRoots: initial.roots, hitPID: hitPID, point: point, index: index)
       switch kind {
@@ -264,7 +264,7 @@ extension FBSimulatorAXWorker {
       let confirmation = try await commands.accessibilityElementForAcquisition(request: confirmRequest, worker: self)
       defer { confirmation.close() }
       confirmedPID = confirmation.acquisitionPID
-      let confirmed = try serialize(confirmation, observation: observation, remoteContentOptions: nil, includeNativeIdentity: true)
+      let confirmed = try serialize(confirmation, observation: observation, includeNativeIdentity: true)
       confirmedRoots = confirmed.roots
       guard try selection.match(pointRoots: confirmed.roots, hitPID: confirmation.acquisitionPID,
               point: point, index: index) == kind,

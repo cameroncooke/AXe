@@ -63,18 +63,12 @@ final class FBAXTranslationDispatcher: NSObject, AXPTranslationTokenDelegateHelp
     self.pushRequest(request)
     var transferred = false
     defer { if !transferred { self.popRequest(request) } }
-    let collector = request.collector
-
-    let translationStart = CFAbsoluteTimeGetCurrent()
     guard let translator = self.translator, let translation = request.perform(withTranslator: translator) else {
       throw FBAccessibilityError.noTranslationObject
     }
-    collector?.translationDuration = CFAbsoluteTimeGetCurrent() - translationStart
     translation.bridgeDelegateToken = request.token
 
-    let conversionStart = CFAbsoluteTimeGetCurrent()
     let rawElement = translator.macPlatformElement(fromTranslation: translation)
-    collector?.elementConversionDuration = CFAbsoluteTimeGetCurrent() - conversionStart
 
     guard let element = rawElement as? FBAXPlatformElement else {
       throw FBAccessibilityError.noTranslationObject
@@ -153,8 +147,6 @@ final class FBAXTranslationDispatcher: NSObject, AXPTranslationTokenDelegateHelp
       }
     }
     let device = request.device
-    let collector = request.collector
-    let logger = request.logger
     let timeoutSeconds = request.requestTimeoutSeconds
     let callbackQueue = self.callbackQueue
     let budget = request.acquisitionBudget
@@ -165,7 +157,6 @@ final class FBAXTranslationDispatcher: NSObject, AXPTranslationTokenDelegateHelp
     let pressGate = request.semanticPressGate
     let pressReads = request.semanticPressRequiresSuccessfulReads
     return { axRequest in
-      logger?.log("Sending Accessibility Request \(String(describing: axRequest))")
       if let budget {
         let phaseLogger = FBControlCoreGlobalConfiguration.defaultLogger
         let signal = DispatchSemaphore(value: 0)
@@ -251,20 +242,16 @@ final class FBAXTranslationDispatcher: NSObject, AXPTranslationTokenDelegateHelp
       group.enter()
       let box = AXPResponseBox()
 
-      let xpcStart = CFAbsoluteTimeGetCurrent()
       FBAXClientTypeRouting.apply(to: axRequest)
       device?.sendAccessibilityRequestAsync(axRequest, completionQueue: callbackQueue) { innerResponse in
         box.response = innerResponse
         group.leave()
       }
       let waitResult = group.wait(timeout: .now() + timeoutSeconds)
-      collector?.addXPCCallDuration(CFAbsoluteTimeGetCurrent() - xpcStart)
 
       if waitResult == .timedOut {
-        logger?.log("Accessibility request \(String(describing: axRequest)) timed out after \(timeoutSeconds)s — returning empty response")
         return Self.emptyResponse()
       }
-      logger?.log("Got Accessibility Response \(String(describing: box.response))")
       return box.response
     }
   }

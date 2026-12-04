@@ -12,12 +12,6 @@ import Foundation
 /// Reference-typed accumulator for the process ids seen during a serialization
 /// traversal. Shared with the remote-content phase so processes already present
 /// in the main tree are skipped during grid hit-testing.
-final class SeenPIDs {
-  private var pids: Set<pid_t> = []
-  func insert(_ pid: pid_t) { pids.insert(pid) }
-  func contains(_ pid: pid_t) -> Bool { pids.contains(pid) }
-}
-
 /// Serializes an `AXPMacPlatformElement` tree into the JSON-ready dictionaries
 /// emitted by the accessibility commands. The values mirror the old
 /// SimulatorBridge implementation for downstream compatibility.
@@ -49,17 +43,14 @@ enum FBSimulatorAccessibilitySerializer {
     token: String,
     nestedFormat: Bool,
     keys: Set<FBAXKeys>,
-    collector: FBAccessibilityProfilingCollector?,
-    coverageGrid: FBAccessibilityCoverageGrid?,
-    seenPids: SeenPIDs?,
     panel: FBAXPanelRead? = nil
   ) throws -> [[String: Any]] {
     try Task.checkCancellation()
     element.axSetBridgeDelegateToken(token)
     if nestedFormat {
-      return try nestedRecursiveDescription(fromElement: element, token: token, keys: keys, collector: collector, coverageGrid: coverageGrid, seenPids: seenPids, panel: panel, transform: nil, attributes: nil, depth: 0).map { [$0] } ?? []
+      return try nestedRecursiveDescription(fromElement: element, token: token, keys: keys, panel: panel, transform: nil, attributes: nil, depth: 0).map { [$0] } ?? []
     }
-    return try flatRecursiveDescription(fromElement: element, token: token, keys: keys, collector: collector, coverageGrid: coverageGrid, seenPids: seenPids, panel: panel, transform: nil, attributes: nil, depth: 0)
+    return try flatRecursiveDescription(fromElement: element, token: token, keys: keys, panel: panel, transform: nil, attributes: nil, depth: 0)
   }
 
   static func formattedDescription(
@@ -67,21 +58,19 @@ enum FBSimulatorAccessibilitySerializer {
     token: String,
     nestedFormat: Bool,
     keys: Set<FBAXKeys>,
-    collector: FBAccessibilityProfilingCollector?,
-    coverageGrid: FBAccessibilityCoverageGrid?,
     transform: FBAXPanelFrameTransform? = nil
   ) throws -> [String: Any] {
     try Task.checkCancellation()
     element.axSetBridgeDelegateToken(token)
     if nestedFormat {
-      guard let root = try nestedRecursiveDescription(fromElement: element, token: token, keys: keys, collector: collector, coverageGrid: coverageGrid, seenPids: nil, panel: nil, transform: transform, attributes: nil, depth: 0) else {
+      guard let root = try nestedRecursiveDescription(fromElement: element, token: token, keys: keys, panel: nil, transform: transform, attributes: nil, depth: 0) else {
         throw FBSimulatorAXSnapshotError.emptyHierarchy
       }
       return root
     }
     var attributes = FBAXElementAttributes(element, keys: keys, includeChildren: false)
     attributes.frameTransform = transform
-    return try accessibilityDictionary(forElement: element, token: token, keys: keys, collector: collector, coverageGrid: coverageGrid, seenPids: nil, discoveryMethod: discoveryMethodRecursive, attributes: attributes)
+    return try accessibilityDictionary(forElement: element, token: token, keys: keys, discoveryMethod: discoveryMethodRecursive, attributes: attributes)
   }
 
   // The values here mirror the old SimulatorBridge implementation for downstream
@@ -90,9 +79,6 @@ enum FBSimulatorAccessibilitySerializer {
     forElement element: FBAXPlatformElement,
     token: String,
     keys: Set<FBAXKeys>,
-    collector: FBAccessibilityProfilingCollector?,
-    coverageGrid: FBAccessibilityCoverageGrid?,
-    seenPids: SeenPIDs?,
     discoveryMethod: String,
     attributes: FBAXElementAttributes? = nil
   ) throws -> [String: Any] {
@@ -101,10 +87,8 @@ enum FBSimulatorAccessibilitySerializer {
     element.axSetBridgeDelegateToken(token)
 
     let elementPid = element.axTranslationPid
-    seenPids?.insert(elementPid)
     let source = attributes ?? FBAXElementAttributes(element, keys: keys, includeChildren: false)
 
-    collector?.incrementElementCount()
 
     var values: [String: Any] = [:]
 
@@ -116,12 +100,10 @@ enum FBSimulatorAccessibilitySerializer {
       guard keys.contains(key) else {
         return
       }
-      collector?.incrementAttributeFetchCount(forKey: key.rawValue)
       values[key.rawValue] = ensureJSONSerializable(value())
     }
 
     // Frame is always computed since it is used by multiple keys and the coverage grid.
-    collector?.incrementAttributeFetchCount(forKey: FBAXKeys.frame.rawValue)
     try Task.checkCancellation()
     let frame = source.frame()
 
@@ -130,14 +112,12 @@ enum FBSimulatorAccessibilitySerializer {
     var role: String?
     var rawRole: String?
     if keys.contains(.role) {
-      collector?.incrementAttributeFetchCount(forKey: FBAXKeys.role.rawValue)
       try Task.checkCancellation()
       rawRole = source.role()
       values[FBAXKeys.role.rawValue] = ensureJSONSerializable(rawRole)
     }
     if keys.contains(.type) {
       if rawRole == nil {
-        collector?.incrementAttributeFetchCount(forKey: FBAXKeys.type.rawValue)
         try Task.checkCancellation()
         rawRole = source.role()
       }
@@ -147,19 +127,6 @@ enum FBSimulatorAccessibilitySerializer {
         role = String(rawRole.dropFirst(2))
       } else {
         role = rawRole
-      }
-    }
-
-    // Mark frame in coverage grid (for non-Application elements).
-    if let coverageGrid {
-      if rawRole == nil {
-        collector?.incrementAttributeFetchCount(forKey: nil)
-        try Task.checkCancellation()
-        rawRole = source.role()
-      }
-      let isApplication = rawRole == "AXApplication" || rawRole == "Application"
-      if !isApplication {
-        coverageGrid.markFilled(with: frame)
       }
     }
 
@@ -179,7 +146,6 @@ enum FBSimulatorAccessibilitySerializer {
     // New values.
     try include(.title, source.title())
     if keys.contains(.frameDict) {
-      collector?.incrementAttributeFetchCount(forKey: FBAXKeys.frameDict.rawValue)
       values[FBAXKeys.frameDict.rawValue] = [
         "x": frame.origin.x,
         "y": frame.origin.y,
@@ -195,7 +161,6 @@ enum FBSimulatorAccessibilitySerializer {
     try include(.contentRequired, source.isRequired())
     try include(.pid, element.axTranslationPid)
     if keys.contains(.traits) {
-      collector?.incrementAttributeFetchCount(forKey: FBAXKeys.traits.rawValue)
       try Task.checkCancellation()
       values[FBAXKeys.traits.rawValue] = source.traits() ?? NSNull()
     }
@@ -216,9 +181,6 @@ enum FBSimulatorAccessibilitySerializer {
     fromElement element: FBAXPlatformElement,
     token: String,
     keys: Set<FBAXKeys>,
-    collector: FBAccessibilityProfilingCollector?,
-    coverageGrid: FBAccessibilityCoverageGrid?,
-    seenPids: SeenPIDs?,
     panel: FBAXPanelRead?,
     transform: FBAXPanelFrameTransform?,
     attributes precomputed: FBAXElementAttributes?,
@@ -228,12 +190,12 @@ enum FBSimulatorAccessibilitySerializer {
     var values: [[String: Any]] = []
     var attributes = precomputed ?? FBAXElementAttributes(element, keys: keys, includeChildren: true)
     guard let subtree = panelSubtree(element, &attributes, panel: panel, inherited: transform, depth: depth) else { return [] }
-    values.append(try accessibilityDictionary(forElement: element, token: token, keys: keys, collector: collector, coverageGrid: coverageGrid, seenPids: seenPids, discoveryMethod: discoveryMethodRecursive, attributes: attributes))
+    values.append(try accessibilityDictionary(forElement: element, token: token, keys: keys, discoveryMethod: discoveryMethodRecursive, attributes: attributes))
     try Task.checkCancellation()
     for (child, childAttributes) in children(of: element, attributes.children(), keys: keys, token: token, panel: panel, depth: depth) {
       try Task.checkCancellation()
       child.axSetBridgeDelegateToken(token)
-      values.append(contentsOf: try flatRecursiveDescription(fromElement: child, token: token, keys: keys, collector: collector, coverageGrid: coverageGrid, seenPids: seenPids, panel: panel, transform: subtree.transform, attributes: childAttributes, depth: depth + 1))
+      values.append(contentsOf: try flatRecursiveDescription(fromElement: child, token: token, keys: keys, panel: panel, transform: subtree.transform, attributes: childAttributes, depth: depth + 1))
     }
     try Task.checkCancellation()
     return values
@@ -243,9 +205,6 @@ enum FBSimulatorAccessibilitySerializer {
     fromElement element: FBAXPlatformElement,
     token: String,
     keys: Set<FBAXKeys>,
-    collector: FBAccessibilityProfilingCollector?,
-    coverageGrid: FBAccessibilityCoverageGrid?,
-    seenPids: SeenPIDs?,
     panel: FBAXPanelRead?,
     transform: FBAXPanelFrameTransform?,
     attributes precomputed: FBAXElementAttributes?,
@@ -254,13 +213,13 @@ enum FBSimulatorAccessibilitySerializer {
     try Task.checkCancellation()
     var attributes = precomputed ?? FBAXElementAttributes(element, keys: keys, includeChildren: true)
     guard let subtree = panelSubtree(element, &attributes, panel: panel, inherited: transform, depth: depth) else { return nil }
-    var values = try accessibilityDictionary(forElement: element, token: token, keys: keys, collector: collector, coverageGrid: coverageGrid, seenPids: seenPids, discoveryMethod: discoveryMethodRecursive, attributes: attributes)
+    var values = try accessibilityDictionary(forElement: element, token: token, keys: keys, discoveryMethod: discoveryMethodRecursive, attributes: attributes)
     var childrenValues: [[String: Any]] = []
     try Task.checkCancellation()
     for (child, childAttributes) in children(of: element, attributes.children(), keys: keys, token: token, panel: panel, depth: depth) {
       try Task.checkCancellation()
       child.axSetBridgeDelegateToken(token)
-      if let childValues = try nestedRecursiveDescription(fromElement: child, token: token, keys: keys, collector: collector, coverageGrid: coverageGrid, seenPids: seenPids, panel: panel, transform: subtree.transform, attributes: childAttributes, depth: depth + 1) {
+      if let childValues = try nestedRecursiveDescription(fromElement: child, token: token, keys: keys, panel: panel, transform: subtree.transform, attributes: childAttributes, depth: depth + 1) {
         childrenValues.append(childValues)
       }
     }
@@ -299,39 +258,31 @@ enum FBSimulatorAccessibilitySerializer {
 // Opt-in traversal. The old entry points and their default key set stay intact.
 extension FBSimulatorAccessibilitySerializer {
   static func recursiveDescription(fromElement element: FBAXPlatformElement, token: String,
-    nestedFormat: Bool, keys: Set<FBAXKeys>, collector: FBAccessibilityProfilingCollector?,
-    coverageGrid: FBAccessibilityCoverageGrid?, seenPids: SeenPIDs?,
-    nativeIdentity: FBAXNativeIdentityCollector,
+    nestedFormat: Bool, keys: Set<FBAXKeys>, nativeIdentity: FBAXNativeIdentityCollector,
     panel: FBAXPanelRead? = nil) throws -> [[String: Any]] {
     try identityDescription(element, token: token, nestedFormat: nestedFormat, keys: keys,
-      collector: collector, coverageGrid: coverageGrid, seenPids: seenPids,
       nativeIdentity: nativeIdentity, panel: panel, transform: nil, attributes: nil, depth: 0)
   }
 
   static func formattedDescription(ofElement element: FBAXPlatformElement, token: String,
-    nestedFormat: Bool, keys: Set<FBAXKeys>, collector: FBAccessibilityProfilingCollector?,
-    coverageGrid: FBAccessibilityCoverageGrid?, nativeIdentity: FBAXNativeIdentityCollector,
+    nestedFormat: Bool, keys: Set<FBAXKeys>, nativeIdentity: FBAXNativeIdentityCollector,
     transform: FBAXPanelFrameTransform? = nil) throws -> [String: Any] {
     if nestedFormat {
       let values = try identityDescription(element, token: token, nestedFormat: true, keys: keys,
-        collector: collector, coverageGrid: coverageGrid, seenPids: nil,
         nativeIdentity: nativeIdentity, panel: nil, transform: transform, attributes: nil, depth: 0)
       guard let root = values.first else { throw FBSimulatorAXSnapshotError.emptyHierarchy }
       return root
     }
     var attributes = FBAXElementAttributes(element, keys: keys, includeChildren: false)
     attributes.frameTransform = transform
-    return try identityDictionary(element, token: token, keys: keys, collector: collector,
-      coverageGrid: coverageGrid, seenPids: nil, nativeIdentity: nativeIdentity, depth: 0, attributes: attributes)
+    return try identityDictionary(element, token: token, keys: keys, nativeIdentity: nativeIdentity, depth: 0, attributes: attributes)
   }
 
   static func identityDictionary(_ element: FBAXPlatformElement, token: String,
-    keys: Set<FBAXKeys>, collector: FBAccessibilityProfilingCollector?,
-    coverageGrid: FBAccessibilityCoverageGrid?, seenPids: SeenPIDs?,
-    nativeIdentity: FBAXNativeIdentityCollector, depth: Int,
+    keys: Set<FBAXKeys>, nativeIdentity: FBAXNativeIdentityCollector, depth: Int,
     attributes: FBAXElementAttributes? = nil) throws -> [String: Any] {
     var values = try accessibilityDictionary(forElement: element, token: token, keys: keys,
-      collector: collector, coverageGrid: coverageGrid, seenPids: seenPids, discoveryMethod: "recursive",
+      discoveryMethod: "recursive",
       attributes: attributes)
     if let identity = nativeIdentity.identity(of: element, depth: depth) {
       values["nativeIdentity"] = ["pid": identity.pid, "objectID": String(identity.objectID)]
@@ -340,17 +291,14 @@ extension FBSimulatorAccessibilitySerializer {
   }
 
   private static func identityDescription(_ element: FBAXPlatformElement, token: String,
-    nestedFormat: Bool, keys: Set<FBAXKeys>, collector: FBAccessibilityProfilingCollector?,
-    coverageGrid: FBAccessibilityCoverageGrid?, seenPids: SeenPIDs?,
-    nativeIdentity: FBAXNativeIdentityCollector, panel: FBAXPanelRead?,
+    nestedFormat: Bool, keys: Set<FBAXKeys>, nativeIdentity: FBAXNativeIdentityCollector, panel: FBAXPanelRead?,
     transform: FBAXPanelFrameTransform?, attributes precomputed: FBAXElementAttributes?,
     depth: Int) throws -> [[String: Any]] {
     try Task.checkCancellation()
     element.axSetBridgeDelegateToken(token)
     var attributes = precomputed ?? FBAXElementAttributes(element, keys: keys, includeChildren: true)
     guard let subtree = panelSubtree(element, &attributes, panel: panel, inherited: transform, depth: depth) else { return [] }
-    var values = try identityDictionary(element, token: token, keys: keys, collector: collector,
-      coverageGrid: coverageGrid, seenPids: seenPids, nativeIdentity: nativeIdentity, depth: depth,
+    var values = try identityDictionary(element, token: token, keys: keys, nativeIdentity: nativeIdentity, depth: depth,
       attributes: attributes)
     var descendants: [[String: Any]] = []
     let identityChildren = nativeIdentity.children(from: attributes.nativeIdentityChildren())
@@ -358,7 +306,6 @@ extension FBSimulatorAccessibilitySerializer {
       try Task.checkCancellation()
       child.axSetBridgeDelegateToken(token)
       descendants += try identityDescription(child, token: token, nestedFormat: nestedFormat, keys: keys,
-        collector: collector, coverageGrid: coverageGrid, seenPids: seenPids,
         nativeIdentity: nativeIdentity, panel: panel, transform: subtree.transform,
         attributes: childAttributes, depth: depth + 1)
     }

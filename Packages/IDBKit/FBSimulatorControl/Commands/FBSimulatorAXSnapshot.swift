@@ -5,7 +5,6 @@ public enum FBSimulatorAXSnapshotError: Error, Sendable {
   case staleContext
   case wrongSimulator
   case invalidSelection
-  case invalidRemoteOptions
   case emptyHierarchy
   case emptySelector
   case notFound
@@ -343,11 +342,10 @@ public struct FBSimulatorAXSnapshot: Sendable {
   /// Reads on the dedicated AX worker; only immutable data leaves that worker.
   public static func read(
     for simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation,
-    freshnessProvider: any FBSimulatorHIDFreshnessProvider,
-    remoteContentOptions: FBAccessibilityRemoteContentOptions? = nil
+    freshnessProvider: any FBSimulatorHIDFreshnessProvider
   ) async throws -> Self {
     try await FBSimulatorAXWorker.shared.read(for: simulator, observation: observation,
-      freshnessProvider: freshnessProvider, remoteContentOptions: remoteContentOptions)
+      freshnessProvider: freshnessProvider)
   }
 
   public static func atPoint(
@@ -397,7 +395,7 @@ actor FBSimulatorAXWorker {
       .accessibilityElementForSnapshot(request: request, worker: self)
     let data: Data = try {
       defer { root.close() }
-      let snapshot = try serialize(root, observation: observation, remoteContentOptions: nil)
+      let snapshot = try serialize(root, observation: observation)
       let matches = snapshot.roots.flatMap(\.flattened).filter { $0.identifier == identifier }
       guard matches.count == 1, let node = matches.first, node.type == "Slider", node.pid == expectedPID else {
         throw FBSimulatorAXSnapshotError.invalidSelection
@@ -414,26 +412,19 @@ actor FBSimulatorAXWorker {
     return data
   }
 
-  /// Reads the selected frontmost tree, optionally with bounded remote grid discovery.
+  /// Reads the selected frontmost tree.
   func read(
     for simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation,
-    freshnessProvider: any FBSimulatorHIDFreshnessProvider,
-    remoteContentOptions: FBAccessibilityRemoteContentOptions? = nil
+    freshnessProvider: any FBSimulatorHIDFreshnessProvider
   ) async throws -> FBSimulatorAXSnapshot {
     try Task.checkCancellation()
-    if let options = remoteContentOptions {
-      guard options.gridStepSize.isFinite, options.gridStepSize > 0,
-            options.maxPoints > 0, options.maxPoints <= 256 else {
-        throw FBSimulatorAXSnapshotError.invalidRemoteOptions
-      }
-    }
     try await validateSelection(simulator, observation: observation, provider: freshnessProvider)
     let request = FBAXTranslationRequest(kind: .frontmostApplication,
       pointDisplayID: observation.axDisplayID, displayContext: observation.displayContext)
     let handle = try await FBSimulatorAccessibilityCommands(simulator: simulator)
       .accessibilityElementForSnapshot(request: request, worker: self)
     defer { handle.close() }
-    let result = try serialize(handle, observation: observation, remoteContentOptions: remoteContentOptions)
+    let result = try serialize(handle, observation: observation)
     try FBSimulatorAXSnapshot.requireSame(observation, try await freshnessProvider.observation())
     try Task.checkCancellation()
     guard result.roots.contains(where: { !$0.children.isEmpty }) else {
@@ -457,7 +448,7 @@ actor FBSimulatorAXWorker {
     let handle = try await FBSimulatorAccessibilityCommands(simulator: simulator)
       .accessibilityElementForSnapshot(request: nativeRequest, worker: self)
     defer { handle.close() }
-    let result = try serialize(handle, observation: observation, remoteContentOptions: nil)
+    let result = try serialize(handle, observation: observation)
     try FBSimulatorAXSnapshot.requireSame(observation, try await freshnessProvider.observation())
     try Task.checkCancellation()
     return result
@@ -478,12 +469,10 @@ actor FBSimulatorAXWorker {
   }
 
   func serialize(_ handle: FBAccessibilityElement,
-                                observation: FBSimulatorHIDSessionObservation,
-                                remoteContentOptions: FBAccessibilityRemoteContentOptions?) throws -> FBSimulatorAXSnapshot {
+                                observation: FBSimulatorHIDSessionObservation) throws -> FBSimulatorAXSnapshot {
     try Task.checkCancellation()
     let response = try handle.serialize(with: FBAccessibilityRequestOptions(
-      nestedFormat: true, keys: Self.snapshotKeys,
-      remoteContentOptions: remoteContentOptions))
+      nestedFormat: true, keys: Self.snapshotKeys))
     // The existing serializer boundary is untyped. Convert once; all lookup data is typed.
     let data = try JSONSerialization.data(withJSONObject: response.elements)
     try Task.checkCancellation()
@@ -495,14 +484,13 @@ actor FBSimulatorAXWorker {
 extension FBSimulatorAXSnapshot {
   public static func read(for simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation,
     freshnessProvider: any FBSimulatorHIDFreshnessProvider,
-    remoteContentOptions: FBAccessibilityRemoteContentOptions? = nil,
     includeNativeIdentity: Bool) async throws -> Self {
     if !includeNativeIdentity {
       return try await read(for: simulator, observation: observation,
-        freshnessProvider: freshnessProvider, remoteContentOptions: remoteContentOptions)
+        freshnessProvider: freshnessProvider)
     }
     return try await FBSimulatorAXWorker.shared.read(for: simulator, observation: observation,
-      freshnessProvider: freshnessProvider, remoteContentOptions: remoteContentOptions, includeNativeIdentity: true)
+      freshnessProvider: freshnessProvider, includeNativeIdentity: true)
   }
 
   public static func atPoint(_ point: CGPoint, for simulator: FBSimulator,
@@ -518,12 +506,11 @@ extension FBSimulatorAXSnapshot {
 }
 
 extension FBSimulatorAXWorker {
-  func serialize(_ handle: FBAccessibilityElement, observation: FBSimulatorHIDSessionObservation,
-    remoteContentOptions: FBAccessibilityRemoteContentOptions?, includeNativeIdentity: Bool) throws -> FBSimulatorAXSnapshot {
-    if !includeNativeIdentity { return try serialize(handle, observation: observation, remoteContentOptions: remoteContentOptions) }
+  func serialize(_ handle: FBAccessibilityElement, observation: FBSimulatorHIDSessionObservation, includeNativeIdentity: Bool) throws -> FBSimulatorAXSnapshot {
+    if !includeNativeIdentity { return try serialize(handle, observation: observation) }
     let identities = FBAXNativeIdentityCollector()
     let response = try handle.serialize(with: FBAccessibilityRequestOptions(nestedFormat: true,
-      keys: Self.snapshotKeys, remoteContentOptions: remoteContentOptions), nativeIdentity: identities)
+      keys: Self.snapshotKeys), nativeIdentity: identities)
     let data = try JSONSerialization.data(withJSONObject: response.elements)
     try Task.checkCancellation()
     return try FBSimulatorAXSnapshot(observation: observation, jsonData: data,
@@ -531,11 +518,10 @@ extension FBSimulatorAXWorker {
   }
 
   func read(for simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation,
-    freshnessProvider: any FBSimulatorHIDFreshnessProvider,
-    remoteContentOptions: FBAccessibilityRemoteContentOptions?, includeNativeIdentity: Bool) async throws -> FBSimulatorAXSnapshot {
+    freshnessProvider: any FBSimulatorHIDFreshnessProvider, includeNativeIdentity: Bool) async throws -> FBSimulatorAXSnapshot {
     if !includeNativeIdentity {
       return try await read(for: simulator, observation: observation,
-        freshnessProvider: freshnessProvider, remoteContentOptions: remoteContentOptions)
+        freshnessProvider: freshnessProvider)
     }
     try Task.checkCancellation()
     try await validateSelection(simulator, observation: observation, provider: freshnessProvider)
@@ -546,8 +532,7 @@ extension FBSimulatorAXWorker {
     let handle = try await FBSimulatorAccessibilityCommands(simulator: simulator)
       .accessibilityElementForSnapshot(request: request, worker: self)
     defer { handle.close() }
-    let result = try serialize(handle, observation: observation, remoteContentOptions: remoteContentOptions,
-      includeNativeIdentity: true)
+    let result = try serialize(handle, observation: observation, includeNativeIdentity: true)
     try FBSimulatorAXSnapshot.requireSame(observation, try await freshnessProvider.observation())
     try budget.check(); try Task.checkCancellation()
     guard result.roots.contains(where: { !$0.children.isEmpty }) else { throw FBSimulatorAXSnapshotError.emptyHierarchy }
@@ -569,7 +554,7 @@ extension FBSimulatorAXWorker {
     let handle = try await FBSimulatorAccessibilityCommands(simulator: simulator)
       .accessibilityElementForSnapshot(request: request, worker: self)
     defer { handle.close() }
-    let result = try serialize(handle, observation: observation, remoteContentOptions: nil, includeNativeIdentity: true)
+    let result = try serialize(handle, observation: observation, includeNativeIdentity: true)
     try FBSimulatorAXSnapshot.requireSame(observation, try await freshnessProvider.observation())
     try budget.check(); try Task.checkCancellation()
     return result

@@ -224,7 +224,7 @@ extension FBSimulatorAXWorker {
           pendingAttempt = nil
           throw FBAXAcquisitionStop(outcome: .processChanged)
         }
-        let candidate = try serialize(handle, observation: observation, remoteContentOptions: nil, includeNativeIdentity: includeNativeIdentity)
+        let candidate = try serialize(handle, observation: observation, includeNativeIdentity: includeNativeIdentity)
         pendingAttempt?.data = candidate.jsonData
         try budget.check()
         // A new root request detects process switches during serialization.
@@ -418,7 +418,7 @@ extension FBSimulatorAXWorker {
         guard hitPID == expectedPID else {
           throw FBSimulatorAXTargetError.wrongPID(expected: expectedPID, actual: hitPID)
         }
-        let candidate = try serialize(handle, observation: observation, remoteContentOptions: nil, includeNativeIdentity: includeNativeIdentity)
+        let candidate = try serialize(handle, observation: observation, includeNativeIdentity: includeNativeIdentity)
         data = candidate.jsonData
         try FBAXPointReadRules.directHit(candidate.roots, expectedPID: expectedPID, hitPID: hitPID)
         return candidate

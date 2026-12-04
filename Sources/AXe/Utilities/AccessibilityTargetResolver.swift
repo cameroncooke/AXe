@@ -5,6 +5,17 @@ enum AccessibilityQuery {
     case label(String)
     case value(String)
 
+    /// Whether the selector names this element: its trimmed ID, label or value, and the exact type when
+    /// one is given. The same test on a simulator and on a device.
+    func matches(_ element: AccessibilityElement, elementType: String? = nil) -> Bool {
+        guard elementType == nil || element.type == elementType else { return false }
+        switch self {
+        case .id(let value): return element.normalizedUniqueId == value.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .label(let value): return element.normalizedLabel == value.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .value(let value): return element.normalizedValue == value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
     var allowsSiblingRedirection: Bool {
         switch self {
         case .label:
@@ -52,20 +63,7 @@ struct AccessibilityMatch {
     let element: AccessibilityElement
     let selectorDescription: String
     let applicationFrame: AccessibilityElement.Frame?
-    let applicationPID: Int32?
-    /// False for the second application of a split view; the frontmost application is the first one.
-    /// An owned accessibility route reaches either by `applicationPID`.
-    let inFrontmostApplication: Bool
-
-    init(element: AccessibilityElement, selectorDescription: String,
-         applicationFrame: AccessibilityElement.Frame?, applicationPID: Int32? = nil,
-         inFrontmostApplication: Bool = true) {
-        self.element = element
-        self.selectorDescription = selectorDescription
-        self.applicationFrame = applicationFrame
-        self.applicationPID = applicationPID
-        self.inFrontmostApplication = inFrontmostApplication
-    }
+    var applicationPID: Int32? = nil
 }
 
 struct AccessibilityTargetResolver {
@@ -79,29 +77,18 @@ struct AccessibilityTargetResolver {
         query: AccessibilityQuery,
         elementType: String? = nil
     ) throws -> AccessibilityMatch {
-        var allElements = roots.flatMap { $0.flattened() }
-
-        if let elementType {
-            allElements = allElements.filter { $0.type == elementType }
-        }
-
+        let matches = roots.flatMap { $0.flattened() }.filter { query.matches($0, elementType: elementType) }
         let matchedElement: AccessibilityElement
         let selectorDescription: String
 
         switch query {
         case .id(let rawValue):
-            let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let matches = allElements.filter { $0.normalizedUniqueId == value }
             matchedElement = try selectUniqueMatch(matches, kind: "--id", value: rawValue)
             selectorDescription = "--id '\(rawValue)'"
         case .label(let rawValue):
-            let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let matches = allElements.filter { $0.normalizedLabel == value }
             matchedElement = try selectBestLabelMatch(matches, value: rawValue)
             selectorDescription = "--label '\(rawValue)'"
         case .value(let rawValue):
-            let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let matches = allElements.filter { $0.normalizedValue == value }
             matchedElement = try selectBestLabelMatch(matches, kind: "--value", value: rawValue)
             selectorDescription = "--value '\(rawValue)'"
         }
@@ -121,9 +108,7 @@ struct AccessibilityTargetResolver {
             element: matchedElement,
             selectorDescription: selectorDescription,
             applicationFrame: applicationFrame(from: owners.isEmpty ? roots : owners),
-            applicationPID: applicationPID(from: owners),
-            inFrontmostApplication: roots.count < 2 || (owners.count == 1 && owners.first?.pid == roots.first?.pid
-                && roots.first?.pid != nil) || (owners.count != 1 && roots.first.map { contains(matchedElement, in: $0) } == true)
+            applicationPID: applicationPID(from: owners)
         )
     }
 

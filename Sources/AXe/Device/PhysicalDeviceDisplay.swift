@@ -60,7 +60,7 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     var context: FBSimulatorHIDDisplayContext {
         get throws {
             try FBSimulatorHIDDisplayContext(hidTarget: hidTarget,
-                nativePixelSize: CGSize(width: portraitWidth * scale, height: portraitHeight * scale),
+                nativePixelSize: swapsAxes ? CGSize(width: modeHeight, height: modeWidth) : CGSize(width: modeWidth, height: modeHeight),
                 scale: scale, rotation: resolvedOrientation())
         }
     }
@@ -214,31 +214,13 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
 
     /// A point of the current interface in the display's own upright points, which a device hit test takes.
     func nativePoint(_ point: CGPoint) throws -> CGPoint {
-        let (x, y) = (Double(point.x), Double(point.y))
-        switch try resolvedOrientation() {
-        case .rot0: return CGPoint(x: x, y: y)
-        case .rot180: return CGPoint(x: portraitWidth - x, y: portraitHeight - y)
-        case .rot90: return CGPoint(x: y, y: portraitHeight - x)
-        case .rot270: return CGPoint(x: portraitWidth - y, y: x)
-        }
+        try context.nativePoint(fromLogical: point)
     }
 
     /// A frame in the display's own upright points, as SpringBoard reports its own elements, in the
     /// current interface's coordinates.
     func interfaceRect(fromNative rect: CGRect) throws -> CGRect {
-        let orientation = try resolvedOrientation()
-        func interface(_ x: Double, _ y: Double) -> CGPoint {
-            switch orientation {
-            case .rot0: CGPoint(x: x, y: y)
-            case .rot180: CGPoint(x: portraitWidth - x, y: portraitHeight - y)
-            case .rot90: CGPoint(x: portraitHeight - y, y: x)
-            case .rot270: CGPoint(x: y, y: portraitWidth - x)
-            }
-        }
-        let first = interface(Double(rect.minX), Double(rect.minY))
-        let second = interface(Double(rect.maxX), Double(rect.maxY))
-        return CGRect(x: min(first.x, second.x), y: min(first.y, second.y),
-                      width: abs(first.x - second.x), height: abs(first.y - second.y))
+        try context.logicalRect(fromNative: rect)
     }
 
     /// Refuses commands that need the interface orientation when the display state is not trustworthy.

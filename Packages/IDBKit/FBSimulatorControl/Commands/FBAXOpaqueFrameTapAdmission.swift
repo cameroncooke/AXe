@@ -107,9 +107,7 @@ enum FBAXOpaqueFrameTapRules {
     guard let frame = roots.first?.frame else {
       throw FBAXOpaqueFrameTapError.rejected("Native point result has no frame")
     }
-    let native = CGSize(width: context.nativePixelSize.width / context.scale,
-      height: context.nativePixelSize.height / context.scale)
-    for size in [native, context.logicalSize] where frame.contains(CGRect(origin: .zero, size: size)) {
+    for size in [context.nativePointSize, context.logicalSize] where frame.contains(CGRect(origin: .zero, size: size)) {
       throw FBAXOpaqueFrameTapError.rejected("Native point fell through to a container covering the whole panel")
     }
   }
@@ -154,7 +152,7 @@ extension FBSimulatorAXWorker {
       let commands = FBSimulatorAccessibilityCommands(simulator: simulator)
       let handle = try await commands.accessibilityElementForAcquisition(request: request, worker: self)
       defer { handle.close() }
-      let confirmed = try serialize(handle, observation: observation, remoteContentOptions: nil, includeNativeIdentity: true)
+      let confirmed = try serialize(handle, observation: observation, includeNativeIdentity: true)
       confirmedRoots = confirmed.roots; confirmedPID = handle.acquisitionPID
       guard let second = confirmed.roots.first else { throw FBSimulatorAXTargetError.targetMismatch }
       try proof.requireSuccess(node: second)

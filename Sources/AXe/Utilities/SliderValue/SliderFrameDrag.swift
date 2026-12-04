@@ -97,9 +97,6 @@ struct SliderFrameDrag: Sendable {
         case gaveUp(fraction: Double?, reason: GiveUp)
     }
 
-    /// A held slider's value can take this long to reach the accessibility tree; a driver whose
-    /// reads are faster waits this long after a move before it reads.
-    static let settleSeconds = 0.4
 
     let frame: Frame
     let target: Double

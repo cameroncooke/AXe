@@ -186,7 +186,7 @@ extension FBSimulatorAXWorker {
       guard root.acquisitionPID == expectedPID else {
         throw FBSimulatorAXTargetError.wrongPID(expected: expectedPID, actual: root.acquisitionPID)
       }
-      let tree = try serialize(root, observation: observation, remoteContentOptions: nil, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)
+      let tree = try serialize(root, observation: observation, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)
       freshRoots = tree.roots
       if selector.usesNativeIdentity, tree.nativeIdentityMetadata?.complete != true { throw FBSimulatorAXSnapshotError.invalidSelection }
       _ = try selection.validate(in: tree.roots, hitRoots: initialSnapshot.roots,
@@ -199,7 +199,7 @@ extension FBSimulatorAXWorker {
       let confirmation = try await commands.accessibilityElementForAcquisition(request: pointRequest, worker: self)
       defer { confirmation.close() }
       confirmedPID = confirmation.acquisitionPID
-      let confirmed = try serialize(confirmation, observation: observation, remoteContentOptions: nil, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)
+      let confirmed = try serialize(confirmation, observation: observation, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)
       confirmedRoots = confirmed.roots
       _ = try selection.validate(in: tree.roots, hitRoots: confirmed.roots,
         selector: selector, expectedPID: expectedPID, hitPID: confirmation.acquisitionPID,
@@ -215,7 +215,7 @@ extension FBSimulatorAXWorker {
       guard finalRoot.acquisitionPID == expectedPID else {
         throw FBSimulatorAXTargetError.wrongPID(expected: expectedPID, actual: finalRoot.acquisitionPID)
       }
-      let finalTree = try serialize(finalRoot, observation: observation, remoteContentOptions: nil, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)
+      let finalTree = try serialize(finalRoot, observation: observation, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)
       freshRoots = finalTree.roots
       if selector.usesNativeIdentity, finalTree.nativeIdentityMetadata?.complete != true { throw FBSimulatorAXSnapshotError.invalidSelection }
       let target = try selection.validate(in: finalTree.roots, hitRoots: confirmed.roots,

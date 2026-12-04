@@ -313,9 +313,7 @@ enum SliderPickupReadPhase {
             guard pointX >= 0, pointY >= 0, pointX < size.width, pointY < size.height else {
                 throw SliderPickupReadError.rejected("Slider pickup requires an in-bounds point on the current selected display")
             }
-            let normalized = try observation.displayContext.normalizedPoint(from: point)
-            let nativePoint = CGPoint(x: normalized.x * observation.displayContext.nativePixelSize.width / observation.displayContext.scale,
-                                      y: normalized.y * observation.displayContext.nativePixelSize.height / observation.displayContext.scale)
+            let nativePoint = try observation.displayContext.nativePoint(from: point)
             result.point = SliderPickupReadPoint(x: pointX, y: pointY)
             result.nativePoint = SliderPickupReadPoint(x: nativePoint.x, y: nativePoint.y)
             try check()

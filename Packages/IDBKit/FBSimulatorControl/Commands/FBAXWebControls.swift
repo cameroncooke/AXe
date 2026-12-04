@@ -246,7 +246,7 @@ extension FBAXTranslationRequest {
     element.axSetBridgeDelegateToken(token)
     let keys = FBSimulatorAXWorker.snapshotKeys
     var values = try FBSimulatorAccessibilitySerializer.identityDictionary(element, token: token, keys: keys,
-      collector: nil, coverageGrid: nil, seenPids: nil, nativeIdentity: FBAXNativeIdentityCollector(), depth: 0,
+      nativeIdentity: FBAXNativeIdentityCollector(), depth: 0,
       attributes: FBAXElementAttributes(element, keys: keys, includeChildren: false))
     values.removeValue(forKey: "children")
     if FBAXWebControlPolicy.isLinkElement(role: element.axRole(), traits: element.axTraits()) {

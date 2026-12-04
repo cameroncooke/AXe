@@ -133,8 +133,7 @@ public final class FBAccessibilityElement {
     guard let selected else { throw FBSimulatorAXSnapshotError.notFound }
     try budget.check()
     let values = try FBSimulatorAccessibilitySerializer.accessibilityDictionary(forElement: selected,
-      token: request.token, keys: FBSimulatorAXWorker.snapshotKeys, collector: nil,
-      coverageGrid: nil, seenPids: nil, discoveryMethod: "recursive")
+      token: request.token, keys: FBSimulatorAXWorker.snapshotKeys, discoveryMethod: "recursive")
     let data = try JSONSerialization.data(withJSONObject: values)
     guard data.count <= 1_048_576 else { throw FBSimulatorAXSnapshotError.invalidSelection }
     let field = try JSONDecoder().decode(FBSimulatorAXNode.self, from: data)
@@ -171,8 +170,7 @@ public final class FBAccessibilityElement {
       guard !ancestor.axIsHidden(), ancestor.axIsEnabled() else { throw FBSimulatorAXTargetError.targetMismatch }
     }
     let values = try FBSimulatorAccessibilitySerializer.identityDictionary(selected, token: request.token,
-      keys: FBSimulatorAXWorker.snapshotKeys, collector: nil, coverageGrid: nil, seenPids: nil,
-      nativeIdentity: FBAXNativeIdentityCollector(), depth: 0)
+      keys: FBSimulatorAXWorker.snapshotKeys, nativeIdentity: FBAXNativeIdentityCollector(), depth: 0)
     let data = try JSONSerialization.data(withJSONObject: values)
     guard data.count <= 1_048_576 else { throw FBSimulatorAXSnapshotError.invalidSelection }
     let field = try JSONDecoder().decode(FBSimulatorAXNode.self, from: data)
@@ -207,18 +205,11 @@ public final class FBAccessibilityElement {
 
   // MARK: - Serialization
 
-  /// Serialize the element to a full response (preserves profiling/coverage data).
+  /// Serialize the element to a full response.
   public func serialize(with options: FBAccessibilityRequestOptions) throws -> FBAccessibilityElementsResponse {
     if closed {
       throw FBAccessibilityError.closedElement(operation: "serialize")
     }
-    if options.enableProfiling && request.collector == nil {
-      request.collector = FBAccessibilityProfilingCollector()
-    }
-    // Wire the per-request logger from the option so the dispatcher's XPC
-    // callbacks (which capture `request.logger`) actually emit request/response
-    // logging during the serialization walk. Mirrors the `collector` wiring above.
-    request.logger = options.enableLogging ? simulator?.logger : nil
     return try request.run(element, options: options)
   }
 
@@ -226,10 +217,6 @@ public final class FBAccessibilityElement {
   func serialize(with options: FBAccessibilityRequestOptions,
     nativeIdentity: FBAXNativeIdentityCollector) throws -> FBAccessibilityElementsResponse {
     guard !closed else { throw FBAccessibilityError.closedElement(operation: "serialize native identity") }
-    if options.enableProfiling && request.collector == nil {
-      request.collector = FBAccessibilityProfilingCollector()
-    }
-    request.logger = options.enableLogging ? simulator?.logger : nil
     return try request.run(element, options: options, nativeIdentity: nativeIdentity)
   }
 

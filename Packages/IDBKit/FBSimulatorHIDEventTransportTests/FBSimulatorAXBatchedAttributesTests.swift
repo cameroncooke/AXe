@@ -73,11 +73,11 @@ struct FBSimulatorAXBatchedAttributesTests {
     let values: [[String: Any]]
     if let identities {
       values = try FBSimulatorAccessibilitySerializer.recursiveDescription(fromElement: root, token: "read",
-        nestedFormat: nested, keys: Self.keys, collector: nil, coverageGrid: nil, seenPids: nil,
+        nestedFormat: nested, keys: Self.keys,
         nativeIdentity: identities)
     } else {
       values = try FBSimulatorAccessibilitySerializer.recursiveDescription(fromElement: root, token: "read",
-        nestedFormat: nested, keys: Self.keys, collector: nil, coverageGrid: nil, seenPids: nil)
+        nestedFormat: nested, keys: Self.keys)
     }
     return try JSONDecoder().decode(FBSimulatorAXValue.self, from: JSONSerialization.data(withJSONObject: values))
   }

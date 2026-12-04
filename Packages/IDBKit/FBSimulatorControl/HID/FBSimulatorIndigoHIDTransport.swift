@@ -58,9 +58,7 @@ actor FBSimulatorIndigoHIDTransport: FBSimulatorHIDTransport {
   /// measured screen the point is already in portrait points, as the plain commands give it.
   static func portraitPoint(_ point: CGPoint, context: FBSimulatorHIDDisplayContext?) throws -> CGPoint {
     guard let context else { return point }
-    let normalized = try context.normalizedPoint(from: point)
-    return CGPoint(x: normalized.x * context.nativePixelSize.width / context.scale,
-                   y: normalized.y * context.nativePixelSize.height / context.scale)
+    return try context.nativePoint(from: point)
   }
 
   init(

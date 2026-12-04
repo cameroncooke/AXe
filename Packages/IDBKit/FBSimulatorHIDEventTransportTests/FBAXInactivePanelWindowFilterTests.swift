@@ -237,11 +237,11 @@ struct FBAXInactivePanelWindowFilterTests {
     let values: [[String: Any]]
     if let identities {
       values = try FBSimulatorAccessibilitySerializer.recursiveDescription(fromElement: root, token: "read",
-        nestedFormat: nested, keys: keys, collector: nil, coverageGrid: nil, seenPids: nil,
+        nestedFormat: nested, keys: keys,
         nativeIdentity: identities, panel: panel)
     } else {
       values = try FBSimulatorAccessibilitySerializer.recursiveDescription(fromElement: root, token: "read",
-        nestedFormat: nested, keys: keys, collector: nil, coverageGrid: nil, seenPids: nil, panel: panel)
+        nestedFormat: nested, keys: keys, panel: panel)
     }
     return try JSONDecoder().decode(FBSimulatorAXValue.self, from: JSONSerialization.data(withJSONObject: values))
   }

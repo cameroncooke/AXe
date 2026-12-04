@@ -125,6 +125,41 @@ public struct FBSimulatorHIDDisplayContext: Equatable, Sendable {
     }
   }
 
+  /// The panel's size in points, in its native orientation.
+  public var nativePointSize: CGSize {
+    CGSize(width: nativePixelSize.width / scale, height: nativePixelSize.height / scale)
+  }
+
+  /// An oriented logical point in the panel's own points, unchecked: what a hit test on the panel
+  /// takes, on a simulator and a device alike.
+  public func nativePoint(fromLogical point: CGPoint) -> CGPoint {
+    let size = nativePointSize
+    switch rotation {
+    case .rot0: return point
+    case .rot90: return CGPoint(x: point.y, y: size.height - point.x)
+    case .rot180: return CGPoint(x: size.width - point.x, y: size.height - point.y)
+    case .rot270: return CGPoint(x: size.width - point.y, y: point.x)
+    }
+  }
+
+  /// As `nativePoint(fromLogical:)`, refusing a point outside the logical display.
+  public func nativePoint(from point: CGPoint) throws -> CGPoint {
+    _ = try normalizedPoint(from: point)
+    return nativePoint(fromLogical: point)
+  }
+
+  /// A frame in the panel's own points as a frame of the oriented interface, as SpringBoard reports
+  /// its windows in native orientation.
+  public func logicalRect(fromNative frame: CGRect) -> CGRect {
+    let size = nativePointSize
+    switch rotation {
+    case .rot0: return frame
+    case .rot90: return CGRect(x: size.height - frame.maxY, y: frame.minX, width: frame.height, height: frame.width)
+    case .rot180: return CGRect(x: size.width - frame.maxX, y: size.height - frame.maxY, width: frame.width, height: frame.height)
+    case .rot270: return CGRect(x: frame.minY, y: size.width - frame.maxX, width: frame.height, height: frame.width)
+    }
+  }
+
   /// Converts an oriented logical point to the panel-native normalized digitizer coordinates.
   /// These quarter-turn transforms were checked against guest CADisplay readback in the Duo
   /// routing audit. Points are rejected rather than clamped or silently sent to another display.

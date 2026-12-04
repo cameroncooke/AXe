@@ -24,9 +24,8 @@ extension FBAXTranslationRequest {
   /// The panes, in interface coordinates, or nil when the display shows no split view.
   func splitViewPanes(translator: AXPTranslator, bounds: CGRect) throws -> SplitViewPanes? {
     try Task.checkCancellation()
-    // The middle of the dividing line is the handle's grabber, a separate element without the identifier.
     guard bounds.width > 0, bounds.height > 0,
-          let handle = try splitViewHit(CGPoint(x: bounds.midX, y: bounds.height / 4), translator: translator),
+          let handle = try splitViewHit(FBAXSplitView.handlePoint(in: bounds.size), translator: translator),
           let handleElement = splitViewElement(handle, translator: translator),
           handleElement.axIdentifier() == FBAXSplitView.handleIdentifier,
           let springBoard = splitViewObjects(attribute: 41, parameter: nil, of: handle, translator: translator).first,
@@ -34,7 +33,7 @@ extension FBAXTranslationRequest {
     let card = splitViewObjects(attribute: 63, parameter: FBAXSplitView.sceneCardAttribute, of: springBoard,
                                 translator: translator).first
       .flatMap { splitViewElement($0, translator: translator) }
-      .flatMap { $0.axIdentifier()?.hasPrefix(FBAXSplitView.cardPrefix) == true ? splitViewInterfaceFrame($0.axFrame()) : nil }
+      .flatMap { FBAXSplitView.isCard($0.axIdentifier()) ? splitViewInterfaceFrame($0.axFrame()) : nil }
     let panes = FBAXSplitView.panes(handle: splitViewInterfaceFrame(handleElement.axFrame()), card: card, bounds: bounds)
     return SplitViewPanes(leading: panes.leading, trailing: panes.trailing, springBoard: springBoard)
   }
@@ -188,7 +187,7 @@ extension FBAXTranslationRequest {
       guard visited < FBAXSplitView.windowReadLimit else { return }
       visited += 1
       element.axSetBridgeDelegateToken(token)
-      if element.axIdentifier()?.hasPrefix(FBAXSplitView.cardPrefix) == true, let label = element.axLabel() {
+      if FBAXSplitView.isCard(element.axIdentifier()), let label = element.axLabel() {
         cards.append((label, splitViewInterfaceFrame(element.axFrame())))
         return
       }
@@ -284,8 +283,7 @@ extension FBAXTranslationRequest {
     if !others.isEmpty {
       // The one card SpringBoard hands over is the frontmost app's; the rest are in its tree.
       let tree = try FBSimulatorAccessibilitySerializer.recursiveDescription(
-        fromElement: springBoardElement, token: token, nestedFormat: true, keys: keys, collector: nil,
-        coverageGrid: nil, seenPids: nil, panel: splitViewPanelRead())
+        fromElement: springBoardElement, token: token, nestedFormat: true, keys: keys, panel: splitViewPanelRead())
       home = tree
       cards += FBAXSplitView.windowCards(in: tree)
       for object in others {
@@ -298,8 +296,7 @@ extension FBAXTranslationRequest {
     guard !placed.frontmostPlaced else { return placed.applications }
     // The frontmost app has slid off the screen, which shows the home screen: that is what can be used.
     let springBoardTree = try home ?? FBSimulatorAccessibilitySerializer.recursiveDescription(
-      fromElement: springBoardElement, token: token, nestedFormat: true, keys: keys, collector: nil,
-      coverageGrid: nil, seenPids: nil, panel: splitViewPanelRead())
+      fromElement: springBoardElement, token: token, nestedFormat: true, keys: keys, panel: splitViewPanelRead())
     return springBoardTree + placed.applications
   }
 
@@ -321,8 +318,7 @@ extension FBAXTranslationRequest {
     if origin == nil, let element = splitViewElement(springBoard, translator: translator) {
       origin = FBAXSplitView.windowOrigin(applicationLabel: label, size: size,
         cards: FBAXSplitView.windowCards(in: try FBSimulatorAccessibilitySerializer.recursiveDescription(
-          fromElement: element, token: token, nestedFormat: true, keys: keys, collector: nil,
-          coverageGrid: nil, seenPids: nil, panel: splitViewPanelRead())))
+          fromElement: element, token: token, nestedFormat: true, keys: keys, panel: splitViewPanelRead())))
     }
     guard let origin, origin != .zero else { return elements }
     if let many = elements as? [[String: Any]] { return many.map { FBAXSplitView.moved($0, by: origin) } }
@@ -337,8 +333,7 @@ extension FBAXTranslationRequest {
                                      panel: FBAXPanelRead?, offsets: [CGPoint] = []) throws -> [[String: Any]]? {
     guard let application = splitViewElement(object, translator: translator) else { return nil }
     let tree = try FBSimulatorAccessibilitySerializer.recursiveDescription(
-      fromElement: application, token: token, nestedFormat: true, keys: keys, collector: collector,
-      coverageGrid: nil, seenPids: nil, panel: panel)
+      fromElement: application, token: token, nestedFormat: true, keys: keys, panel: panel)
     return offsets.isEmpty ? tree
       : try droppingUnreachableWindows(tree, application: application, offsets: offsets, translator: translator)
   }
@@ -474,7 +469,7 @@ extension FBAXTranslationRequest {
   /// is at the bar's left end; where an app was opened from another, a link back takes that place. A
   /// point between two items answers nothing.
   private func springBoardApplication(translator: AXPTranslator) throws -> AXPTranslationObject? {
-    for point in [CGPoint(x: 36, y: 16), CGPoint(x: 24, y: 16), CGPoint(x: 60, y: 16), CGPoint(x: 150, y: 16)] {
+    for point in FBAXSplitView.statusBarPoints {
       guard let object = try splitViewHit(point, translator: translator) else { continue }
       guard let application = splitViewObjects(attribute: 41, parameter: nil, of: object, translator: translator).first,
             application.isApplicationElement, application.pid == object.pid else { return nil }
@@ -488,7 +483,7 @@ extension FBAXTranslationRequest {
     splitViewObjects(attribute: 63, parameter: FBAXSplitView.sceneCardAttribute, of: springBoard, translator: translator)
       .compactMap { splitViewElement($0, translator: translator) }
       .compactMap { card -> FBAXSplitView.WindowCard? in
-        guard card.axIdentifier()?.hasPrefix(FBAXSplitView.cardPrefix) == true, let label = card.axLabel() else { return nil }
+        guard FBAXSplitView.isCard(card.axIdentifier()), let label = card.axLabel() else { return nil }
         return (label, splitViewInterfaceFrame(card.axFrame()))
       }
   }

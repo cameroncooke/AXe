@@ -120,6 +120,10 @@ final class SelectedKeyboardFocusGuard: FBSimulatorHIDKeyboardAdmissionGuard {
 
     /// Letters, digits, space, punctuation and Shift only add text; any other key (Return, Tab,
     /// Escape, arrows, Command, Control, Option) can move focus, as can whatever a delay waits for.
+    /// Command, Control and Option, left and right: a key pressed with one held is a shortcut, which can
+    /// move focus. Shift is not one.
+    nonisolated static let shortcutModifiers: Set<UInt32> = [224, 226, 227, 228, 230, 231]
+
     nonisolated static func onlyAddsText(_ keyCode: UInt32) -> Bool {
         (4...39).contains(keyCode) || (44...56).contains(keyCode) || keyCode == 225 || keyCode == 229
     }
@@ -129,7 +133,6 @@ final class SelectedKeyboardFocusGuard: FBSimulatorHIDKeyboardAdmissionGuard {
     /// 16 keys, Return then a 0.3 s wait then "a" sent the "a" after focus had left the field.
     static func checkedKeyDowns(in events: [SelectedKeyboardPrimitive], interval: Int) -> Set<Int> {
         var checked: Set<Int> = []
-        let shortcutModifiers: Set<UInt32> = [224, 226, 227, 228, 230, 231]
         var index = 0
         var mayHaveMoved = true
         var heldShortcutModifiers: Set<UInt32> = []

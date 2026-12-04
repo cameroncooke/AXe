@@ -49,14 +49,13 @@ struct FBAXInactivePanelWindowFilter: Equatable {
 /// inverse of `FBSimulatorHIDDisplayContext.normalizedPoint(from:)`. Half turns keep the window
 /// shape, so they cannot be recognised and are left alone.
 struct FBAXPanelFrameTransform: Equatable {
-  let nativeSize: CGSize
-  let rotation: FBSimulatorHIDDisplayRotation
+  let context: FBSimulatorHIDDisplayContext
+  var nativeSize: CGSize { context.nativePointSize }
+  var rotation: FBSimulatorHIDDisplayRotation { context.rotation }
 
   init?(context: FBSimulatorHIDDisplayContext) {
     guard context.rotation == .rot90 || context.rotation == .rot270 else { return nil }
-    nativeSize = CGSize(width: context.nativePixelSize.width / context.scale,
-      height: context.nativePixelSize.height / context.scale)
-    rotation = context.rotation
+    self.context = context
   }
 
   /// A window covering the panel in native orientation. Oriented windows are transposed.
@@ -80,14 +79,7 @@ struct FBAXPanelFrameTransform: Equatable {
   func logicalFrame(_ frame: CGRect) -> CGRect {
     guard [frame.origin.x, frame.origin.y, frame.width, frame.height].allSatisfy(\.isFinite),
           frame != .zero else { return frame }
-    switch rotation {
-    case .rot90:
-      return CGRect(x: nativeSize.height - frame.maxY, y: frame.minX, width: frame.height, height: frame.width)
-    case .rot270:
-      return CGRect(x: frame.minY, y: nativeSize.width - frame.maxX, width: frame.height, height: frame.width)
-    case .rot0, .rot180:
-      return frame
-    }
+    return context.logicalRect(fromNative: frame)
   }
 }
 

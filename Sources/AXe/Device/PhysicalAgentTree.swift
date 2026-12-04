@@ -50,11 +50,7 @@ enum PhysicalAgentTree {
     }
 
     private static func frame(_ element: [String: Any]) -> CGRect? {
-        guard let frame = element["frame"] as? [String: Any],
-              let x = (frame["x"] as? NSNumber)?.doubleValue, let y = (frame["y"] as? NSNumber)?.doubleValue,
-              let width = (frame["width"] as? NSNumber)?.doubleValue, let height = (frame["height"] as? NSNumber)?.doubleValue,
-              width > 0, height > 0 else { return nil }
-        return CGRect(x: x, y: y, width: width, height: height)
+        FBAXSplitView.rect(element["frame"]).flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }
     }
 
     private static func collectTexts(_ element: [String: Any], into texts: inout [(label: String, frame: CGRect)]) {
@@ -172,11 +168,7 @@ enum PhysicalAgentTree {
               children.allSatisfy({ ($0["children"] as? [[String: Any]] ?? []).isEmpty }) else { return application }
         var area: CGRect?
         for child in children {
-            guard let frame = child["frame"] as? [String: Any],
-                  let x = (frame["x"] as? NSNumber)?.doubleValue, let y = (frame["y"] as? NSNumber)?.doubleValue,
-                  let width = (frame["width"] as? NSNumber)?.doubleValue, let height = (frame["height"] as? NSNumber)?.doubleValue,
-                  width > 0, height > 0 else { continue }
-            let rect = CGRect(x: x, y: y, width: width, height: height)
+            guard let rect = frame(child) else { continue }
             area = area.map { $0.union(rect) } ?? rect
         }
         guard let area, area.width >= 2, area.height >= 2 else { return application }

@@ -34,8 +34,7 @@ enum PhysicalAccessibility {
     /// at a time: each level's whole-element reads go together and are answered in the order they went
     /// (iPhone Duo, iOS 27.3, 3 December 2026: 42 reads of five screens, each read both ways, gave the
     /// same tree every time, with up to 21 reads in flight answered in 0.1 s; one at a time they took
-    /// 70 ms each). `AXE_LIVE_BATCH=off` reads one element at a time, and `compare` reads both ways and
-    /// traces whether they matched. Read when the broker starts.
+    /// 70 ms each). `AXE_LIVE_BATCH=off` reads one element at a time. Read when the broker starts.
     static let liveBatch = ProcessInfo.processInfo.environment["AXE_LIVE_BATCH"].flatMap { $0.isEmpty ? nil : $0 }
 
     /// The one application a read wants in full: the process named, or the frontmost when none is.

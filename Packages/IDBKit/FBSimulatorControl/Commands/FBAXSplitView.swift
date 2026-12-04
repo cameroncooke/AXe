@@ -25,6 +25,13 @@ import Foundation
 public enum FBAXSplitView {
   public static let handleIdentifier = "splitview-handle"
   public static let cardPrefix = "card:"
+  /// Where the divider answers: a quarter of the way down the line between the halves. The middle of
+  /// the line is the divider's grabber, a separate element without the identifier.
+  public static func handlePoint(in size: CGSize) -> CGPoint { CGPoint(x: size.width / 2, y: size.height / 4) }
+  /// The status bar's left end, which is SpringBoard's: the clock, or a link back to another app.
+  public static let statusBarPoints = [CGPoint(x: 36, y: 16), CGPoint(x: 24, y: 16), CGPoint(x: 60, y: 16),
+                                       CGPoint(x: 150, y: 16)]
+  public static func isCard(_ identifier: String?) -> Bool { identifier?.hasPrefix(cardPrefix) == true }
   /// The iOS accessibility attribute under which SpringBoard's application names the applications on screen.
   public static let onScreenApplicationsAttribute = 1102
   /// The iOS accessibility attribute under which SpringBoard's application gives one scene's card.
@@ -228,12 +235,8 @@ public enum FBAXSplitView {
     func visit(_ elements: [[String: Any]], depth: Int) {
       for element in elements where leaves.count < limit {
         let children = element["children"] as? [[String: Any]] ?? []
-        if depth > 0, let frame = element["frame"] as? [String: Any],
-           let x = (frame["x"] as? NSNumber)?.doubleValue, let y = (frame["y"] as? NSNumber)?.doubleValue,
-           let width = (frame["width"] as? NSNumber)?.doubleValue,
-           let height = (frame["height"] as? NSNumber)?.doubleValue, width > 0, height > 0,
+        if depth > 0, let rect = rect(element["frame"]), rect.width > 0, rect.height > 0,
            let pid = (element["pid"] as? NSNumber)?.int32Value, pid > 0 {
-          let rect = CGRect(x: x, y: y, width: width, height: height)
           if bounds.contains(rect), !(leaves + containers).contains(where: { $0.frame == rect }) {
             if children.isEmpty { leaves.append((rect, pid)) } else if containers.count < limit { containers.append((rect, pid)) }
           }
@@ -344,7 +347,8 @@ extension FBAXSplitView {
     return (placed, frontmostPlaced)
   }
 
-  static func rect(_ value: Any?) -> CGRect? {
+  /// A serialized `frame` dictionary as a rectangle.
+  public static func rect(_ value: Any?) -> CGRect? {
     guard let frame = value as? [String: Any], let x = (frame["x"] as? NSNumber)?.doubleValue,
           let y = (frame["y"] as? NSNumber)?.doubleValue, let width = (frame["width"] as? NSNumber)?.doubleValue,
           let height = (frame["height"] as? NSNumber)?.doubleValue else { return nil }

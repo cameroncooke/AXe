@@ -230,20 +230,7 @@ enum PhysicalAccessibilityCommands {
 
         /// `ownsPoint` false takes a container whose middle another element has, for a gesture inside it.
         func target(matching query: AccessibilityQuery, elementType: String?, ownsPoint: Bool = true) throws -> Target? {
-            let wanted: String
-            switch query {
-            case .id(let value), .label(let value), .value(let value):
-                wanted = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            let matches = entries.filter { entry in
-                let element = entry.element
-                guard elementType == nil || element.type == elementType else { return false }
-                switch query {
-                case .id: return element.normalizedUniqueId == wanted
-                case .label: return element.normalizedLabel == wanted
-                case .value: return element.normalizedValue == wanted
-                }
-            }
+            let matches = entries.filter { query.matches($0.element, elementType: elementType) }
             guard let match = matches.first else { return nil }
             guard matches.count == 1 else {
                 throw CLIOutputFailure(code: "ambiguousElement",

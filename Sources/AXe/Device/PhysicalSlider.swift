@@ -57,7 +57,7 @@ struct PhysicalSlider {
             case .value(let fraction): current = fraction
             case .notTheSlider: throw Failure("Another element is at the slider's place on screen")
             case .notANumber:
-                guard let fraction = Self.fraction(of: slider.value) else {
+                guard let fraction = SliderFrameDragOperation.fraction(of: slider.value) else {
                     throw Failure("The slider's value is not a number, a percentage or a fraction, so it cannot be set to one")
                 }
                 current = fraction
@@ -71,7 +71,7 @@ struct PhysicalSlider {
             var step = plan.start()
             if case .done = step {
                 // Already there, by a lookup: confirmed by the read the command began with, or a new one.
-                let confirmed = Self.fraction(of: slider.value).flatMap { abs($0 - current) <= plan.tolerance ? current : nil }
+                let confirmed = SliderFrameDragOperation.fraction(of: slider.value).flatMap { abs($0 - current) <= plan.tolerance ? current : nil }
                 let already: Double?
                 if let confirmed { already = confirmed } else { already = try await fresh() }
                 guard let value = already, abs(value - percent / 100) <= plan.tolerance else {
@@ -167,14 +167,6 @@ struct PhysicalSlider {
         }
     }
 
-    static func fraction(of value: FBSimulatorAXValue?) -> Double? {
-        switch value {
-        case .number(let number): SliderFrameDrag.fraction(value: number)
-        case .string(let text): SliderFrameDrag.fraction(text: text)
-        default: nil
-        }
-    }
-
     private enum Look {
         case value(Double)
         /// The device finds something other than the slider at its middle.
@@ -206,7 +198,7 @@ struct PhysicalSlider {
               now.enabled != false, now.hidden != true else {
             throw Failure("The slider moved, was disabled or left the screen during the drag")
         }
-        return Self.fraction(of: now.value)
+        return SliderFrameDragOperation.fraction(of: now.value)
     }
 
     /// The value once it has stopped changing.

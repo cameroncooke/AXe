@@ -176,7 +176,7 @@ struct PadWindow: Equatable, Sendable {
         var found: [PadWindow] = []
         func cards(in element: AccessibilityElement) -> [PadWindow] {
             var held: [PadWindow] = []
-            if element.AXUniqueId?.hasPrefix(FBAXSplitView.cardPrefix) == true, let name = element.AXLabel,
+            if FBAXSplitView.isCard(element.AXUniqueId), let name = element.AXLabel,
                let frame = element.frame, frame.width > 0, frame.height > 0 {
                 held.append(PadWindow(name: name, frame: CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)))
             }
@@ -581,8 +581,7 @@ struct SplitView: PhysicalDeviceCommand {
     private static func divider<T: Sendable>(on simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation,
         _ body: @MainActor (SplitViewState, FBAccessibilityElement?) throws -> T) async throws -> T {
         let size = observation.displayContext.logicalSize
-        // The middle of the line is the divider's grabber, a separate element.
-        let point = CGPoint(x: size.width / 2, y: size.height / 4)
+        let point = FBAXSplitView.handlePoint(in: size)
         let element: FBAccessibilityElement
         do {
             element = try await simulator.accessibilityElement(atLogicalPoint: point, observation: observation, bootstrap: false)

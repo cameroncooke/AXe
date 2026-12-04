@@ -50,6 +50,15 @@ enum GesturePreset: String, CaseIterable, ExpressibleByArgument, Codable, Sendab
         }
     }
 
+    /// The preset laid out inside an element's frame instead of the screen, its finger step no longer
+    /// than a quarter of the stroke and at least 5 points: the same on a simulator and on a device.
+    func inside(_ frame: CGRect, distance: Double, delta: Double) -> (start: CGPoint, end: CGPoint, delta: Double) {
+        let points = coordinates(screenWidth: frame.width, screenHeight: frame.height, distance: distance)
+        return (CGPoint(x: frame.minX + points.startX, y: frame.minY + points.startY),
+                CGPoint(x: frame.minX + points.endX, y: frame.minY + points.endY),
+                min(delta, max(5, hypot(points.endX - points.startX, points.endY - points.startY) / 4)))
+    }
+
     /// `distance` is a scroll's length as a fraction of the screen's height (up, down) or width (left, right);
     /// nil keeps 200 points.
     func coordinates(screenWidth: Double = 390, screenHeight: Double = 844, edgeInset: Double? = nil,
@@ -584,13 +593,10 @@ struct Gesture: PhysicalDeviceCommand {
             if let insideQuery {
                 let found = try await PhysicalAccessibilityCommands.frame(matching: insideQuery, on: input)
                 measured = found.display
-                let points = preset.coordinates(screenWidth: found.frame.width, screenHeight: found.frame.height,
-                    distance: distance ?? Self.insideDistance)
-                let length = hypot(points.endX - points.startX, points.endY - points.startY)
-                inside = SelectedHIDPath(kind: .swipe, startX: found.frame.minX + points.startX,
-                    startY: found.frame.minY + points.startY, endX: found.frame.minX + points.endX,
-                    endY: found.frame.minY + points.endY, duration: duration ?? preset.defaultDuration,
-                    delta: min(delta ?? preset.defaultDelta, max(5, length / 4)),
+                let laid = preset.inside(found.frame, distance: distance ?? Self.insideDistance,
+                    delta: delta ?? preset.defaultDelta)
+                inside = SelectedHIDPath(kind: .swipe, startX: laid.start.x, startY: laid.start.y, endX: laid.end.x,
+                    endY: laid.end.y, duration: duration ?? preset.defaultDuration, delta: laid.delta,
                     preDelay: preDelay ?? 0, postDelay: postDelay ?? 0)
             }
             if let query = until.query {
@@ -692,11 +698,10 @@ struct Gesture: PhysicalDeviceCommand {
             guard let frame = match.element.frame, frame.width > 0, frame.height > 0 else {
                 throw CLIError(errorDescription: "The element to scroll inside has no frame.", code: .elementNotFound)
             }
-            let inside = preset.coordinates(screenWidth: frame.width, screenHeight: frame.height,
-                distance: distance ?? Self.insideDistance)
-            swipe = LegacySwipe(width: swipe.width, height: swipe.height, startX: frame.x + inside.startX,
-                startY: frame.y + inside.startY, endX: frame.x + inside.endX, endY: frame.y + inside.endY,
-                duration: swipe.duration, delta: min(swipe.delta, max(5, hypot(inside.endX - inside.startX, inside.endY - inside.startY) / 4)))
+            let laid = preset.inside(CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height),
+                distance: distance ?? Self.insideDistance, delta: swipe.delta)
+            swipe = LegacySwipe(width: swipe.width, height: swipe.height, startX: laid.start.x, startY: laid.start.y,
+                endX: laid.end.x, endY: laid.end.y, duration: swipe.duration, delta: laid.delta)
         }
         logger.info().log("Performing \(preset.description)")
         logger.info().log("Screen size: \(swipe.width)x\(swipe.height)")

@@ -524,7 +524,6 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
     /// key is held and the next key down follows a key that can move focus or a wait, or is the
     /// `interval`th since the last check, as `--focus-check-interval` asks and a simulator does.
     nonisolated static func parts(_ events: [SelectedKeyboardPrimitive], interval: Int = SelectedKeyboardRequest.defaultFocusCheckInterval) -> [KeyPart] {
-        let shortcutModifiers: Set<UInt32> = [224, 226, 227, 228, 230, 231]
         var parts = [KeyPart()]
         var held: Set<UInt32> = []
         var mayHaveMoved = false
@@ -566,7 +565,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
                     downsSinceCheck += 1
                     mayHaveMoved = !SelectedKeyboardFocusGuard.onlyAddsText(code) || !shortcutHeld.isEmpty
                 }
-                if shortcutModifiers.contains(code) { shortcutHeld.insert(code) }
+                if SelectedKeyboardFocusGuard.shortcutModifiers.contains(code) { shortcutHeld.insert(code) }
                 held.insert(code)
                 parts[parts.count - 1].events.append(.keyboard(direction: .down, keyCode: code))
             }

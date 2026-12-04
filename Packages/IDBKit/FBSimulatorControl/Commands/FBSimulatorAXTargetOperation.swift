@@ -466,7 +466,7 @@ extension FBSimulatorAXWorker {
     }
     defer { handle.close() }
     let hitPID = handle.acquisitionPID
-    let result = try serialize(handle, observation: observation, remoteContentOptions: nil, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)
+    let result = try serialize(handle, observation: observation, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)
     try budget.check()
     if let checkBoxChild {
       return try await validateCheckBoxChild(for: simulator, expectedPID: expectedPID, selector: selector,
@@ -506,7 +506,7 @@ extension FBSimulatorAXWorker {
         defer { treeHandle.close() }
         let treePID = treeHandle.acquisitionPID
         guard treePID == expectedPID else { throw FBSimulatorAXTargetError.wrongPID(expected: expectedPID, actual: treePID) }
-        let tree = try serialize(treeHandle, observation: observation, remoteContentOptions: nil, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)
+        let tree = try serialize(treeHandle, observation: observation, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)
         freshRoots = tree.roots
         if selector.usesNativeIdentity, tree.nativeIdentityMetadata?.complete != true {
           throw FBSimulatorAXSnapshotError.invalidSelection
@@ -551,7 +551,7 @@ extension FBSimulatorAXWorker {
         defer { confirmHandle.close() }
         let confirmedPID = confirmHandle.acquisitionPID
         confirmedHitPID = confirmedPID
-        let confirmation = try serialize(confirmHandle, observation: observation, remoteContentOptions: nil, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)
+        let confirmation = try serialize(confirmHandle, observation: observation, includeNativeIdentity: includeNativeIdentity || selector.usesNativeIdentity)
         confirmedRoots = confirmation.roots
         try budget.check(); try Task.checkCancellation()
         guard confirmation.roots.count == 1, let confirmed = confirmation.roots.first,
@@ -620,7 +620,7 @@ extension FBSimulatorAXWorker {
       guard root.acquisitionPID == expectedPID else {
         throw FBSimulatorAXTargetError.wrongPID(expected: expectedPID, actual: root.acquisitionPID)
       }
-      let tree = try serialize(root, observation: observation, remoteContentOptions: nil, includeNativeIdentity: includeNativeIdentity)
+      let tree = try serialize(root, observation: observation, includeNativeIdentity: includeNativeIdentity)
       freshRoots = tree.roots
       guard let chain = FBSimulatorAXButtonLeafSelection.resolve(in: tree.roots, selector: selector),
             chain.matchingIndices.count == reference.buttonLeafChainCount,
@@ -639,7 +639,7 @@ extension FBSimulatorAXWorker {
       let confirmation = try await commands.accessibilityElementForAcquisition(request: confirmRequest, worker: self)
       defer { confirmation.close() }
       confirmedPID = confirmation.acquisitionPID
-      let confirmed = try serialize(confirmation, observation: observation, remoteContentOptions: nil, includeNativeIdentity: includeNativeIdentity)
+      let confirmed = try serialize(confirmation, observation: observation, includeNativeIdentity: includeNativeIdentity)
       confirmedRoots = confirmed.roots
       let confirmedHit = try FBAXTargetValidationRules.hit(confirmed.roots, expected: chain.node,
         selector: selector, expectedPID: expectedPID, hitPID: confirmation.acquisitionPID, point: point)

@@ -27,7 +27,7 @@ enum PhysicalSplitView {
         // There is a card only when an app has SpringBoard's attention; with the home screen in the left
         // half there was none.
         let card = try reader.elements(iOSAttribute: FBAXSplitView.sceneCardAttribute, of: springBoard, described: true)
-            .first { $0.identifier?.hasPrefix(FBAXSplitView.cardPrefix) == true }
+            .first { FBAXSplitView.isCard($0.identifier) }
         let panes = try FBAXSplitView.panes(handle: display.interfaceRect(fromNative: handle.frame),
             card: card.map { try display.interfaceRect(fromNative: $0.frame) }, bounds: bounds)
         let applications = try reader.elements(iOSAttribute: FBAXSplitView.onScreenApplicationsAttribute, of: springBoard, described: false)
@@ -42,12 +42,6 @@ enum PhysicalSplitView {
                     if let label = try reader.labelAndRole(of: application).label { named["AXLabel"] = label }
                     if let frame = try elements(root).first?["frame"] { named["frame"] = frame }
                     return [named]
-                }
-                if PhysicalAccessibility.liveBatch == "compare" {
-                    let compared = try reader.applicationJSONCompared(application)
-                    PhysicalDeviceTrace.note("batch.compare", seconds: nil, String(format: "%@ serial %.3f batched %.3f bytes %d",
-                        compared.same ? "same" : "DIFFERENT", compared.serial, compared.batched, compared.json?.count ?? 0))
-                    return try compared.json.map(elements)
                 }
                 guard let json = try reader.applicationJSON(application) else { return nil }
                 return try elements(json)
@@ -99,14 +93,14 @@ enum PhysicalSplitView {
             }
             // The status bar is SpringBoard's: the clock at its left end, or a link back to another app.
             var springBoard: Element?
-            for point in [CGPoint(x: 36, y: 16), CGPoint(x: 24, y: 16), CGPoint(x: 60, y: 16), CGPoint(x: 150, y: 16)] {
+            for point in FBAXSplitView.statusBarPoints {
                 guard let found = try hit(point) else { continue }
                 springBoard = found.pid == reader.rootPID ? nil : try reader.application(of: found)
                 break
             }
             guard let springBoard else { return root }
             let cards = try reader.elements(iOSAttribute: FBAXSplitView.sceneCardAttribute, of: springBoard, described: true)
-                .filter { $0.identifier?.hasPrefix(FBAXSplitView.cardPrefix) == true }
+                .filter { FBAXSplitView.isCard($0.identifier) }
                 .map { try display.interfaceRect(fromNative: $0.frame) }
             guard let card = cards.first(where: { abs($0.width - width) < 1 && abs($0.height - height) < 1 }),
                   abs(card.minX) >= 1 || abs(card.minY) >= 1 else { return root }
@@ -170,11 +164,10 @@ enum PhysicalSplitView {
         display.isSecondaryBuiltIn ? UInt32(exactly: display.hidTarget) : nil
     }
 
-    /// SpringBoard's divider, or nil with no split view. The middle of the dividing line is the
-    /// divider's grabber, a separate element without the identifier.
+    /// SpringBoard's divider, or nil with no split view.
     private static func handle(reader: Reader, display: PhysicalDeviceDisplay, displayID: UInt32,
                                bounds: CGRect) throws -> Element? {
-        guard let handle = try reader.hit(at: display.nativePoint(CGPoint(x: bounds.midX, y: bounds.height / 4)),
+        guard let handle = try reader.hit(at: display.nativePoint(FBAXSplitView.handlePoint(in: bounds.size)),
                                           displayID: displayID),
               handle.identifier == FBAXSplitView.handleIdentifier else { return nil }
         return handle

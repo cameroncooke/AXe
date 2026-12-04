@@ -142,7 +142,8 @@ struct SelectedKeyboardEditingTargetPolicyTests {
 
     private func validate(_ field: FBSimulatorAXNode, original: AgentModeTarget, started: Bool) throws {
         try SelectedKeyboardEditingTargetPolicy.validate(field, against: original, expectedPID: 2934,
-            focusID: "weather.locationsSheet", logicalSize: logicalSize, editingStarted: started)
+            fieldTarget: .semantic(kind: .id, value: "weather.locationsSheet", elementType: "TextField"),
+            logicalSize: logicalSize, editingStarted: started)
     }
 
     private func observation(boot: String = "test-boot", screen: UInt32 = 1,

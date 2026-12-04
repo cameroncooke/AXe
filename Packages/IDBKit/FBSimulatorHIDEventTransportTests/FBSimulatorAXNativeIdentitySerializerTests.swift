@@ -65,12 +65,10 @@ struct FBSimulatorAXNativeIdentitySerializerTests {
     let values: [[String: Any]]
     if let identities {
       values = try FBSimulatorAccessibilitySerializer.recursiveDescription(fromElement: root,
-        token: "owned-read", nestedFormat: nested, keys: keys, collector: nil,
-        coverageGrid: nil, seenPids: nil, nativeIdentity: identities)
+        token: "owned-read", nestedFormat: nested, keys: keys, nativeIdentity: identities)
     } else {
       values = try FBSimulatorAccessibilitySerializer.recursiveDescription(fromElement: root,
-        token: "owned-read", nestedFormat: nested, keys: keys, collector: nil,
-        coverageGrid: nil, seenPids: nil)
+        token: "owned-read", nestedFormat: nested, keys: keys)
     }
     return try JSONDecoder().decode(FBSimulatorAXValue.self, from: JSONSerialization.data(withJSONObject: values))
   }

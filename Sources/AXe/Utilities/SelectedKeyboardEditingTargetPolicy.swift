@@ -5,12 +5,6 @@ import FBSimulatorControl
 /// the same field (for example when its clear button appears) before the next key.
 enum SelectedKeyboardEditingTargetPolicy {
     static func validateCurrentField(_ field: FBSimulatorAXNode, expectedPID: Int32,
-                                     focusID: String, logicalSize: CGSize) throws {
-        try validateCurrentField(field, expectedPID: expectedPID,
-            fieldTarget: .semantic(kind: .id, value: focusID, elementType: "TextField"), logicalSize: logicalSize)
-    }
-
-    static func validateCurrentField(_ field: FBSimulatorAXNode, expectedPID: Int32,
                                      fieldTarget: SelectedNativeTarget, logicalSize: CGSize) throws {
         try SelectedKeyboardFocusPolicy.validate(field, expectedPID: expectedPID, fieldTarget: fieldTarget)
         guard logicalSize.width.isFinite, logicalSize.height.isFinite,
@@ -20,14 +14,6 @@ enum SelectedKeyboardEditingTargetPolicy {
               CGRect(origin: .zero, size: logicalSize).contains(frame) else {
             throw AgentModeFailure("targetChanged", "The focused field is off screen or has no size, so nothing was sent. Scroll it into view, then act again from the capture in this reply.")
         }
-    }
-
-    static func validate(_ field: FBSimulatorAXNode, against original: AgentModeTarget,
-                         expectedPID: Int32, focusID: String, logicalSize: CGSize,
-                         editingStarted: Bool) throws {
-        try validate(field, against: original, expectedPID: expectedPID,
-            fieldTarget: .semantic(kind: .id, value: focusID, elementType: "TextField"),
-            logicalSize: logicalSize, editingStarted: editingStarted)
     }
 
     static func validate(_ field: FBSimulatorAXNode, against original: AgentModeTarget,

@@ -87,7 +87,8 @@ struct AnonymousNativeInputPolicyTests {
         let original = try AgentModeTarget(initial.decoded())
         var current = initial; current.nativeIdentity = nil; current.value = .string("a")
         try SelectedKeyboardEditingTargetPolicy.validate(current.decoded(), against: original,
-            expectedPID: 1234, focusID: "field", logicalSize: viewport, editingStarted: true)
+            expectedPID: 1234, fieldTarget: .semantic(kind: .id, value: "field", elementType: "TextField"),
+            logicalSize: viewport, editingStarted: true)
     }
 
     @Test("Every original batch object is checked before the first tap, with no identity rebinding")

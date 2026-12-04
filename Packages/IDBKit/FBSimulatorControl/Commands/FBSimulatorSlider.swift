@@ -507,7 +507,7 @@ extension FBSimulatorAXWorker {
     }
     try await sliderFeedbackFrontmostPID(for: simulator, observation: observation, feed: feed,
       token: token, selectedID: selected.id, expectedPID: expectedPID, deadline: deadline)
-    let snapshot = try serialize(selected.element, observation: observation, remoteContentOptions: nil)
+    let snapshot = try serialize(selected.element, observation: observation)
     let node = try FBSimulatorSliderTargetSelection.ownedRoot(roots: snapshot.roots,
       selection: selection, expectedPID: expectedPID, elementType: elementType)
     guard node.enabled == true, node.hidden == false else { throw FBSimulatorSliderError.invalidSelection }
@@ -557,7 +557,7 @@ extension FBSimulatorAXWorker {
     guard try sliderLease(for: simulator, token: token).readRevision == revision else {
       throw FBSimulatorSliderError.invalidSelection
     }
-    let snapshot = try serialize(root, observation: observation, remoteContentOptions: nil)
+    let snapshot = try serialize(root, observation: observation)
     guard !snapshot.roots.isEmpty, snapshot.roots.allSatisfy({ $0.pid == expectedPID }) else {
       throw FBSimulatorSliderError.invalidSelection
     }
@@ -590,7 +590,7 @@ extension FBSimulatorAXWorker {
     if let physicalAdmission { try treeValue.requirePhysicalFeedbackTarget(as: physicalAdmission) }
     try admissionGuard?.validateTarget(treeValue, allowingValueChange: allowingValueChange)
     // Both selectors bind every sample to the actual owned root, never a descendant.
-    let currentSnapshot = try serialize(selected, observation: observation, remoteContentOptions: nil)
+    let currentSnapshot = try serialize(selected, observation: observation)
     let currentNode = try FBSimulatorSliderTargetSelection.ownedRoot(roots: currentSnapshot.roots,
       selection: selection, expectedPID: expectedPID, elementType: elementType)
     let value = try capabilities(currentNode)
@@ -614,7 +614,7 @@ extension FBSimulatorAXWorker {
     guard let expected else { throw FBSimulatorSliderError.invalidSelection }
     try value.requireSameTarget(as: expected, includeValue: true)
     // Re-read the owned selected handle immediately before dispatch.
-    let finalSnapshot = try serialize(selected, observation: observation, remoteContentOptions: nil)
+    let finalSnapshot = try serialize(selected, observation: observation)
     let finalNode = try FBSimulatorSliderTargetSelection.ownedRoot(roots: finalSnapshot.roots,
       selection: selection, expectedPID: expectedPID, elementType: elementType)
     let final = try capabilities(finalNode)
