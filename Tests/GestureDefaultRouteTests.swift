@@ -22,6 +22,23 @@ struct GestureDefaultRouteTests {
         #expect(command.selectedInput.mode == .legacy)
     }
 
+    @Test(arguments: [
+        ["pinch", "--scale", "2"],
+        ["double-tap", "-x", "50", "-y", "100"],
+        ["two-finger-tap", "-x", "40", "-y", "100", "--x2", "60", "--y2", "100"],
+    ])
+    @MainActor
+    func batchRefusesACoordinateGestureByName(arguments: [String]) async throws {
+        let context = BatchContext(simulatorUDID: udid, axCachePolicy: .perBatch, typeSubmissionMode: .chunked,
+            typeChunkSize: 200)
+        do {
+            _ = try await Gesture.parse(arguments + ["--udid", udid]).toBatchPrimitives(context: context, logger: AxeLogger())
+            Issue.record("A coordinate gesture was accepted as a batch step")
+        } catch {
+            #expect("\(error)".contains("gesture \(arguments[0]) is not supported in batch steps"))
+        }
+    }
+
     @Test func pinchDefaultsToTheScreenCentreAndAQuarterOfTheShorterSide() throws {
         let command = try Gesture.parse(["pinch", "--scale", "1.5", "--udid", udid])
         let pinch = try command.selectedPinch()

@@ -168,10 +168,10 @@ extension Gesture: BatchConvertible {
 
     func toBatchPrimitives(context: BatchContext, logger: AxeLogger) async throws -> [BatchPrimitive] {
         guard case let .preset(preset) = gesture else {
-            throw ValidationError("Pinch is not supported in batch steps.")
+            throw ValidationError("gesture \(gesture.argumentName) is not supported in batch steps; only presets such as scroll-up are. Run it as its own command.")
         }
-        // Explicit overrides, then the measured Duo display. An ordinary rigid batch measures no
-        // display (its route keeps raw HID), so it keeps 390x844 as before.
+        // Explicit overrides, then the display the broker's batch measured. A batch on a simulator the
+        // broker does not take measures none, so it keeps 390x844 as before.
         let swipe = try legacySwipe(preset, measured: context.duoLogicalSize)
         try context.validateSwipeAllocation(from: (x: swipe.startX, y: swipe.startY),
             to: (x: swipe.endX, y: swipe.endY), duration: swipe.duration, delta: swipe.delta)

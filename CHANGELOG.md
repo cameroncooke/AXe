@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `gesture` batch step that is not a preset, such as `double-tap`, is refused with a message that names it and points to presets; it always said pinch.
 - Gesture presets on an iOS 26 iPad simulator, `--inside` and `--inside-id` among them, are laid out on the iPad's own screen. They took a 390 × 844 screen when the command sent the input itself, so the three scroll presets in the Playground missed on Xcode 26 and, in landscape on iOS 26.5 with Xcode 27, moved the page so that every later check failed. Now 23 of 23 plain checks pass in both orientations there.
 
 - On Xcode 26, `slider --value` sets a value between the ends exactly. An iOS 26 simulator took an older drag planned from the slider's frame with no read-back, which landed up to 1.8 points off on an iPad and failed the value check; it now uses the same feedback route as iOS 27 and agent mode, which landed within 0.03. On these runtimes the slider has 25 seconds instead of 15, because each read is slower: an 80-point move takes 16 to 18 s.

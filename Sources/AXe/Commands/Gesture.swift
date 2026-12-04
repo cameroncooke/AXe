@@ -155,6 +155,19 @@ enum GestureAction: ExpressibleByArgument {
         guard let preset = GesturePreset(rawValue: argument) else { return nil }
         self = .preset(preset)
     }
+
+    /// The command-line name, as `init(argument:)` reads it.
+    var argumentName: String {
+        switch self {
+        case let .preset(preset): return preset.rawValue
+        case .pinch: return "pinch"
+        case .doubleTap: return "double-tap"
+        case .rotate: return "rotate"
+        case .twoFingerTap: return "two-finger-tap"
+        case .twoFingerHold: return "two-finger-hold"
+        case .twoFingerSwipe: return "two-finger-swipe"
+        }
+    }
 }
 
 struct Gesture: PhysicalDeviceCommand {
