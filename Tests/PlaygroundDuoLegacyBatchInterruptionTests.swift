@@ -26,8 +26,8 @@ struct PlaygroundDuoLegacyBatchInterruptionTests {
                 && output.contains("Input was not repeated.") && !output.contains("FBSimulatorHIDSessionError"))
             // The operation can release first; the enclosing session then has no input left to release.
             // --verbose writes the owner's cleanup log line to stderr.
-            try #require(output.contains("Duo batch closed; cleanup=notNeeded")
-                || output.contains("Duo batch closed; cleanup=releaseEnqueuedAndDrained"))
+            try #require(output.contains("Batch closed; cleanup=notNeeded")
+                || output.contains("Batch closed; cleanup=releaseEnqueuedAndDrained"))
             try #require(!output.contains("cleanup=uncertain"))
             let released = try await app.documents.waitFor("old batch contact released") { $0.activeWindowTouches == 0 }
             try requireReleasedContacts(released, before: before, count: 1)

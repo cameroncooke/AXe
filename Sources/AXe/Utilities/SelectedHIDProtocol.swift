@@ -155,7 +155,7 @@ struct SelectedHIDRequest: Codable, Sendable {
             }
         }
         if ordinary, expectedContext == nil, plainRoute != true {
-            throw SelectedHIDFailure.invalid("Legacy Duo input requires a measured expected context")
+            throw SelectedHIDFailure.invalid("Plain input requires a measured expected context")
         }
         if let expectedContext {
             let measured: Bool

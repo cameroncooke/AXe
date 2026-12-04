@@ -247,14 +247,14 @@ final class SelectedHIDOwner {
         var beforeCount = 0
         do {
             guard let touch = request.ordinaryTouch, let expected = request.expectedContext else {
-                throw SelectedHIDFailure.invalid("Missing measured Duo touch payload")
+                throw SelectedHIDFailure.invalid("Missing measured touch payload")
             }
             let hadContact = admission.origin == .ordinaryTouch
             if session == nil { try await open(request) }
-            guard let session, let observation else { throw SelectedHIDFailure.invalid("Missing owned Duo touch session") }
+            guard let session, let observation else { throw SelectedHIDFailure.invalid("Missing owned touch session") }
             beforeCount = await session.status().enqueuedEventCount
             guard expected == SelectedHIDContext(observation) else {
-                throw SelectedHIDFailure.invalid("Duo touch context changed while input was retained")
+                throw SelectedHIDFailure.invalid("The simulator's screen changed while the touch was held")
             }
             // An unpaired up cannot release input owned by another selected route.
             // Do not send it on a replacement display after idle invalidation.
@@ -267,7 +267,7 @@ final class SelectedHIDOwner {
             let count = await session.status().enqueuedEventCount - beforeCount
             if touch.up {
                 let cleanup = try await session.close().cleanup.rawValue
-                guard cleanup != "uncertain" else { throw SelectedHIDFailure.invalid("Duo touch cleanup is uncertain") }
+                guard cleanup != "uncertain" else { throw SelectedHIDFailure.invalid("Touch cleanup is uncertain") }
                 let result = response(request, outcome: hadContact || touch.down ? receipt.outcome.rawValue : "noOwnedContact",
                     count: count, cleanup: cleanup)
                 await feed?.closeAndWait()
@@ -461,7 +461,7 @@ final class SelectedHIDOwner {
         self.feed = feed
         observation = feed.initialObservation
         if let expected = expectedContext, expected != SelectedHIDContext(feed.initialObservation) {
-            throw SelectedHIDFailure.invalid("Measured Duo input context changed before input")
+            throw SelectedHIDFailure.invalid("The simulator's screen changed after AXe measured it")
         }
         try validate(feed.initialObservation)
         if expectsKeys { await transportOwner.expectKeys() }
@@ -470,9 +470,10 @@ final class SelectedHIDOwner {
             session = try await FBSimulatorHIDSession.open(for: simulator, observation: feed.initialObservation,
                 liveFreshnessProvider: feed, transportOwner: transportOwner)
         } catch FBSimulatorHIDError.dtuhidDigitizerServiceUnavailable, FBSimulatorHIDError.dtuhidXPCSymbolsUnavailable {
-            // Coordinate gestures have no other simulator route; say what they need instead of falling back.
+            // Indigo does not take this input on this runtime or screen, so say what the input needs
+            // instead of falling back. Any input that opens a session can land here, a plain tap included.
             throw SelectedHIDFailure.coded(code: CLIError.Code.inputUnavailable.rawValue,
-                message: "This simulator has no DTUHID touch service, which owned input such as pinch, rotate and two-finger gestures needs. Use a simulator whose runtime provides it")
+                message: "This input needs the simulator's DTUHID touch service, which this simulator does not provide. Use a simulator whose runtime provides it")
         }
     }
 
@@ -484,7 +485,7 @@ final class SelectedHIDOwner {
         guard !isBusy, session == nil, admission.token == nil else { throw SelectedHIDFailure.busy }
         try context.validate()
         guard let uuid = UUID(uuidString: context.screenUUID) else {
-            throw SelectedHIDFailure.invalid("Invalid measured Duo display identity")
+            throw SelectedHIDFailure.invalid("Invalid measured display identity")
         }
         batchRunning = true
         lastOrdinaryBatchCleanup = nil
@@ -504,7 +505,7 @@ final class SelectedHIDOwner {
         }
         await feed?.closeAndWait()
         lastOrdinaryBatchCleanup = cleanup
-        logger.info().log("Duo batch closed; cleanup=\(cleanup)")
+        logger.info().log("Batch closed; cleanup=\(cleanup)")
         if cleanup == "uncertain" {
             let diagnostic = actionError.map { String(describing: $0) } ?? "Batch completion"
             let result = SelectedHIDResponse(version: SelectedHIDRequest.version, requestID: UUID(),
@@ -588,27 +589,27 @@ final class SelectedHIDOwner {
     func validateOrdinaryBatchContext() async throws {
         try Task.checkCancellation()
         guard batchRunning, !quarantined, let session, let feed, let observation else {
-            throw SelectedHIDFailure.invalid("Missing fixed Duo batch owner")
+            throw SelectedHIDFailure.invalid("Missing fixed batch owner")
         }
         try feed.validateCurrentRevision(expected: observation)
         let state = await session.status().state
         guard state == .ready || state == .retainedInputs else {
-            throw SelectedHIDFailure.invalid("Duo batch session is no longer usable; input was not replayed")
+            throw SelectedHIDFailure.invalid("The batch session is no longer usable; input was not replayed")
         }
         try Task.checkCancellation()
     }
 
     func validateOrdinaryBatchBoundary() async throws {
         try await validateOrdinaryBatchContext()
-        guard let session else { throw SelectedHIDFailure.invalid("Missing Duo batch session") }
+        guard let session else { throw SelectedHIDFailure.invalid("Missing batch session") }
         try await session.validateLegacyBatchBoundary()
     }
 
     func submitOrdinaryBatchPart(_ event: FBSimulatorHIDEvent) async throws {
         try await validateOrdinaryBatchContext()
-        guard let session else { throw SelectedHIDFailure.invalid("Missing Duo batch session") }
+        guard let session else { throw SelectedHIDFailure.invalid("Missing batch session") }
         let receipt = try await session.submitLegacyBatchPart(event)
-        logger.info().log("Duo batch part completed; events=\(receipt.enqueuedEventCount); outcome=\(receipt.outcome.rawValue)")
+        logger.info().log("Batch part completed; events=\(receipt.enqueuedEventCount); outcome=\(receipt.outcome.rawValue)")
         try await Self.waitForStabilization(logger: logger)
     }
 
@@ -616,10 +617,10 @@ final class SelectedHIDOwner {
     /// Generic parts, including composites, retain strict native release validation.
     func releaseOrdinaryBatchTouch(at point: (x: Double, y: Double)) async throws {
         try await validateOrdinaryBatchContext()
-        guard let session, let observation else { throw SelectedHIDFailure.invalid("Missing Duo batch session") }
+        guard let session, let observation else { throw SelectedHIDFailure.invalid("Missing batch session") }
         _ = try observation.displayContext.normalizedPoint(from: CGPoint(x: point.x, y: point.y))
         guard await session.status().hasRetainedContact else {
-            logger.info().log("Duo batch touch up has no owned contact; no input sent")
+            logger.info().log("Batch touch up has no owned contact; no input sent")
             return
         }
         try await submitOrdinaryBatchPart(.touch(direction: .up, x: point.x, y: point.y))
@@ -627,7 +628,7 @@ final class SelectedHIDOwner {
 
     func waitForOrdinaryBatch(seconds: Double) async throws {
         guard seconds.isFinite, seconds >= 0 else {
-            throw SelectedHIDFailure.invalid("Duo batch wait must be finite and non-negative")
+            throw SelectedHIDFailure.invalid("Batch wait must be finite and non-negative")
         }
         let clock = ContinuousClock()
         let start = clock.now

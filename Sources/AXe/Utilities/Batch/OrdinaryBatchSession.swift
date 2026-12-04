@@ -239,7 +239,7 @@ final class RemoteOrdinaryBatch: OrdinaryBatchOwner {
     /// owner ran in this process.
     private func close(_ kind: OrdinaryBatchMessage.Kind) async throws -> OrdinaryBatchReply {
         let reply = try await exchange(OrdinaryBatchMessage(kind: kind))
-        if let cleanup = reply.cleanup { logger.info().log("Duo batch closed; cleanup=\(cleanup)") }
+        if let cleanup = reply.cleanup { logger.info().log("Batch closed; cleanup=\(cleanup)") }
         return reply
     }
 
