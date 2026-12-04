@@ -128,18 +128,6 @@ struct BrokerBoundPlainInputTests {
         #expect(!start(delay: 4))
     }
 
-    @Test("Plain input goes through the broker on every single-screen runtime, and on iOS 27 once dtuhidd runs")
-    func brokerTakesPlainInputByRuntime() {
-        func takes(major: Int = 27, metadata: Bool = true, running: Bool = true) -> Bool {
-            OrdinaryBrokerInput.brokerTakesRigidPlainInput(runtimeMajorVersion: major,
-                hasProfileMetadata: metadata, isDTUHIDRunning: running)
-        }
-        #expect(takes())
-        #expect(!takes(running: false))
-        #expect(takes(major: 26, running: false) && takes(major: 26, running: true))
-        #expect(!takes(metadata: false) && !takes(major: 26, metadata: false))
-    }
-
     @Test("A complete touch is one contact with its hold, and a tap keeps its style")
     func contacts() throws {
         let held = OrdinaryBrokerInput.touchPrimitives(x: 5, y: 6, hold: 0.4)

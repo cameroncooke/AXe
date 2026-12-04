@@ -47,8 +47,8 @@ enum OrdinaryBrokerInput {
 
     /// The measured context for the broker, or nil when the broker does not take this simulator's
     /// plain input (`brokerTakesPlainInput`) and the caller keeps its direct route. The broker's
-    /// retained connection saves a verified DTUHID device about 0.6 s to open and 0.4 s to drain a
-    /// connection per command.
+    /// retained connection saves a DTUHID device about 0.6 s to open and 0.4 s to drain a connection
+    /// per command.
     @MainActor
     static func captureRoute(
         simulatorUDID: String,
@@ -84,57 +84,52 @@ enum OrdinaryBrokerInput {
     }
 
     /// A headless simulator has no `dtuhidd` until something connects to it, as Device Hub does when
-    /// it shows the simulator. Without it the plain commands keep the per-command Indigo route, about
-    /// 0.3 to 0.6 s a tap on iOS 27.3, against 0.07 s through the broker's retained connection. Any
-    /// failure here keeps the existing route.
-    @MainActor
-    static func startDTUHIDIfNeeded(for simulator: FBSimulator, logger: AxeLogger) async {
+    /// it shows the simulator. Without it the broker sends through Indigo, a session per command, where
+    /// the retained DTUHID connection took 0.07 s a tap on iOS 27.3. A connection opened in the first
+    /// seconds after a boot holds its first keys and lands its first taps late, so this waits for
+    /// `HIDBroker.dtuhidReadinessDelay`. Any failure keeps Indigo. Returns false while `dtuhidd` still
+    /// has to start: the boot is too recent, or starting it failed.
+    @MainActor @discardableResult
+    static func startDTUHIDIfNeeded(for simulator: FBSimulator, logger: AxeLogger) async -> Bool {
         // Checked first because it needs no process walk.
         guard runtimeHasMeasuredRoute(majorVersion: simulator.osVersion.version.majorVersion),
-              let boot = try? HIDBroker.currentBootIdentity(simulatorUDID: simulator.udid) else { return }
+              let boot = try? HIDBroker.currentBootIdentity(simulatorUDID: simulator.udid) else { return true }
         let running = FBProcessFetcher().subprocess(of: boot.processIdentifier, withName: "dtuhidd") > 0
+        let duo = isDuo(simulator)
+        let metadata = hasProfileMetadata(simulator)
         guard shouldStartDTUHID(
-            isDuo: isDuo(simulator),
+            isDuo: duo,
             runtimeMajorVersion: simulator.osVersion.version.majorVersion,
-            hasProfileMetadata: hasProfileMetadata(simulator),
+            hasProfileMetadata: metadata,
             isDTUHIDRunning: running,
             readinessDelay: HIDBroker.dtuhidReadinessDelay(bootIdentity: boot, now: Date())
-        ) else { return }
+        ) else { return running || duo || !metadata }
         do {
             try await FBSimulatorHID.startDTUHIDService(for: simulator, timeout: dtuhidStartTimeout)
             logger.info().log("Started dtuhidd")
+            return true
         } catch {
-            logger.info().log("Could not start dtuhidd; keeping the existing input route: \(error)")
+            logger.info().log("Could not start dtuhidd; input keeps using Indigo: \(error)")
+            return false
         }
     }
 
     /// One policy shared by caller capture and broker admission: whether the broker takes this
-    /// simulator's plain input. A simulator it refuses keeps the direct route, and a measured read
-    /// failure never changes routes. On iOS 27 that is a verified profile with `dtuhidd` running.
-    /// Before iOS 27 the device has one built-in display, which the broker binds from the host catalogue
-    /// as agent mode and the slider do, and its input goes through the broker's Indigo route, or DTUHID
-    /// where the host runs it, with the display checked before every event.
+    /// simulator's plain input. It takes the iPhone Duo once its hinge profile is verified, and every
+    /// single-screen profile whose metadata AXe can read. Before iOS 27 the device has one built-in
+    /// display, which the broker binds from the host catalogue as agent mode and the slider do. The
+    /// broker's session sends through DTUHID where `dtuhidd` runs or starts, and through Indigo on
+    /// Xcode 26 and on iOS 27 before `dtuhidd` runs, the first seconds after a boot; it checks the
+    /// display before every event. A profile without that metadata keeps the direct route, and a
+    /// measured read failure never changes routes.
     @MainActor
     static func brokerTakesPlainInput(on simulator: FBSimulator) throws -> Bool {
         if isDuo(simulator) {
             try requireVerifiedDuo(simulator)
             return true
         }
-        let boot = try HIDBroker.currentBootIdentity(simulatorUDID: simulator.udid)
-        let major = simulator.osVersion.version.majorVersion
-        guard brokerTakesRigidPlainInput(runtimeMajorVersion: major, hasProfileMetadata: hasProfileMetadata(simulator),
-            // dtuhidd is no proof of an iOS 27 runtime: it is registered in every simulator and starts
-            // on the first connection to it. Only iOS 27 needs it here, so only iOS 27 looks.
-            isDTUHIDRunning: runtimeHasMeasuredRoute(majorVersion: major)
-                && FBProcessFetcher().subprocess(of: boot.processIdentifier, withName: "dtuhidd") > 0) else { return false }
+        guard hasProfileMetadata(simulator) else { return false }
         return try FBSimulatorNativeContextReader.capability(for: simulator).hinge == .unsupported
-    }
-
-    /// The rule for a single-screen device, before its hinge capability is read.
-    static func brokerTakesRigidPlainInput(runtimeMajorVersion: Int, hasProfileMetadata: Bool,
-                                           isDTUHIDRunning: Bool) -> Bool {
-        guard hasProfileMetadata else { return false }
-        return !runtimeHasMeasuredRoute(majorVersion: runtimeMajorVersion) || isDTUHIDRunning
     }
 
     /// Whether a stroke can carry an edge on this simulator: the iPhone Duo, or a verified DTUHID

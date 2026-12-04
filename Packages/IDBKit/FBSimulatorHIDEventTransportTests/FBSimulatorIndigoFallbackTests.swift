@@ -39,6 +39,23 @@ struct FBSimulatorIndigoFallbackTests {
     }
   }
 
+  /// Indigo before any DTUHID attempt: everywhere it applies on Xcode 26, and with DTUHID only on a
+  /// single-screen iOS 27 simulator before dtuhidd runs.
+  @Test func indigoComesFirstOnlyWhereDTUHIDIsNotThere() throws {
+    func first(ships: Bool = true, major: Int = 27, running: Bool = false, rigid: Bool = true,
+               edge: FBSimulatorHIDNativeEdge = .none) throws -> Bool {
+      FBSimulatorHIDSession.opensIndigoFirst(shipsDTUHID: ships, runtimeMajorVersion: major, isDTUHIDRunning: running,
+        isRigid: rigid, observation: try observation(), nativeEdge: edge)
+    }
+    #expect(try first())
+    #expect(try !first(running: true))
+    #expect(try !first(rigid: false))
+    #expect(try !first(edge: .bottom))
+    // iOS 26.5 with Xcode 27 opens DTUHID, which starts dtuhidd, as before.
+    #expect(try !first(major: 26))
+    #expect(try first(ships: false, major: 26) && !first(ships: false, major: 26, edge: .bottom))
+  }
+
   @Test func anythingIndigoCannotAddressStaysOnDTUHID() throws {
     #expect(!FBSimulatorHIDSession.indigoFallbackApplies(runtimeMajorVersion: 27,
       observation: try observation(), nativeEdge: .none))

@@ -126,10 +126,11 @@ public actor FBSimulatorHIDSession {
         connectionID = UUID()
       }
       let reused = transport != nil
-      // Xcode 26's CoreSimulator has no dtuhidd (#101), so nothing is tried there first: an attempt
-      // started a log reader for the connection's set-up, about 0.2 s of every key command.
-      if transport == nil, !FBSimulatorDTUHIDAvailability.loadedCoreSimulatorShipsDTUHID,
-         indigoFallbackApplies(simulator: simulator, observation: observation, nativeEdge: nativeEdge) {
+      // Indigo first where DTUHID is not there to try: Xcode 26's CoreSimulator has no dtuhidd (#101),
+      // where an attempt started a log reader for the connection's set-up, about 0.2 s of every key
+      // command; and a single-screen iOS 27 simulator before dtuhidd runs, the first seconds after a
+      // boot, where the plain commands always sent through Indigo themselves.
+      if transport == nil, opensIndigoFirst(simulator: simulator, observation: observation, nativeEdge: nativeEdge) {
         if let transportOwner, let reservation { await transportOwner.discard(reservation.identifier) }
         return try indigoSession(for: simulator, observation: observation, freshnessProvider: freshnessProvider,
           liveProvider: liveProvider)
@@ -214,6 +215,30 @@ public actor FBSimulatorHIDSession {
   static func indigoFallbackApplies(runtimeMajorVersion: Int, observation: FBSimulatorHIDSessionObservation,
                                     nativeEdge: FBSimulatorHIDNativeEdge) -> Bool {
     runtimeMajorVersion < 27 && observation.screenID == FBSimulatorLegacyDisplay.screenID && nativeEdge == .none
+  }
+
+  /// Indigo before any DTUHID attempt. A connection to DTUHID starts dtuhidd, and one opened in the first
+  /// seconds after a boot holds its first keys and lands its first taps late, so the plain commands
+  /// waited until AXe started dtuhidd on its own (`HIDBroker.dtuhidReadinessDelay`).
+  static func opensIndigoFirst(shipsDTUHID: Bool, runtimeMajorVersion: Int, isDTUHIDRunning: Bool, isRigid: Bool,
+                               observation: FBSimulatorHIDSessionObservation,
+                               nativeEdge: FBSimulatorHIDNativeEdge) -> Bool {
+    guard shipsDTUHID else {
+      return indigoFallbackApplies(runtimeMajorVersion: runtimeMajorVersion, observation: observation, nativeEdge: nativeEdge)
+    }
+    return runtimeMajorVersion >= 27 && isRigid && !isDTUHIDRunning && nativeEdge == .none
+  }
+
+  private static func opensIndigoFirst(simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation,
+                                       nativeEdge: FBSimulatorHIDNativeEdge) -> Bool {
+    let shipsDTUHID = FBSimulatorDTUHIDAvailability.loadedCoreSimulatorShipsDTUHID
+    let major = simulator.osVersion.version.majorVersion
+    // The process walk and the profile read only where they can change the answer.
+    let reads = shipsDTUHID && major >= 27 && nativeEdge == .none
+    return opensIndigoFirst(shipsDTUHID: shipsDTUHID, runtimeMajorVersion: major,
+      isDTUHIDRunning: reads && simulator.isLegacyHIDSuppressed,
+      isRigid: reads && (try? FBSimulatorNativeContextReader.capability(for: simulator).hinge) == .unsupported,
+      observation: observation, nativeEdge: nativeEdge)
   }
 
   private static func indigoFallbackApplies(simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation,

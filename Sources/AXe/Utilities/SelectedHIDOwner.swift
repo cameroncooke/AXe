@@ -17,6 +17,8 @@ final class SelectedHIDOwner {
     private var session: FBSimulatorHIDSession?
     private var feed: FBSimulatorHIDNativeFreshnessProvider?
     private var quarantined = false
+    /// `dtuhidd` runs, or never needs starting, on this simulator; see `open`.
+    private var dtuhidSettled = false
     private var maintainingRetainedInput = false
     private var batchRunning = false
     /// What closing the last ordinary batch released; nil while none has closed.
@@ -432,6 +434,12 @@ final class SelectedHIDOwner {
                 throw SelectedHIDFailure.invalid("Legacy Duo input requires the verified Duo device profile")
             }
             try OrdinaryBrokerInput.requireVerifiedDuo(simulator)
+        }
+        if requiresSharedOwner, !dtuhidSettled {
+            // A broker started in the first seconds after a boot sends through Indigo. Once the boot is
+            // old enough it starts dtuhidd, as a command that measures the screen itself does, so later
+            // input takes the retained DTUHID connection; after that this needs no process walk.
+            dtuhidSettled = await OrdinaryBrokerInput.startDTUHIDIfNeeded(for: simulator, logger: logger)
         }
         if requiresSharedOwner, try !OrdinaryBrokerInput.brokerTakesPlainInput(on: simulator) {
             throw SelectedHIDFailure.invalid("Raw input transport or verified profile changed before input")
