@@ -43,12 +43,13 @@ struct GestureConvenienceTests {
     }
 
     @Test func aDeviceLongPressDoubleTapAndTwoFingerTapHaveTheRightContacts() throws {
-        let long = try Tap.parse(["-x", "100", "-y", "200", "--hold", "1", "--udid", udid]).deviceSteps(at: CGPoint(x: 100, y: 200))
-        #expect(long.map(\.phase) == [.down, .up] && long[0].delayAfter == 1 && long[0].points.count == 1)
-        let double = try Tap.parse(["-x", "100", "-y", "200", "--count", "2", "--udid", udid]).deviceSteps(at: CGPoint(x: 100, y: 200))
-        #expect(double.map(\.phase) == [.down, .up, .down, .up] && double[1].delayAfter == 0.1 && double[3].delayAfter == 0)
-        let two = try Tap.parse(["-x", "100", "-y", "200", "--touches", "2", "--udid", udid]).deviceSteps(at: CGPoint(x: 100, y: 200))
-        #expect(two.count == 2 && two[0].points == [CGPoint(x: 80, y: 200), CGPoint(x: 120, y: 200)])
+        let point = CGPoint(x: 100, y: 200)
+        let long = try Tap.parse(["-x", "100", "-y", "200", "--hold", "1", "--udid", udid]).deviceEvent(at: point)
+        #expect(long == .composite([.press([point], hold: 1)]))
+        let double = try Tap.parse(["-x", "100", "-y", "200", "--count", "2", "--udid", udid]).deviceEvent(at: point)
+        #expect(double == .composite([.press([point], hold: 0.05), .delay(0.1), .press([point], hold: 0.05)]))
+        let two = try Tap.parse(["-x", "100", "-y", "200", "--touches", "2", "--udid", udid]).deviceEvent(at: point)
+        #expect(two == .composite([.press([CGPoint(x: 80, y: 200), CGPoint(x: 120, y: 200)], hold: 0.05)]))
     }
 
     @Test(arguments: [

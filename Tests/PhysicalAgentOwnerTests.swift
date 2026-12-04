@@ -20,8 +20,8 @@ struct PhysicalAgentOwnerTests {
         private var slider = 0.5
         private var finger: CGPoint?
         private var covered = false
-        private(set) var touches: [[PhysicalTouchStep]] = []
-        private(set) var keys: [[PhysicalKeyStep]] = []
+        private(set) var touches: [FBSimulatorHIDEvent] = []
+        private(set) var keys: [FBSimulatorHIDEvent] = []
         private(set) var reads = 0
 
         static let button = CGRect(x: 24, y: 100, width: 300, height: 40)
@@ -85,21 +85,21 @@ struct PhysicalAgentOwnerTests {
             }
         }
 
-        func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay, partial: Bool) async throws {
+        func agentTouch(_ event: FBSimulatorHIDEvent, on display: PhysicalDeviceDisplay, partial: Bool) async throws {
             lock.withLock {
-                touches.append(steps)
-                for step in steps {
-                    guard let point = step.points.first else { continue }
-                    switch step.phase {
-                    case .down:
+                touches.append(event)
+                for case let .touch(direction, x, y) in event.primitives {
+                    let point = CGPoint(x: x, y: y)
+                    switch (direction, finger) {
+                    case (.down, nil):
                         finger = point
-                    case .move:
+                    case (.down, let held?):
                         // The knob follows a finger that went down on the slider.
-                        if let held = finger, Self.sliderFrame.insetBy(dx: -40, dy: -20).contains(held) {
+                        if Self.sliderFrame.insetBy(dx: -40, dy: -20).contains(held) {
                             slider = min(max(slider + (point.x - held.x) / Self.track.length, 0), 1)
                         }
                         finger = point
-                    case .up:
+                    case (.up, _):
                         if let held = finger, hypot(held.x - point.x, held.y - point.y) < 4 {
                             if Self.button.contains(point) { taps += 1 }
                             if Self.toggle.contains(point) { switchOn.toggle() }
@@ -111,13 +111,13 @@ struct PhysicalAgentOwnerTests {
             }
         }
 
-        func agentKeys(_ steps: [PhysicalKeyStep]) async throws {
+        func agentKeys(_ event: FBSimulatorHIDEvent) async throws {
             lock.withLock {
-                keys.append(steps)
+                keys.append(event)
                 guard focused else { return }
-                for step in steps where step.pressed {
-                    switch step.code {
-                    case 4...29: text.append(Character(UnicodeScalar(UInt8(step.code) - 4 + 97)))
+                for case let .keyboard(.down, code) in event.primitives {
+                    switch code {
+                    case 4...29: text.append(Character(UnicodeScalar(UInt8(code) - 4 + 97)))
                     case 40: focused = false
                     case 42: if !text.isEmpty { text.removeLast() }
                     default: break
@@ -178,7 +178,7 @@ struct PhysicalAgentOwnerTests {
         #expect(response.agent?.didError == false)
         #expect(harness.device.state.taps == 1)
         #expect(harness.device.touches.count == 1)
-        #expect(harness.device.touches[0].first?.points.first == CGPoint(x: FakeDevice.button.midX, y: FakeDevice.button.midY))
+        #expect(harness.device.touches[0].firstPoint == CGPoint(x: FakeDevice.button.midX, y: FakeDevice.button.midY))
         // Its own read before the tap and the replacement capture after it.
         #expect(harness.device.reads == reads + 2)
         #expect(response.agent?.data.action?.outcome == "enqueuedAndDrained")

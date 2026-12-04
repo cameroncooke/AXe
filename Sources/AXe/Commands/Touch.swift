@@ -140,16 +140,14 @@ struct Touch: PhysicalDeviceCommand {
             throw ValidationError("Physical touch requires coordinates and --down, --up or both.")
         }
         let point = CGPoint(x: pointX, y: pointY)
-        var plan: [PhysicalTouchStep] = []
+        var events: [FBSimulatorHIDEvent] = []
         if touchDown {
-            let hold = touchUp ? delay ?? TapTiming.defaultHoldDuration : 0
-            plan.append(PhysicalTouchStep(points: [point], phase: .down, delayAfter: hold))
+            events.append(.contact([point], .down))
+            if touchUp { events.append(.delay(delay ?? TapTiming.defaultHoldDuration)) }
         }
-        if touchUp {
-            plan.append(PhysicalTouchStep(points: [point], phase: .up))
-        }
+        if touchUp { events.append(.contact([point], .up)) }
         // Only a batch step reaches here with a partial touch.
-        try await input.perform(plan, allowPartial: !(touchDown && touchUp))
+        try await input.send(.composite(events), allowPartial: !(touchDown && touchUp))
     }
 
     func run() async throws {

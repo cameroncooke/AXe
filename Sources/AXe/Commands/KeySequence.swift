@@ -92,13 +92,7 @@ struct KeySequence: PhysicalDeviceCommand {
     }
 
     func runOnDevice(_ input: PhysicalDeviceInput) async throws {
-        let codes = try parseCommaSeparatedIntsStrict(keycodesString, fieldName: "keycodes")
-        let steps = codes.enumerated().flatMap { index, code in
-            let interval = index + 1 < codes.count ? delay ?? 0.1 : 0
-            return [PhysicalKeyStep(code: UInt64(code), pressed: true),
-                    PhysicalKeyStep(code: UInt64(code), pressed: false, delayAfter: interval)]
-        }
-        try await input.keys(steps)
+        try await input.send(try hidEvent())
     }
 
     func run() async throws {

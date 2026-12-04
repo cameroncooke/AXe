@@ -151,11 +151,11 @@ struct DrawTests {
         var path = command.selectedPath
         path.preDelay = 0
         path.postDelay = 0
-        let steps = PhysicalDeviceGestures.touchSteps(try path.primitives(logicalSize: CGSize(width: 100, height: 200)), edge: .none)
-        #expect(steps.first?.phase == .down && steps.last?.phase == .up)
-        #expect(steps.dropFirst().dropLast().allSatisfy { $0.phase == .move })
-        #expect(steps.first?.points == [CGPoint(x: 10, y: 10)] && steps.last?.points == [CGPoint(x: 30, y: 40)])
-        #expect(abs(steps.reduce(0) { $0 + $1.delayAfter } - 1.1) < 1e-9)
+        let event = FBSimulatorHIDEvent.composite(try path.primitives(logicalSize: CGSize(width: 100, height: 200)).map(\.event))
+        let touches = event.primitives
+        #expect(touches.first == .touch(direction: .down, x: 10, y: 10) && touches.last == .touch(direction: .up, x: 30, y: 40))
+        #expect(touches.dropLast().allSatisfy { if case .touch(.down, _, _) = $0 { true } else { false } })
+        #expect(abs(event.totalDelay - 1.1) < 1e-9)
     }
 
     @Test func drawPathRoundTripsOnTheWire() throws {

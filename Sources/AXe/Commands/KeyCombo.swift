@@ -74,23 +74,19 @@ struct KeyCombo: PhysicalDeviceCommand {
     func validateOnDevice(inBatch: Bool) throws {
         try selectedInput.refuseOnDevice(agent: agentMode.enabled,
             "Physical key combinations do not support agent or selected display options.")
-        _ = try physicalModifiers()
+        try requireDistinctModifiers()
     }
 
-    private func physicalModifiers() throws -> [UInt64] {
+    private func requireDistinctModifiers() throws {
         let codes = try parseCommaSeparatedIntsStrict(modifiersString, fieldName: "modifier keycodes")
         guard codes.allSatisfy({ (224...231).contains($0) }), Set(codes).count == codes.count, !codes.contains(key) else {
             throw ValidationError("Use distinct HID modifiers in 224...231 and a different target key.")
         }
-        return codes.map(UInt64.init)
     }
 
     func runOnDevice(_ input: PhysicalDeviceInput) async throws {
-        let modifiers = try physicalModifiers()
-        let steps = modifiers.map { PhysicalKeyStep(code: $0, pressed: true) }
-            + [PhysicalKeyStep(code: UInt64(key), pressed: true), PhysicalKeyStep(code: UInt64(key), pressed: false)]
-            + modifiers.reversed().map { PhysicalKeyStep(code: $0, pressed: false) }
-        try await input.keys(steps)
+        try requireDistinctModifiers()
+        try await input.send(try hidEvent())
     }
 
     func run() async throws {

@@ -147,7 +147,7 @@ actor PhysicalDeviceBrokerOwner {
         // An agent request records each touch and key as it sends it; one that was refused sent none.
         guard operation.sendsInput, !operation.isAgent else { return }
         var lockButton = false
-        if case .button(.lock, _, _) = operation { lockButton = true }
+        if case let .input(event, _, _, _, _, _) = operation { lockButton = event.pressesLock }
         lockRecheck.inputSent(at: .now, lockButton: lockButton)
     }
 
@@ -183,14 +183,12 @@ actor PhysicalDeviceBrokerOwner {
             return .done
         case .display:
             return .display(try await settledDisplay(on: input, budget: ReadBudget(timeout: 16)))
-        case let .touch(steps, given, allowPartial, deadlineUptime):
-            let display: PhysicalDeviceDisplay
-            if let given {
-                display = given
-            } else {
+        case let .input(event, given, edge, allowPartial, _, deadlineUptime):
+            var display = given
+            if given == nil, event.touches {
                 display = try await settledDisplay(on: input, budget: ReadBudget(timeout: 16))
             }
-            if given != nil, try await input.display() != display {
+            if let given, try await input.display() != given {
                 throw CLIOutputFailure(code: "screenChanged", message: "The physical display changed before the broker received the touch.")
             }
             let deadline: ContinuousClock.Instant?
@@ -203,14 +201,8 @@ actor PhysicalDeviceBrokerOwner {
             } else {
                 deadline = nil
             }
-            try await input.perform(steps, on: display, allowPartial: allowPartial, admissionDeadline: deadline)
-            return .done
-        case let .keys(steps):
-            try await input.keys(steps)
-            return .done
-        case let .button(button, hold, _):
             // The server validated the operation, including the lock refusal, before execute.
-            try await input.pressButton(button, hold: hold)
+            try await input.perform(event, on: display, edge: edge, allowPartial: allowPartial, admissionDeadline: deadline)
             return .done
         case let .rotate(direction, timeout):
             try await input.rotate(direction, timeout: timeout)
@@ -661,7 +653,7 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
         }
     }
 
-    func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay, partial: Bool) async throws {
+    func agentTouch(_ event: FBSimulatorHIDEvent, on display: PhysicalDeviceDisplay, partial: Bool) async throws {
         try await settleReadiness()
         let input = try agentInput()
         // Before a touch goes down and before each later move of a held one: a fold or a turn while a
@@ -669,13 +661,13 @@ extension PhysicalDeviceBrokerOwner: PhysicalAgentDevice {
         guard try await input.display() == display else {
             throw CLIOutputFailure(code: "screenChanged", message: "The physical display changed before the touch.")
         }
-        try await input.perform(steps, on: display, allowPartial: partial, admissionDeadline: nil)
+        try await input.perform(event, on: display, allowPartial: partial)
         lockRecheck.inputSent(at: .now, lockButton: false)
     }
 
-    func agentKeys(_ steps: [PhysicalKeyStep]) async throws {
+    func agentKeys(_ event: FBSimulatorHIDEvent) async throws {
         try await settleReadiness()
-        try await agentInput().keys(steps)
+        try await agentInput().perform(event)
         lockRecheck.inputSent(at: .now, lockButton: false)
     }
 

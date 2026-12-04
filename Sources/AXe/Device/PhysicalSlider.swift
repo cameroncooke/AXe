@@ -100,24 +100,24 @@ struct PhysicalSlider {
                         }
                     }
                     let start = CGPoint(x: from.x, y: from.y), end = CGPoint(x: to.x, y: to.y)
-                    let path = [PhysicalTouchStep(points: [start], phase: .down, delayAfter: 0.08)] + Self.moves(from: start, to: end)
+                    let path = FBSimulatorHIDEvent.composite([.contact([start], .down), .delay(0.08)] + Self.moves(from: start, to: end))
                     // Counted before they are sent: a touch that fails part way has still touched.
                     down = start
-                    result.events += path.count
-                    result.moves += path.count - 1
+                    result.events += path.primitives.count
+                    result.moves += path.primitives.count - 1
                     try await device.agentTouch(path, on: display, partial: true)
                     down = end
                 case let .move(from, to):
-                    let path = Self.moves(from: CGPoint(x: from.x, y: from.y), to: CGPoint(x: to.x, y: to.y))
-                    result.events += path.count
-                    result.moves += path.count
+                    let path = FBSimulatorHIDEvent.composite(Self.moves(from: CGPoint(x: from.x, y: from.y), to: CGPoint(x: to.x, y: to.y)))
+                    result.events += path.primitives.count
+                    result.moves += path.primitives.count
                     try await device.agentTouch(path, on: display, partial: true)
                     down = CGPoint(x: to.x, y: to.y)
                 case let .release(at):
                     let point = CGPoint(x: at.x, y: at.y)
                     down = nil
                     result.events += 1
-                    try await device.agentTouch([PhysicalTouchStep(points: [point], phase: .up)], on: display, partial: true)
+                    try await device.agentTouch(.contact([point], .up), on: display, partial: true)
                     lifted = true
                 case let .done(fraction):
                     result.final = fraction
@@ -140,7 +140,7 @@ struct PhysicalSlider {
                 // The finger comes up even after a failure. A lift that fails too is reported: the device
                 // broker releases what a command leaves down when the command ends.
                 do {
-                    try await device.agentTouch([PhysicalTouchStep(points: [point], phase: .up)], on: display, partial: true)
+                    try await device.agentTouch(.contact([point], .up), on: display, partial: true)
                     result.events += 1
                 } catch {
                     result.failure = (result.failure ?? "") + " The finger's release was not confirmed."
@@ -280,13 +280,12 @@ struct PhysicalSlider {
     private let placeUnknown = Flag()
     private final class Flag: @unchecked Sendable { var value = false }
 
-    private static func moves(from: CGPoint, to: CGPoint) -> [PhysicalTouchStep] {
+    private static func moves(from: CGPoint, to: CGPoint) -> [FBSimulatorHIDEvent] {
         let distance = hypot(to.x - from.x, to.y - from.y)
         let count = max(1, Int((distance / stepPoints).rounded(.up)))
-        var steps = (1...count).map { index -> PhysicalTouchStep in
+        var points = (1...count).map { index -> CGPoint in
             let part = CGFloat(index) / CGFloat(count)
-            return PhysicalTouchStep(points: [CGPoint(x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part)],
-                                     phase: .move, delayAfter: stepSeconds)
+            return CGPoint(x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part)
         }
         // The finger settles where it stopped before the value is read. A slider's value follows the
         // finger several touch events late (an iPhone Duo on iOS 27.3: after a drag of 100 to 230
@@ -296,12 +295,11 @@ struct PhysicalSlider {
         // smaller and smaller steps either side of it, each a real move.
         if distance > 0 {
             let along = CGVector(dx: (to.x - from.x) / distance, dy: (to.y - from.y) / distance)
-            for offset in settling {
-                steps.append(PhysicalTouchStep(points: [CGPoint(x: to.x + along.dx * offset, y: to.y + along.dy * offset)],
-                                               phase: .move, delayAfter: stepSeconds))
-            }
+            points += settling.map { CGPoint(x: to.x + along.dx * $0, y: to.y + along.dy * $0) }
         }
-        steps[steps.count - 1].delayAfter = 0.05
-        return steps
+        // Each move waits `stepSeconds`; the last waits 0.05 s before the value is read.
+        return points.enumerated().flatMap { index, point -> [FBSimulatorHIDEvent] in
+            [.contact([point], .down), .delay(index == points.count - 1 ? 0.05 : stepSeconds)]
+        }
     }
 }

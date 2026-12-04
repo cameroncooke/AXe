@@ -253,10 +253,10 @@ struct PhysicalAgentKeyTests {
         let events: [SelectedKeyboardPrimitive] = [.down(4), .up(4), .down(40), .up(40), .delay(0.3), .down(5), .up(5)]
         let parts = PhysicalAgentOwner.parts(events)
         #expect(parts.count == 2)
-        #expect(parts[0].steps.map(\.code) == [4, 4, 40, 40])
-        // The wait is added to the pause every device key step has after it.
-        #expect(abs((parts[0].steps.last?.delayAfter ?? 0) - (PhysicalKeyStep(code: 40, pressed: false).delayAfter + 0.3)) < 0.0001)
-        #expect(parts[1].steps.map(\.code) == [5, 5])
+        #expect(parts[0].events.keyCodes == [4, 4, 40, 40])
+        // The wait follows the part's last key; the device spaces keys sent back to back itself.
+        #expect(parts[0].events.last == .delay(0.3))
+        #expect(parts[1].events.keyCodes == [5, 5])
         // Plain text is one part, Shift included.
         let text: [SelectedKeyboardPrimitive] = [.down(225), .down(4), .up(4), .up(225), .down(5), .up(5)]
         #expect(PhysicalAgentOwner.parts(text).count == 1)
@@ -264,17 +264,17 @@ struct PhysicalAgentKeyTests {
         let shortcut: [SelectedKeyboardPrimitive] = [.down(227), .down(4), .up(4), .up(227), .down(27), .up(27)]
         let split = PhysicalAgentOwner.parts(shortcut)
         #expect(split.count == 2)
-        #expect(split[0].steps.count == 4 && split[1].steps.map(\.code) == [27, 27])
+        #expect(split[0].events.keyCodes.count == 4 && split[1].events.keyCodes == [27, 27])
         // The field is asked again every `interval` keys, as --focus-check-interval asks.
         let letters: [SelectedKeyboardPrimitive] = [.down(4), .up(4), .down(5), .up(5), .down(6), .up(6)]
         #expect(PhysicalAgentOwner.parts(letters, interval: 1).count == 3)
-        #expect(PhysicalAgentOwner.parts(letters, interval: 2).map { $0.steps.count } == [4, 2])
+        #expect(PhysicalAgentOwner.parts(letters, interval: 2).map { $0.events.keyCodes.count } == [4, 2])
         // Shift held across the letters is let go for the check and pressed again after it.
         let shifted: [SelectedKeyboardPrimitive] = [.down(225), .down(4), .up(4), .down(5), .up(5), .up(225)]
         let checked = PhysicalAgentOwner.parts(shifted, interval: 1)
         #expect(checked.count == 2)
-        #expect(checked[0].steps.map(\.code) == [225, 4, 4, 225] && checked[0].steps.last?.pressed == false)
-        #expect(checked[1].steps.map(\.code) == [225, 5, 5, 225] && checked[1].steps.first?.pressed == true)
+        #expect(checked[0].events.keyCodes == [225, 4, 4, 225] && checked[0].events.last == .keyboard(direction: .up, keyCode: 225))
+        #expect(checked[1].events.keyCodes == [225, 5, 5, 225] && checked[1].events.first == .keyboard(direction: .down, keyCode: 225))
         // A wait before the first key belongs to the first part.
         let waiting = PhysicalAgentOwner.parts([.delay(0.2), .down(4), .up(4)])
         #expect(waiting.count == 1 && waiting[0].delayBefore == 0.2)

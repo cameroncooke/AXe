@@ -117,7 +117,7 @@ struct Type: PhysicalDeviceCommand {
         if layout == TypingLayout.automatic { throw TypingLayout.deviceAutomatic }
         guard let text else { return }
         if layout == nil || layout == TypingLayout.fixedUS {
-            _ = try Self.physicalKeySteps(for: text)
+            _ = try Self.physicalEvent(for: text)
         } else {
             try Self.requirePhysicalTextBounds(text)
         }
@@ -130,7 +130,7 @@ struct Type: PhysicalDeviceCommand {
         let logger = AxeLogger()
         let typing = try TypingLayout.resolve(layout, deviceVersion: input.osVersion) { logger.info().log($0) }
         // Every character is planned before the first key is sent.
-        try await input.keys(Self.physicalKeySteps(for: text, layout: typing))
+        try await input.send(Self.physicalEvent(for: text, layout: typing))
     }
 
     static func requirePhysicalTextBounds(_ text: String) throws {
@@ -139,15 +139,9 @@ struct Type: PhysicalDeviceCommand {
         }
     }
 
-    static func physicalKeySteps(for text: String, layout: TypingLayout = .us) throws -> [PhysicalKeyStep] {
+    static func physicalEvent(for text: String, layout: TypingLayout = .us) throws -> FBSimulatorHIDEvent {
         try requirePhysicalTextBounds(text)
-        return try layout.keyStrokes(for: text).flatMap { stroke -> [PhysicalKeyStep] in
-            let modifiers: [UInt64] = (stroke.shift ? [225] : []) + (stroke.option ? [226] : [])
-            let code = UInt64(stroke.usage)
-            return modifiers.map { PhysicalKeyStep(code: $0, pressed: true) }
-                + [PhysicalKeyStep(code: code, pressed: true), PhysicalKeyStep(code: code, pressed: false)]
-                + modifiers.reversed().map { PhysicalKeyStep(code: $0, pressed: false) }
-        }
+        return .composite(try layout.events(for: text))
     }
 
     func run() async throws {

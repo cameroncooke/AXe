@@ -1,13 +1,15 @@
 import Darwin
 import Dispatch
+import FBSimulatorControl
 import Foundation
 
 enum PhysicalDeviceBrokerOperation: Codable, Sendable {
     case display
     case keepAlive
-    case touch([PhysicalTouchStep], display: PhysicalDeviceDisplay?, allowPartial: Bool, deadlineUptime: UInt64?)
-    case keys([PhysicalKeyStep])
-    case button(PhysicalDeviceButton, hold: Double, allowLock: Bool)
+    /// Touches, keys or a button, as the event a simulator takes. A touch needs the display it was laid
+    /// out on, which the broker reads when it is not given; `allowLock` admits the lock button.
+    case input(FBSimulatorHIDEvent, display: PhysicalDeviceDisplay?, edge: FBSimulatorHIDLogicalEdge?,
+               allowPartial: Bool, allowLock: Bool, deadlineUptime: UInt64?)
     case rotate(PhysicalRotationDirection, timeout: Double)
     case tree(timeout: Double)
     case semanticPress(identifier: String)
@@ -31,7 +33,7 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
         case .hit: false
         case let .agent(_, sendsInput): sendsInput
         case .display, .tree, .keepAlive: false
-        case .touch, .keys, .button, .rotate, .semanticPress: true
+        case .input, .rotate, .semanticPress: true
         case let .splitView(action): action != nil
         }
     }
@@ -46,8 +48,8 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
     var timeoutMilliseconds: Int {
         // An agent action reads the screen before and after its input, and re-reads when the screen moved.
         if isAgent { return PhysicalDeviceBrokerProtocol.agentTimeoutMilliseconds }
-        guard case let .keys(steps) = self else { return PhysicalDeviceBrokerProtocol.operationTimeoutMilliseconds }
-        let delay = steps.reduce(0) { $0 + $1.delayAfter }
+        guard case let .input(event, _, _, _, _, _) = self else { return PhysicalDeviceBrokerProtocol.operationTimeoutMilliseconds }
+        let delay = event.totalDelay
         guard delay.isFinite, delay >= 0, delay <= 600 else {
             return PhysicalDeviceBrokerProtocol.operationTimeoutMilliseconds
         }
@@ -57,19 +59,13 @@ enum PhysicalDeviceBrokerOperation: Codable, Sendable {
     func validate() throws {
         let duration: Double
         switch self {
-        case let .touch(steps, _, _, _):
-            guard (1...8_192).contains(steps.count) else { throw Self.invalidOperation }
-            duration = steps.reduce(0) { $0 + $1.delayAfter }
-        case let .keys(steps):
-            guard (1...8_192).contains(steps.count) else { throw Self.invalidOperation }
-            let delay = steps.reduce(0) { $0 + $1.delayAfter }
-            guard delay.isFinite, (0...600).contains(delay) else { throw Self.invalidOperation }
-            return
-        case let .button(button, hold, allowLock):
-            guard button != .lock || allowLock else {
+        case let .input(event, _, _, _, allowLock, _):
+            guard allowLock || !event.pressesLock else {
                 throw AutomationTarget.unsupportedOnDevice("Physical lock requires --allow-lock.")
             }
-            duration = hold
+            let delay = event.totalDelay
+            guard delay.isFinite, (0...600).contains(delay) else { throw Self.invalidOperation }
+            return
         case let .rotate(_, timeout), let .tree(timeout):
             duration = timeout
         case let .semanticPress(identifier):

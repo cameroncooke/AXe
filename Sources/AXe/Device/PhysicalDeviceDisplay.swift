@@ -190,6 +190,16 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
         Self.deviceOrientation[deviceOrientation] == orientation
     }
 
+    /// The display as an input session's observation. A device's caller reads its display before each
+    /// operation, so the session's own checks find it unchanged (`FBSimulatorHIDFixedObservation`).
+    var observation: FBSimulatorHIDSessionObservation {
+        get throws {
+            try FBSimulatorHIDSessionObservation(simulatorUDID: "physical-device", bootIdentity: "physical-device",
+                screenID: UInt32(truncatingIfNeeded: hidTarget), screenUniqueID: screenshotDisplayUniqueID ?? "default",
+                axDisplayID: lookupDisplayID ?? 0, displayContext: context, poseRevision: "operation-boundary")
+        }
+    }
+
     /// A point of the current interface as the digitizer's 0 to 1 coordinates of the panel. A device
     /// takes no point on the display's far edges.
     func normalized(_ point: CGPoint) throws -> CGPoint {

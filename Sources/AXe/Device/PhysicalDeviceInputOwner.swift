@@ -3,32 +3,7 @@ import Darwin
 import FBSimulatorControl
 import Foundation
 
-enum PhysicalTouchPhase: UInt64, Codable, Sendable {
-    case down = 0
-    case move = 1
-    case up = 2
-}
-
-struct PhysicalTouchStep: Codable, Sendable {
-    let points: [CGPoint]
-    let phase: PhysicalTouchPhase
-    var edge: FBSimulatorHIDLogicalEdge? = nil
-    var delayAfter: TimeInterval = 0
-}
-
-struct PhysicalKeyStep: Codable, Sendable {
-    let code: UInt64
-    let pressed: Bool
-    var delayAfter: TimeInterval = 0.03
-}
-
 enum PhysicalRotationDirection: String, Codable, Sendable { case left, right }
-
-enum PhysicalDeviceButton: UInt64, Codable, Sendable {
-    case home = 0x40
-    case lock = 0x30
-    case siri = 0xCF
-}
 
 /// Holds one RSD and HID connection. Its input runs through an `FBSimulatorHIDSession`, as a
 /// simulator's does, which owns every contact, key and button it starts.
@@ -103,97 +78,99 @@ actor PhysicalDeviceInputOwner {
     func keep(settled display: PhysicalDeviceDisplay) { settled = display }
     func forgetSettlement() { settled = nil }
 
-    func perform(_ plan: [PhysicalTouchStep], on display: PhysicalDeviceDisplay? = nil,
-                 allowPartial: Bool = false, admissionDeadline: ContinuousClock.Instant? = nil) async throws {
+    /// Sends touches, keys or a button, as the event a simulator would take, through an input session
+    /// over the device's HID connection. `allowPartial` lets it end with a touch still down, for the
+    /// next operation to move or lift. Keys and buttons need no display.
+    func perform(_ event: FBSimulatorHIDEvent, on display: PhysicalDeviceDisplay? = nil,
+                 edge: FBSimulatorHIDLogicalEdge? = nil, allowPartial: Bool = false,
+                 admissionDeadline: ContinuousClock.Instant? = nil) async throws {
         try begin()
         defer { busy = false }
-        guard !plan.isEmpty, plan.count <= 8_192 else {
-            throw CLIOutputFailure(code: "invalidArguments", message: "Device touch requires 1 to 8192 steps.")
+        let events = Self.paced(event)
+        guard (1...8_192).contains(events.filter { if case .delay = $0 { false } else { true } }.count) else {
+            throw CLIOutputFailure(code: "invalidArguments", message: "Device input requires 1 to 8192 steps.")
         }
-
-        let geometry: PhysicalDeviceDisplay
-        if let display {
-            geometry = display
-        } else {
-            geometry = try await readDisplay(timeout: 8)
-        }
-        if let held, held.display != geometry {
-            try await releaseHeld()
-            throw CLIOutputFailure(code: "screenChanged", message: "The device display changed during a held contact.")
-        }
-
-        let rotation = try geometry.context.rotation
         var activeCount: Int? = held == nil ? nil : 1
-        var activeEdge = held?.edge
-        var events: [FBSimulatorHIDEvent] = []
-        for step in plan {
-            guard (1...2).contains(step.points.count),
-                  step.points.count == 1 || step.points[0] != step.points[1] else {
-                throw CLIOutputFailure(code: "invalidArguments", message: "A touch step requires one or two distinct points.")
+        var keys: Set<UInt32> = []
+        var points: [CGPoint] = []
+        for item in events {
+            switch item {
+            case let .delay(seconds):
+                try Self.validateDelay(seconds)
+            case let .touch(direction, x, y):
+                points.append(CGPoint(x: x, y: y))
+                try Self.contact(1, direction, &activeCount)
+            case let .twoFingerTouch(direction, first, second):
+                guard first != second else {
+                    throw CLIOutputFailure(code: "invalidArguments", message: "A touch step requires one or two distinct points.")
+                }
+                points += [first, second]
+                try Self.contact(2, direction, &activeCount)
+            case let .keyboard(direction, code):
+                guard code <= 255 else {
+                    throw CLIOutputFailure(code: "invalidArguments", message: "HID key usage codes must be between 0 and 255.")
+                }
+                guard direction == .down ? keys.insert(code).inserted : keys.remove(code) != nil else {
+                    throw Self.invalidKeySequence
+                }
+                try requireNoContact()
+            case .button:
+                try requireNoContact()
+            default:
+                throw CLIOutputFailure(code: "invalidArguments", message: "A device takes touches, keys and buttons.")
             }
-            try Self.validateDelay(step.delayAfter)
-            for point in step.points { _ = try geometry.normalized(point) }
-            switch step.phase {
-            case .down:
-                guard activeCount == nil else { throw Self.invalidContactSequence }
-                activeCount = step.points.count
-                activeEdge = step.edge
-            case .move, .up:
-                guard activeCount == step.points.count, activeEdge == step.edge else { throw Self.invalidContactSequence }
-                if step.phase == .up { activeCount = nil }
-            }
-            let direction: FBSimulatorHIDDirection = step.phase == .up ? .up : .down
-            events.append(step.points.count == 1
-                ? .touch(direction: direction, x: step.points[0].x, y: step.points[0].y)
-                : .twoFingerTouch(direction: direction, finger1: step.points[0], finger2: step.points[1]))
-            if step.delayAfter > 0 { events.append(.delay(step.delayAfter)) }
         }
+        guard keys.isEmpty else { throw Self.invalidKeySequence }
         guard allowPartial || activeCount == nil else { throw Self.invalidContactSequence }
+
+        var geometry: PhysicalDeviceDisplay?
+        if !points.isEmpty {
+            let measured: PhysicalDeviceDisplay
+            if let display {
+                measured = display
+            } else {
+                measured = try await readDisplay(timeout: 8)
+            }
+            if let held, held.display != measured {
+                try await releaseHeld()
+                throw CLIOutputFailure(code: "screenChanged", message: "The device display changed during a held contact.")
+            }
+            if let held, held.edge != edge { throw Self.invalidContactSequence }
+            for point in points { _ = try measured.normalized(point) }
+            geometry = measured
+        }
 
         try await directory.prepareHID()
         if let admissionDeadline, ContinuousClock().now >= admissionDeadline {
             throw CLIOutputFailure(code: "timeout",
                 message: "The element selection expired before AXe could send input.")
         }
-        try await run(events, on: geometry, edge: plan[0].edge, rotation: rotation, holding: allowPartial)
+        try await run(events, on: geometry, edge: edge, rotation: try geometry?.context.rotation ?? .rot0,
+                      holding: allowPartial)
     }
 
-    func keys(_ steps: [PhysicalKeyStep]) async throws {
-        try begin()
-        defer { busy = false }
-        try requireNoContact()
-        guard !steps.isEmpty, steps.count <= 8_192 else {
-            throw CLIOutputFailure(code: "invalidArguments", message: "Device keyboard input requires 1 to 8192 steps.")
+    /// A touch's first DOWN begins a contact, a later one moves it, and UP ends it.
+    private static func contact(_ count: Int, _ direction: FBSimulatorHIDDirection, _ active: inout Int?) throws {
+        if let current = active {
+            guard current == count else { throw invalidContactSequence }
+            if direction == .up { active = nil }
+        } else {
+            guard direction == .down else { throw invalidContactSequence }
+            active = count
         }
-        var planned: Set<UInt64> = []
-        var events: [FBSimulatorHIDEvent] = []
-        for step in steps {
-            try Self.validateDelay(step.delayAfter)
-            guard step.code <= 255 else {
-                throw CLIOutputFailure(code: "invalidArguments", message: "HID key usage codes must be between 0 and 255.")
-            }
-            if step.pressed {
-                guard planned.insert(step.code).inserted else { throw Self.invalidKeySequence }
-            } else {
-                guard planned.remove(step.code) != nil else { throw Self.invalidKeySequence }
-            }
-            events.append(.keyboard(direction: step.pressed ? .down : .up, keyCode: UInt32(step.code)))
-            if step.delayAfter > 0 { events.append(.delay(step.delayAfter)) }
-        }
-        guard planned.isEmpty else { throw Self.invalidKeySequence }
-
-        try await directory.prepareHID()
-        try await run(events, on: nil)
     }
 
-    func pressButton(_ button: PhysicalDeviceButton, hold: TimeInterval = 0.08) async throws {
-        try begin()
-        defer { busy = false }
-        try requireNoContact()
-        try Self.validateDelay(hold)
-        try await directory.prepareHID()
-        let target = button.hidButton
-        try await run([.button(direction: .down, button: target), .delay(hold), .button(direction: .up, button: target)], on: nil)
+    /// The event's input in order, with 30 ms between two key transitions that have no wait between
+    /// them: the spacing a device's keys have always had.
+    private static func paced(_ event: FBSimulatorHIDEvent) -> [FBSimulatorHIDEvent] {
+        var paced: [FBSimulatorHIDEvent] = []
+        func add(_ item: FBSimulatorHIDEvent) {
+            if case let .composite(items) = item { items.forEach(add); return }
+            if case .keyboard = item, case .keyboard? = paced.last { paced.append(.delay(0.03)) }
+            paced.append(item)
+        }
+        add(event)
+        return paced
     }
 
     /// Runs input through an input session over the device's HID connection: a complete gesture in
@@ -492,16 +469,6 @@ private extension FBSimulatorHIDButton {
     func message(down: Bool) -> [String: RemoteXPCValue] {
         let usage = dtuhidUsage ?? (0x0C, 0x30)
         return CoreDeviceHIDMessage.button(page: UInt64(usage.page), usage: UInt64(usage.code), down: down)
-    }
-}
-
-extension PhysicalDeviceButton {
-    var hidButton: FBSimulatorHIDButton {
-        switch self {
-        case .home: .homeButton
-        case .lock: .lock
-        case .siri: .siri
-        }
     }
 }
 

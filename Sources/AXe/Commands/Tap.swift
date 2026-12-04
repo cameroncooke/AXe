@@ -117,13 +117,10 @@ struct Tap: PhysicalDeviceCommand {
         return [CGPoint(x: centre - twoFingerHalfSpread, y: point.y), CGPoint(x: centre + twoFingerHalfSpread, y: point.y)]
     }
 
-    /// The device touch plan for a long press, a double tap or a two-finger tap at `point`.
-    func deviceSteps(at point: CGPoint) -> [PhysicalTouchStep] {
-        let points = Self.contacts(at: point, touches: touches)
-        return (0..<count).flatMap { index in
-            [PhysicalTouchStep(points: points, phase: .down, delayAfter: hold ?? 0.05),
-             PhysicalTouchStep(points: points, phase: .up, delayAfter: index + 1 < count ? 0.1 : 0)]
-        }
+    /// A device's long press, double tap or two-finger tap at `point`.
+    func deviceEvent(at point: CGPoint) -> FBSimulatorHIDEvent {
+        let press = FBSimulatorHIDEvent.press(Self.contacts(at: point, touches: touches), hold: hold ?? 0.05)
+        return .composite((0..<count).flatMap { index in [press] + (index + 1 < count ? [.delay(0.1)] : []) })
     }
 
     /// The sibling command that performs this tap's gesture on a simulator, as its arguments.
@@ -429,11 +426,8 @@ struct Tap: PhysicalDeviceCommand {
         }
         if let preDelay { try await Task.sleep(for: .seconds(preDelay)) }
         if let pointX, let pointY {
-            if isTouchGesture {
-                try await input.perform(deviceSteps(at: CGPoint(x: pointX, y: pointY)))
-            } else {
-                try await input.tap(at: CGPoint(x: pointX, y: pointY))
-            }
+            let point = CGPoint(x: pointX, y: pointY)
+            try await input.send(isTouchGesture ? deviceEvent(at: point) : .press([point], hold: 0.05))
         } else {
             let query: AccessibilityQuery
             if let elementID { query = .id(elementID) }
@@ -443,7 +437,7 @@ struct Tap: PhysicalDeviceCommand {
 
             try await PhysicalAccessibilityCommands.tap(query: query, elementType: elementType,
                 waitTimeout: waitTimeout, pollInterval: pollInterval, on: input,
-                steps: isTouchGesture ? { deviceSteps(at: $0) } : nil)
+                event: isTouchGesture ? { deviceEvent(at: $0) } : nil)
         }
         if let postDelay { try await Task.sleep(for: .seconds(postDelay)) }
         return nil

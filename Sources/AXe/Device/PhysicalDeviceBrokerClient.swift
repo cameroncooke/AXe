@@ -106,7 +106,7 @@ actor PhysicalDeviceBrokerClient {
     private static func matches(_ value: PhysicalDeviceBrokerValue, _ operation: PhysicalDeviceBrokerOperation) -> Bool {
         switch (value, operation) {
         case (.display, .display), (.tree, .tree), (.semanticPress, .semanticPress), (.splitView, .splitView),
-             (.agent, .agent), (.agent, .slider), (.hit, .hit), (.semanticPress, .pressAt), (.done, .touch), (.done, .keys), (.done, .button), (.done, .rotate), (.done, .keepAlive):
+             (.agent, .agent), (.agent, .slider), (.hit, .hit), (.semanticPress, .pressAt), (.done, .input), (.done, .rotate), (.done, .keepAlive):
             true
         default:
             false

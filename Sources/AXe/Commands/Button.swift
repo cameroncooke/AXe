@@ -122,13 +122,13 @@ struct Button: PhysicalDeviceCommand {
             .button(direction: .up, button: buttonType.hidButton)])
     }
 
-    private func physicalButtonTarget() throws -> PhysicalDeviceButton {
+    private func physicalButtonTarget() throws -> FBSimulatorHIDButton {
         guard selectedInput.mode != .selected else {
             throw AutomationTarget.unsupportedOnDevice("Physical buttons do not support selected display options.")
         }
-        let button: PhysicalDeviceButton
+        let button: FBSimulatorHIDButton
         switch buttonType {
-        case .home: button = .home
+        case .home: button = .homeButton
         case .siri: button = .siri
         case .lock:
             guard allowLock else {
@@ -146,7 +146,9 @@ struct Button: PhysicalDeviceCommand {
     }
 
     func runOnDevice(_ input: PhysicalDeviceInput) async throws {
-        try await input.pressButton(physicalButtonTarget(), hold: duration ?? 0.08, allowLock: allowLock)
+        let button = try physicalButtonTarget()
+        try await input.send(.composite([.button(direction: .down, button: button), .delay(duration ?? 0.08),
+                                         .button(direction: .up, button: button)]), allowLock: allowLock)
     }
 
     func run() async throws {

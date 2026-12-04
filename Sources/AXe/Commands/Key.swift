@@ -72,9 +72,7 @@ struct Key: PhysicalDeviceCommand {
     }
 
     func runOnDevice(_ input: PhysicalDeviceInput) async throws {
-        let code = UInt64(keycode)
-        try await input.keys([PhysicalKeyStep(code: code, pressed: true, delayAfter: duration ?? 0.03),
-                              PhysicalKeyStep(code: code, pressed: false)])
+        try await input.send(hidEvent)
     }
 
     func run() async throws {

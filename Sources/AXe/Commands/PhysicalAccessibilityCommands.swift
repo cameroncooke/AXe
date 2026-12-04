@@ -43,7 +43,7 @@ enum PhysicalAccessibilityCommands {
 
     static func tap(query: AccessibilityQuery, elementType: String?, waitTimeout: TimeInterval,
                     pollInterval requestedPollInterval: TimeInterval?, on input: PhysicalDeviceInput,
-                    steps: ((CGPoint) -> [PhysicalTouchStep])? = nil) async throws {
+                    event: ((CGPoint) -> FBSimulatorHIDEvent)? = nil) async throws {
         if let elementType, elementType.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw CLIOutputFailure(code: "invalidArguments", message: "Physical --element-type must not be empty.")
         }
@@ -111,11 +111,9 @@ enum PhysicalAccessibilityCommands {
                     message: "Another element is at the matched element's tap point on the device.")
             }
         }
-        // A long press, double tap or two-finger tap supplies its own contact plan for the point.
-        try await input.perform(steps?(fresh.point) ?? [
-            PhysicalTouchStep(points: [fresh.point], phase: .down, delayAfter: 0.05),
-            PhysicalTouchStep(points: [fresh.point], phase: .up),
-        ], on: fresh.display, admissionDeadline: deadline)
+        // A long press, double tap or two-finger tap supplies its own event for the point.
+        try await input.send(event?(fresh.point) ?? .press([fresh.point], hold: 0.05), on: fresh.display,
+                             admissionDeadline: deadline)
     }
 
     /// One read of the device's screen for scrolling until an element is visible: whether one visible

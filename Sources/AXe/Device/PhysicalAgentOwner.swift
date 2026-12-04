@@ -12,10 +12,10 @@ protocol PhysicalAgentDevice: Sendable {
     func agentHit(at point: CGPoint, on display: PhysicalDeviceDisplay, detail: PhysicalAgentHit.Detail) async throws -> PhysicalAgentHit?
     /// A native press on the checkbox at a point, with no touch, in whichever app is there.
     func agentPress(at point: CGPoint, on display: PhysicalDeviceDisplay, identifier: String) async throws -> PhysicalSemanticPressReceipt
-    /// Sends the touch, refused when the display is no longer `display`. `partial` lets the steps end
+    /// Sends the touch, refused when the display is no longer `display`. `partial` lets the event end
     /// with the finger still down, for the next call to move or lift.
-    func agentTouch(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay, partial: Bool) async throws
-    func agentKeys(_ steps: [PhysicalKeyStep]) async throws
+    func agentTouch(_ event: FBSimulatorHIDEvent, on display: PhysicalDeviceDisplay, partial: Bool) async throws
+    func agentKeys(_ event: FBSimulatorHIDEvent) async throws
 }
 
 /// Agent mode's executor for a physical iPhone or iPad.
@@ -200,24 +200,20 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         let point = CGPoint(x: frame.midX, y: frame.midY)
         try await requireClear(node, at: point, on: screen)
 
-        let steps: [PhysicalTouchStep]
+        let event: FBSimulatorHIDEvent
         switch ax.kind {
         case .hold:
-            steps = [PhysicalTouchStep(points: [point], phase: .down, delayAfter: ax.holdDuration ?? 0.5),
-                     PhysicalTouchStep(points: [point], phase: .up)]
+            event = .press([point], hold: ax.holdDuration ?? 0.5)
         case .doubleTap:
             guard let timing = ax.doubleTapTiming else { throw SelectedHIDFailure.invalid("Missing reference double-tap timing") }
-            steps = [PhysicalTouchStep(points: [point], phase: .down, delayAfter: timing.hold),
-                     PhysicalTouchStep(points: [point], phase: .up, delayAfter: timing.interval),
-                     PhysicalTouchStep(points: [point], phase: .down, delayAfter: timing.hold),
-                     PhysicalTouchStep(points: [point], phase: .up)]
+            let press = FBSimulatorHIDEvent.press([point], hold: timing.hold)
+            event = .composite([press, .delay(timing.interval), press])
         default:
             // A finger's tap rests on the glass; a touch with no hold at all is not always taken as one.
             let hold = try ax.resolvedTapStyle(target: node) == .physical ? TapTiming.defaultHoldDuration : Self.shortestHold
-            steps = [PhysicalTouchStep(points: [point], phase: .down, delayAfter: hold),
-                     PhysicalTouchStep(points: [point], phase: .up)]
+            event = .press([point], hold: hold)
         }
-        try await send(steps, on: screen.display, sent: &sent)
+        try await send(event, on: screen.display, sent: &sent)
         if ax.postDelay > 0 { try await Task.sleep(for: .seconds(ax.postDelay)) }
         var result = SelectedAXResult(kind: ax.kind, expectedPID: screen.pid)
         result.target = node
@@ -457,15 +453,16 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
                 result.focusCheckedKeyDownCount = (result.focusCheckedKeyDownCount ?? 1) + 1
             }
             if part.delayBefore > 0 { try await Task.sleep(for: .seconds(part.delayBefore)) }
-            guard !part.steps.isEmpty else { continue }
+            let keys = FBSimulatorHIDEvent.composite(part.events).primitives
+            guard !keys.isEmpty else { continue }
             do {
-                try await device.agentKeys(part.steps)
+                try await device.agentKeys(.composite(part.events))
             } catch {
-                sent.count += part.steps.count
+                sent.count += keys.count
                 throw error
             }
-            sent.count += part.steps.count
-            result.validatedKeyDownCount += part.steps.filter(\.pressed).count
+            sent.count += keys.count
+            result.validatedKeyDownCount += keys.filter { if case .keyboard(.down, _) = $0 { true } else { false } }.count
         }
         result.focusCheckedKeyDownCount = result.focusCheckedKeyDownCount ?? 1
         var response = succeeded(request, outcome: "enqueuedAndDrained", count: sent.count, context: measured)
@@ -520,7 +517,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
 
     struct KeyPart {
         var delayBefore: Double = 0
-        var steps: [PhysicalKeyStep] = []
+        var events: [FBSimulatorHIDEvent] = []
     }
 
     /// The key events as parts between which the field's focus is asked again. A part ends where no
@@ -536,29 +533,29 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         for event in events {
             switch event {
             case .delay(let seconds):
-                if let last = parts[parts.count - 1].steps.indices.last {
-                    parts[parts.count - 1].steps[last].delayAfter += seconds
-                } else {
+                if parts[parts.count - 1].events.isEmpty {
                     parts[parts.count - 1].delayBefore += seconds
+                } else {
+                    parts[parts.count - 1].events.append(.delay(seconds))
                 }
                 mayHaveMoved = true
             case .up(let code):
                 held.remove(code)
                 shortcutHeld.remove(code)
-                parts[parts.count - 1].steps.append(PhysicalKeyStep(code: UInt64(code), pressed: false))
+                parts[parts.count - 1].events.append(.keyboard(direction: .up, keyCode: code))
             case .down(let code):
                 let due = mayHaveMoved || downsSinceCheck >= max(1, interval)
                 var checked = false
-                if due, held.isEmpty, !parts[parts.count - 1].steps.isEmpty {
+                if due, held.isEmpty, !parts[parts.count - 1].events.isEmpty {
                     parts.append(KeyPart())
                     downsSinceCheck = 0
                     checked = true
-                } else if due, !mayHaveMoved, held.isSubset(of: [225, 229]), !parts[parts.count - 1].steps.isEmpty {
+                } else if due, !mayHaveMoved, held.isSubset(of: [225, 229]), !parts[parts.count - 1].events.isEmpty {
                     // Only Shift is held, across more letters than the interval allows unchecked: it is
                     // let go, the field is asked, and it is pressed again for the letters that follow.
                     let shifts = held.sorted()
-                    parts[parts.count - 1].steps += shifts.reversed().map { PhysicalKeyStep(code: UInt64($0), pressed: false) }
-                    parts.append(KeyPart(steps: shifts.map { PhysicalKeyStep(code: UInt64($0), pressed: true) }))
+                    parts[parts.count - 1].events += shifts.reversed().map { .keyboard(direction: .up, keyCode: $0) }
+                    parts.append(KeyPart(events: shifts.map { .keyboard(direction: .down, keyCode: $0) }))
                     downsSinceCheck = 0
                 }
                 if code == 225 || code == 229 {
@@ -571,7 +568,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
                 }
                 if shortcutModifiers.contains(code) { shortcutHeld.insert(code) }
                 held.insert(code)
-                parts[parts.count - 1].steps.append(PhysicalKeyStep(code: UInt64(code), pressed: true))
+                parts[parts.count - 1].events.append(.keyboard(direction: .down, keyCode: code))
             }
         }
         return parts
@@ -638,21 +635,23 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         let snapshot = try screen.snapshot()
         try admission.validateScreen(snapshot)
         let size = CGSize(width: screen.context.logicalWidth, height: screen.context.logicalHeight)
-        let steps: [PhysicalTouchStep]
+        let event: FBSimulatorHIDEvent
         let after: Double
-        if let pinch = request.pinch {
-            steps = try PhysicalDeviceGestures.pinchSteps(pinch, logicalSize: size)
+        if var pinch = request.pinch {
             after = pinch.postDelay
+            pinch.preDelay = 0
+            pinch.postDelay = 0
+            event = try pinch.event(observation: screen.display.observation)
         } else if var path = request.path {
             after = path.postDelay
             path.preDelay = 0
             path.postDelay = 0
-            steps = PhysicalDeviceGestures.touchSteps(try path.primitives(logicalSize: size), edge: .none)
+            event = .composite(try path.primitives(logicalSize: size).map(\.event))
         } else {
             after = 0
-            steps = PhysicalDeviceGestures.touchSteps(leading, edge: .none)
+            event = .composite(leading.map(\.event))
         }
-        guard let first = steps.first?.points.first else {
+        guard let first = event.firstPoint else {
             throw AgentModeFailure("missingCompletePayload", "The action has no touch to send.")
         }
         // An action on a control starts on it: the device must find that control, or what it holds, at
@@ -673,7 +672,7 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
             // point is an alert or another app.
             throw AgentModeFailure("targetCovered", "Another app or an alert is at the first touch point, so nothing was sent. Check the capture in this reply and choose the point again.")
         }
-        try await send(steps, on: screen.display, sent: &sent)
+        try await send(event, on: screen.display, sent: &sent)
         if after > 0 { try await Task.sleep(for: .seconds(after)) }
         var response = succeeded(request, outcome: "enqueuedAndDrained", count: sent.count, context: screen.context)
         response.splitView = Self.halves(screen)
@@ -693,17 +692,17 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
 
     // MARK: - Sending and replies
 
-    private func send(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay, sent: inout Sent) async throws {
+    private func send(_ event: FBSimulatorHIDEvent, on display: PhysicalDeviceDisplay, sent: inout Sent) async throws {
         do {
-            try await PhaseTimer.measure("device.touch") { try await device.agentTouch(steps, on: display, partial: false) }
+            try await PhaseTimer.measure("device.touch") { try await device.agentTouch(event, on: display, partial: false) }
         } catch let failure as CLIOutputFailure where Self.refusedBeforeInput.contains(failure.code) {
             throw failure
         } catch {
             // The touch may have begun. Count it as sent so nothing asks for it again.
-            sent.count += steps.count
+            sent.count += event.primitives.count
             throw error
         }
-        sent.count += steps.count
+        sent.count += event.primitives.count
     }
 
     /// Failures the broker raises before the first touch event.

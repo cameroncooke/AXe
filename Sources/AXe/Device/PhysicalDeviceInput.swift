@@ -1,4 +1,4 @@
-import Darwin
+import FBSimulatorControl
 import Foundation
 
 struct PhysicalDeviceInput: Sendable {
@@ -13,14 +13,8 @@ struct PhysicalDeviceInput: Sendable {
         for device: CoreDevice,
         _ work: @escaping @MainActor (PhysicalDeviceInput) async throws -> T
     ) async throws -> T {
-        var previousInterrupt = sigaction()
-        var previousTerminate = sigaction()
-        guard sigaction(SIGINT, nil, &previousInterrupt) == 0,
-              sigaction(SIGTERM, nil, &previousTerminate) == 0 else {
-            throw CLIOutputFailure(code: "inputUnavailable", message: "Could not read input signal dispositions.")
-        }
-
-        let task = Task { @MainActor in
+        // SIGINT and SIGTERM cancel the work, as they cancel a simulator's input.
+        let outcome = await SignalScope.run { () async throws -> T in
             guard let udid = device.udid else {
                 throw CLIOutputFailure(code: "targetNotReady", message: "The device has no hardware UDID.")
             }
@@ -35,22 +29,14 @@ struct PhysicalDeviceInput: Sendable {
             try await client.close()
             return try result.get()
         }
-        var signals: SignalObserver? = SignalObserver(signals: [SIGINT, SIGTERM]) { task.cancel() }
-        let result = await withTaskCancellationHandler {
-            await task.result
-        } onCancel: {
-            task.cancel()
+        guard let outcome else {
+            throw CLIOutputFailure(code: "inputUnavailable", message: "Could not read input signal dispositions.")
         }
-        let interrupted = task.isCancelled || Task.isCancelled
-        signals?.invalidate()
-        signals = nil
-        let restoredInterrupt = sigaction(SIGINT, &previousInterrupt, nil) == 0
-        let restoredTerminate = sigaction(SIGTERM, &previousTerminate, nil) == 0
-        guard restoredInterrupt, restoredTerminate else {
+        guard outcome.restored else {
             throw CLIOutputFailure(code: "inputUnavailable", message: "Could not restore input signal dispositions.")
         }
-        let value = try result.get()
-        if interrupted { throw CancellationError() }
+        let value = try outcome.result.get()
+        if outcome.interrupted { throw CancellationError() }
         return value
     }
 
@@ -63,22 +49,11 @@ struct PhysicalDeviceInput: Sendable {
         return value
     }
 
-    func tap(at point: CGPoint, count: Int = 1, hold: TimeInterval = 0.05,
-             interval: TimeInterval = 0.1) async throws {
-        guard (1...100).contains(count) else {
-            throw CLIOutputFailure(code: "invalidArguments", message: "Device tap count must be between 1 and 100.")
-        }
-        let plan = (0..<count).flatMap { index in
-            [
-                PhysicalTouchStep(points: [point], phase: .down, delayAfter: hold),
-                PhysicalTouchStep(points: [point], phase: .up, delayAfter: index + 1 < count ? interval : 0),
-            ]
-        }
-        try await perform(plan)
-    }
-
-    func perform(_ steps: [PhysicalTouchStep], on display: PhysicalDeviceDisplay? = nil,
-                 allowPartial: Bool = false, admissionDeadline: ContinuousClock.Instant? = nil) async throws {
+    /// Sends touches, keys or a button, as the event a simulator takes. `display` is the one a touch's
+    /// points were worked out on; `allowPartial` lets a batch step leave a touch down.
+    func send(_ event: FBSimulatorHIDEvent, on display: PhysicalDeviceDisplay? = nil, edge: FBSimulatorHIDLogicalEdge? = nil,
+              allowPartial: Bool = false, allowLock: Bool = false,
+              admissionDeadline: ContinuousClock.Instant? = nil) async throws {
         let deadline: UInt64?
         if let admissionDeadline {
             let remaining = ContinuousClock.now.duration(to: admissionDeadline)
@@ -91,15 +66,18 @@ struct PhysicalDeviceInput: Sendable {
         } else {
             deadline = nil
         }
-        try await requireDone(.touch(steps, display: display, allowPartial: allowPartial, deadlineUptime: deadline))
+        try await requireDone(.input(event, display: display, edge: edge, allowPartial: allowPartial,
+                                     allowLock: allowLock, deadlineUptime: deadline))
     }
 
-    func keys(_ steps: [PhysicalKeyStep]) async throws {
-        try await requireDone(.keys(steps))
-    }
-
-    func pressButton(_ button: PhysicalDeviceButton, hold: TimeInterval = 0.08, allowLock: Bool = false) async throws {
-        try await requireDone(.button(button, hold: hold, allowLock: allowLock))
+    /// A gesture whose waits before and after it run here, outside the broker's operation: a Ctrl-C
+    /// during the wait after the lift then interrupts a command whose touch has finished.
+    func gesture(_ event: FBSimulatorHIDEvent, on display: PhysicalDeviceDisplay? = nil,
+                 edge: FBSimulatorHIDLogicalEdge? = nil) async throws {
+        let (before, core, after) = event.outerDelays
+        if before > 0 { try await Task.sleep(for: .seconds(before)) }
+        try await send(core, on: display, edge: edge)
+        if after > 0 { try await Task.sleep(for: .seconds(after)) }
     }
 
     func rotate(_ direction: PhysicalRotationDirection, timeout: TimeInterval = 8) async throws {
@@ -200,5 +178,59 @@ struct PhysicalDeviceInput: Sendable {
 
     private static var badReply: CLIOutputFailure {
         CLIOutputFailure(code: "deviceBrokerProtocolError", message: "The device broker returned an unexpected response.")
+    }
+}
+
+extension FBSimulatorHIDEvent {
+    /// One finger or two, down or up.
+    static func contact(_ points: [CGPoint], _ direction: FBSimulatorHIDDirection) -> FBSimulatorHIDEvent {
+        points.count == 2 ? .twoFingerTouch(direction: direction, finger1: points[0], finger2: points[1])
+            : .touch(direction: direction, x: points[0].x, y: points[0].y)
+    }
+
+    /// A press held for `hold`, then lifted.
+    static func press(_ points: [CGPoint], hold: TimeInterval) -> FBSimulatorHIDEvent {
+        .composite([contact(points, .down), .delay(hold), contact(points, .up)])
+    }
+
+    /// The touches, keys and buttons in order, without the waits.
+    var primitives: [FBSimulatorHIDEvent] {
+        switch self {
+        case let .composite(items): items.flatMap(\.primitives)
+        case .delay: []
+        default: [self]
+        }
+    }
+
+    var totalDelay: TimeInterval {
+        switch self {
+        case let .composite(items): items.reduce(0) { $0 + $1.totalDelay }
+        case let .delay(seconds): seconds
+        default: 0
+        }
+    }
+
+    var touches: Bool {
+        primitives.contains { if case .touch = $0 { true } else if case .twoFingerTouch = $0 { true } else { false } }
+    }
+
+    var pressesLock: Bool { primitives.contains(.button(direction: .down, button: .lock)) }
+
+    /// The first point a touch goes down at.
+    var firstPoint: CGPoint? {
+        for item in primitives {
+            if case let .touch(.down, x, y) = item { return CGPoint(x: x, y: y) }
+            if case let .twoFingerTouch(.down, first, _) = item { return first }
+        }
+        return nil
+    }
+
+    /// The waits that lead and trail a composite gesture, and what lies between them.
+    var outerDelays: (before: TimeInterval, core: FBSimulatorHIDEvent, after: TimeInterval) {
+        guard case var .composite(items) = self else { return (0, self, 0) }
+        var before = 0.0, after = 0.0
+        while case let .delay(seconds)? = items.first { before += seconds; items.removeFirst() }
+        while case let .delay(seconds)? = items.last { after += seconds; items.removeLast() }
+        return (before, .composite(items), after)
     }
 }

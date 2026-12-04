@@ -14,7 +14,7 @@ import Foundation
 /// string forms used in event descriptions and (upper-cased) in CLI arguments.
 
 /// The direction of a HID event.
-public enum FBSimulatorHIDDirection: Int32, Sendable, CaseIterable {
+public enum FBSimulatorHIDDirection: Int32, Codable, Sendable, CaseIterable {
   case down = 1
   case up = 2
 
@@ -28,7 +28,7 @@ public enum FBSimulatorHIDDirection: Int32, Sendable, CaseIterable {
 }
 
 /// A hardware button press.
-public enum FBSimulatorHIDButton: Int32, Sendable, CaseIterable {
+public enum FBSimulatorHIDButton: Int32, Codable, Sendable, CaseIterable {
   case applePay = 1
   case homeButton = 2
   case lock = 3
@@ -48,7 +48,7 @@ public enum FBSimulatorHIDButton: Int32, Sendable, CaseIterable {
 }
 
 /// Device orientation. Values match UIDeviceOrientation (1-4, excluding faceUp/faceDown).
-public enum FBSimulatorHIDDeviceOrientation: Int32, Sendable, CaseIterable {
+public enum FBSimulatorHIDDeviceOrientation: Int32, Codable, Sendable, CaseIterable {
   case portrait = 1
   case portraitUpsideDown = 2
   case landscapeRight = 3

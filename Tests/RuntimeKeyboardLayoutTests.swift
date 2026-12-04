@@ -210,12 +210,12 @@ struct RuntimeKeyboardLayoutTests {
         let runtimes = [SimulatorRuntimeRoot(root: root, version: "27.2", build: "test")]
         let german = try TypingLayout.resolve("german", deviceVersion: "27.2", runtimes: runtimes)
         #expect(german.runtime?.name == "German")
-        let steps = try Type.physicalKeySteps(for: "@é", layout: german)
+        let keys = try Type.physicalEvent(for: "@é", layout: german).primitives
         // Option down, L down and up, Option up; then the dead key and E.
-        #expect(steps.map(\.code) == [226, 15, 15, 226, 46, 46, 8, 8])
-        #expect(steps.map(\.pressed) == [true, true, false, false, true, false, true, false])
+        #expect(keys.keyCodes == [226, 15, 15, 226, 46, 46, 8, 8])
+        #expect(keys.map { if case .keyboard(.down, _) = $0 { true } else { false } } == [true, true, false, false, true, false, true, false])
         // The US table: a, then Shift and B.
-        #expect(try Type.physicalKeySteps(for: "aB").map(\.code) == [4, 4, 225, 5, 5, 225])
+        #expect(try Type.physicalEvent(for: "aB").primitives.keyCodes == [4, 4, 225, 5, 5, 225])
     }
 
     @Test("The closest runtime: the same version, else the nearest, newer on a tie")

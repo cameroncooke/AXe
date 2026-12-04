@@ -338,13 +338,11 @@ struct SplitView: PhysicalDeviceCommand {
                 let stroke = try stroke(CGSize(width: display.width, height: display.height))
                 let steps = stroke.steps
                 guard !steps.isEmpty else { return }
-                var plan: [PhysicalTouchStep] = []
-                for (index, step) in steps.enumerated() {
-                    plan.append(PhysicalTouchStep(points: [step.point],
-                        phase: index == 0 ? .down : (index == steps.count - 1 ? .up : .move),
-                        edge: stroke.fromBottomEdge ? .bottom : .none, delayAfter: step.delayAfter))
+                let events = steps.enumerated().flatMap { index, step -> [FBSimulatorHIDEvent] in
+                    [.contact([step.point], index == steps.count - 1 ? .up : .down)]
+                        + (step.delayAfter > 0 ? [.delay(step.delayAfter)] : [])
                 }
-                try await input.perform(plan, on: display)
+                try await input.send(.composite(events), on: display, edge: stroke.fromBottomEdge ? .bottom : nil)
             })
     }
 

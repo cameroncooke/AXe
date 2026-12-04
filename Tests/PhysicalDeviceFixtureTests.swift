@@ -783,8 +783,16 @@ struct PhysicalDeviceDisplayTests {
 
 @Suite("Physical path timing")
 struct PhysicalPathTimingTests {
-    private static func steps(_ path: SelectedHIDPath) throws -> [PhysicalTouchStep] {
-        PhysicalDeviceGestures.touchSteps(try path.primitives(logicalSize: CGSize(width: 440, height: 956)), edge: .none)
+    private static func steps(_ path: SelectedHIDPath) throws -> [SelectedHIDPrimitive] {
+        try path.primitives(logicalSize: CGSize(width: 440, height: 956))
+    }
+
+    /// The touches, each with the wait after it.
+    private static func waits(_ primitives: [SelectedHIDPrimitive]) -> [(kind: SelectedHIDPrimitive.Kind, after: Double)] {
+        primitives.reduce(into: []) { steps, primitive in
+            if primitive.kind == .delay { steps[steps.count - 1].after += primitive.duration ?? 0 }
+            else { steps.append((primitive.kind, 0)) }
+        }
     }
 
     private static func drag(steps: Int, duration: Double) -> SelectedHIDPath {
@@ -794,31 +802,31 @@ struct PhysicalPathTimingTests {
     @Test("A drag keeps its whole duration, including the interval before the first move",
           arguments: [1, 4, 60])
     func dragDuration(steps: Int) throws {
-        let plan = try Self.steps(Self.drag(steps: steps, duration: 2))
-        #expect(plan.map(\.phase) == [.down] + Array(repeating: .move, count: steps) + [.up])
+        let plan = Self.waits(try Self.steps(Self.drag(steps: steps, duration: 2)))
+        #expect(plan.map(\.kind) == Array(repeating: .down, count: steps + 1) + [.up])
         // 0.05 s hold after the down, the full duration across the moves, 0.05 s before the lift.
-        #expect(abs(plan.reduce(0) { $0 + $1.delayAfter } - 2.1) < 1e-9)
-        #expect(abs(plan[0].delayAfter - (0.05 + 2 / Double(steps))) < 1e-9)
-        #expect(plan.last?.delayAfter == 0)
+        #expect(abs(plan.reduce(0) { $0 + $1.after } - 2.1) < 1e-9)
+        #expect(abs(plan[0].after - (0.05 + 2 / Double(steps))) < 1e-9)
+        #expect(plan.last?.after == 0)
     }
 
     @Test("A swipe spreads its duration over the moves")
     func swipeDuration() throws {
         let swipe = SelectedHIDPath(kind: .swipe, startX: 100, startY: 800, endX: 100, endY: 200,
                                     duration: 0.5, delta: 100)
-        let plan = try Self.steps(swipe)
+        let plan = Self.waits(try Self.steps(swipe))
         #expect(plan.count == 27) // down, a move every 20 ms, up
-        #expect(abs(plan.reduce(0) { $0 + $1.delayAfter } - 0.5) < 1e-9)
+        #expect(abs(plan.reduce(0) { $0 + $1.after } - 0.5) < 1e-9)
     }
 
     @Test("Delays after the lift are left to the caller")
     func trailingDelay() throws {
         var path = Self.drag(steps: 2, duration: 1)
         path.postDelay = 3
-        let plan = try Self.steps(path)
-        #expect(plan.last?.phase == .up)
+        let plan = Self.waits(try Self.steps(path))
+        #expect(plan.last?.kind == .up)
         // The primitives' post-delay follows the lift; `path(_:edge:on:)` removes it and sleeps in the client.
-        #expect(plan.last?.delayAfter == 3)
+        #expect(plan.last?.after == 3)
     }
 }
 
@@ -903,4 +911,14 @@ struct PhysicalLockRecheckTests {
         policy.inputSent(at: start.advanced(by: .seconds(5)), lockButton: false)
         #expect(policy.coversNewLease(at: start.advanced(by: .seconds(6))))
     }
+}
+
+extension Array where Element == FBSimulatorHIDEvent {
+    /// For tests: the key codes of the key transitions in order.
+    var keyCodes: [UInt32] { compactMap { if case let .keyboard(_, code) = $0 { code } else { nil } } }
+}
+
+extension FBSimulatorHIDEvent {
+    /// For tests: a key event's code.
+    var keyCodes: [UInt32] { [self].keyCodes }
 }
