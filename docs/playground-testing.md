@@ -35,6 +35,30 @@ flowdeck simulator keyboard hardware off --simulator SIMULATOR_UUID --json
 Use normal simulator controls. Do not inject app state, guess stored preferences, force detector output or relax tests to prepare the device. A prerequisite change and a passing focused repeat do not change an earlier failed full-run result.
 
 
+## Fast regression check
+
+After a change, check that nothing is broken with one command in a few minutes:
+
+```sh
+make smoke
+make smoke DEVICE=<HARDWARE UDID>     # also a physical device; repeat DEVICE values for more
+```
+
+`make smoke` runs `scripts/smoke.py`. It exercises every AXe command once, plain and in agent mode, on every kind of simulator at the same time. Each target runs in its own thread on a simulator that stays booted between runs:
+
+- iPhone: the input sweep (see "One sweep for every context"), then the other commands: `describe-ui`, `displays`, `doctor`, `screenshot`, `record-video`, `stream-video`, `settings` (it changes the appearance and changes it back), `clipboard`, `serve`, `batch`, `agent` (against a local stand-in for TypeSafe, so no key is needed), `rotate`, `button home`, `device-port`. Last comes `shutdown`, after which it boots the simulator again.
+- iPad: the same, then the sweep again in the right half of split view, beside Settings (`split-view left` and `swap`).
+- iPhone Duo: the sweep on the outer screen, on the inner screen and on the right half of split view in landscape (`hinge`, `split-view left` and `swap`), and the other commands on the inner screen.
+- An iPhone on the newest older iOS runtime, for example "AXe E2E iPhone iOS 26.5": the sweep and the readers. The script creates this simulator when it is missing.
+- AXe Mirror: the whole `scripts/e2e-mirror.py`, about five minutes, which covers `remote` (pairing, streaming, taps through the app, and installing builds). It needs the internet; `--no-mirror` skips it.
+- The Mac: `list-simulators`, `list-devices`, `init`, `remote devices` and `remote builds`.
+
+It uses the same dedicated simulators as `make e2e`, turns each screen upright before its sweep (a short screen in landscape hides part of the Duo Controls page, and AXe rightly refuses an element that is off screen), and ends each split view as `PlaygroundPadWindowTests` does: Settings in the left half when the Playground fills the screen from the right, then Settings closed. iPadOS keeps a closed app's window place, and Settings kept in the right half comes back beside the Playground at its next tiling, which that suite does not expect. A physical device runs only when named, because the devices to hand are personal ones. On a device it runs the sweep and the read-only commands, presses Home, and never changes a setting, rotates, locks or shuts down. The Playground must be installable on it, as for `make e2e-devices`. AXe is built first (the SwiftPM debug build), unless `--axe <path>` names one to test. The Playground and the AXe Mirror app are built once for each change to their sources and kept in `e2e-results/smoke-cache/`. `--only iphone,duo` runs some targets.
+
+Results go to `e2e-results/smoke-<time>/`: `summary.md` has a table of passes and failures for each target and stage, which of the 32 commands ran, and each failure with its error. `results.json` has every check, `logs/` each sweep's output, and `failures/` a screenshot taken at each failed check. With every simulator working at once, a slow moment can stop a slider that takes 10 seconds alone, so a sweep with up to four failures tries them once more in the same layout once the Mac is less busy; `summary.md` lists those under "Passed on a second try". More failures than that are not retried. The script exits 1 on any failure that is not listed in `KNOWN` at the top of the script.
+
+It gives up depth for speed: interruptions, races, long and Unicode text, landscape, and every combination of position and action stay in the full suite, which still runs before a release.
+
 ## Run the full suite
 
 Run every group on all three devices with one command:
