@@ -166,14 +166,7 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
 
     /// Clockwise degrees the interface is turned from the device's portrait.
     var interfaceDegrees: Int {
-        get throws {
-            switch try resolvedOrientation() {
-            case .portrait: 0
-            case .landscape: 90
-            case .portraitUpsideDown: 180
-            case .landscapeFlipped: 270
-            }
-        }
+        get throws { Self.degrees(try resolvedOrientation()) }
     }
 
     /// The ID a live point lookup names: the display's own, or the digitizer target when the reply

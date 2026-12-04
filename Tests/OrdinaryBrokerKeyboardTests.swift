@@ -33,7 +33,7 @@ struct OrdinaryBrokerKeyboardTests {
     @Test("Long ordinary text crosses the broker socket in one message with exactly its events")
     func longTextRoundTripsThroughTheBrokerRead() throws {
         let text = String(repeating: "aQ7", count: 20_000)
-        let events = try TextToHIDEvents.convertTextToHIDEvents(text)
+        let events = try TypingLayout.us.events(for: text)
         let value = try OrdinaryBrokerKeyboard(.composite(events))
         let original = try KeyboardPrimitives.from(.composite(events), limits: .ordinary)
         // The enum encoding the file side channel carried would not fit one 64 KiB message.

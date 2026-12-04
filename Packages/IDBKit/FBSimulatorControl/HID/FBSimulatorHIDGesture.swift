@@ -41,41 +41,6 @@ public struct FBSimulatorHIDGesture {
         ]))
     }
 
-    /// Includes exact start and end points. Short and zero-distance paths are valid.
-    /// The final stationary sample retains the existing arm-simulator scroll policy.
-    public func swipe(from start: CGPoint, to end: CGPoint, duration seconds: TimeInterval = 0.5,
-                      spacing: Double = 10) throws -> FBSimulatorHIDEvent {
-        try duration(seconds)
-        guard start.x.isFinite, start.y.isFinite, end.x.isFinite, end.y.isFinite else {
-            throw ConstructionError.invalidGeometry
-        }
-        let count = try segments(distance: hypot(end.x - start.x, end.y - start.y), spacing: spacing)
-        let points = (0...count).map { index in
-            let fraction = Double(index) / Double(count)
-            return CGPoint(x: start.x + (end.x - start.x) * fraction,
-                           y: start.y + (end.y - start.y) * fraction)
-        }
-        let delay = seconds / Double(points.count + 1)
-        var events: [FBSimulatorHIDEvent] = []
-        for point in points {
-            events.append(.touch(direction: .down, x: point.x, y: point.y))
-            events.append(.delay(delay))
-        }
-        events.append(.touch(direction: .down, x: end.x, y: end.y))
-        events.append(.delay(delay))
-        events.append(.touch(direction: .up, x: end.x, y: end.y))
-        return try checked(.composite(events))
-    }
-
-    public func drag(from start: CGPoint, to end: CGPoint, hold: TimeInterval = 0.5,
-                     duration seconds: TimeInterval = 0.5, spacing: Double = 10) throws -> FBSimulatorHIDEvent {
-        try duration(hold)
-        let motion = try swipe(from: start, to: end, duration: seconds, spacing: spacing)
-        return try checked(.composite([
-            .touch(direction: .down, x: start.x, y: start.y), .delay(hold), motion,
-        ]))
-    }
-
     /// Two independent straight paths with one shared clock and stable finger order.
     /// Either path may be stationary. Coordinates stay in the selected logical space.
     public func twoFingerSwipe(firstStart: CGPoint, firstEnd: CGPoint,

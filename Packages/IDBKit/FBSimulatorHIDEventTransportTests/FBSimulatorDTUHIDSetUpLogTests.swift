@@ -426,24 +426,8 @@ struct FBSimulatorDTUHIDSetUpHoldTests {
       Issue.record("The touch must be refused")
     } catch FBSimulatorHIDError.dtuhidTouchscreenUnusable {}
     #expect(fixture.peer.messages.count == 2)
-    // The reader stays on for the connection that replaces this one.
+    // The reader stays on for the next connection.
     #expect(log.snapshot.isLive)
-    #expect(await fixture.transport.awaitUsableTouchscreen() == false)
-  }
-
-  @Test func aReplacementConnectionIsUsedOnlyOnceItsTouchscreenIsUsable() async throws {
-    let log = FBSimulatorDTUHIDSetUpLog.fed()
-    log.receive(Line.began() + "\n" + Line.unusable() + "\n")
-    let fixture = SetUpFixture(log: log)
-    defer { fixture.close() }
-    try await fixture.transport.prepareConnection()
-    let transport = fixture.transport
-    let ready = Task { await transport.awaitUsableTouchscreen() }
-    try await Task.sleep(nanoseconds: 50_000_000)
-    log.receive(Line.setUp())
-    #expect(await ready.value)
-    try await transport.sendTouch(direction: .down, x: 10, y: 10)
-    #expect(fixture.peer.messages == ["IndigoDigitizerEvent"])
   }
 
   @Test func aConnectionWithoutAReaderSendsAtOnce() async throws {

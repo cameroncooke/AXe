@@ -62,7 +62,7 @@
 - (nonnull NSDictionary<NSString *, NSString *> *)replacementMapping;
 - (nonnull NSDictionary<NSString *, NSString *> *)environmentAdditions;
 
-// FBSimulatorLifecycleCommandsProtocol- (nonnull FBFuture<NSNull *> *)disconnectWithTimeout:(NSTimeInterval)timeout logger:(nullable id<FBControlCoreLogger>)logger;
+// FBSimulatorLifecycleCommandsProtocol
 - (nonnull FBFuture *)connectToBridge;
 - (nonnull FBFuture *)connectToFramebuffer;
 

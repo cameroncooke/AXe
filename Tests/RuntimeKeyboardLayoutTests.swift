@@ -245,7 +245,6 @@ struct RuntimeKeyboardLayoutTests {
         let layout = try command.typingLayout { notes.append($0) }
         #expect(layout == .us)
         #expect(notes.count == 1)
-        #expect(try layout.events(for: "aB") == TextToHIDEvents.convertTextToHIDEvents("aB"))
         // A named layout cannot fall back: the caller asked for those keys.
         let named = try Type.parse(["Hello", "--udid", "00000000-0000-0000-0000-000000000001", "--layout", "German"])
         #expect(throws: CLIError.self) { try named.typingLayout() }
@@ -279,7 +278,7 @@ struct RuntimeKeyboardLayoutTests {
         let root = try #require(Self.runtimeRoot).path
         let detected = TypingLayout(runtime: .init(name: "Russian", root: root), fallsBackToUS: true)
         let named = TypingLayout(runtime: .init(name: "Russian", root: root))
-        #expect(try detected.events(for: "user@mail.ru") == TextToHIDEvents.convertTextToHIDEvents("user@mail.ru"))
+        #expect(try detected.events(for: "user@mail.ru") == TypingLayout.us.events(for: "user@mail.ru"))
         #expect(try detected.keyStrokes(for: "привет").count == 6)
         // Mixed text has no single layout, and a named layout is strict.
         #expect(throws: TextToHIDEvents.TextConversionError.self) { try detected.keyStrokes(for: "привет world") }
@@ -297,7 +296,7 @@ struct RuntimeKeyboardLayoutTests {
             #expect(try vietnamese.keyStrokes(for: "b").count == 1)
             // Detected, the text goes out as US key positions, as it always did.
             let detected = TypingLayout(runtime: .init(name: "Vietnamese", root: root.path), fallsBackToUS: true)
-            #expect(try detected.events(for: "ban") == TextToHIDEvents.convertTextToHIDEvents("ban"))
+            #expect(try detected.events(for: "ban") == TypingLayout.us.events(for: "ban"))
         }
         // An accent on its own, after its dead key, and text after a finished composition.
         let german = try RuntimeKeyboardLayout(name: "German", runtimeRoot: root)
@@ -314,7 +313,7 @@ struct RuntimeKeyboardLayoutTests {
     @Test("On US the fixed table is kept and the runtime adds the characters it lacks", .enabled(if: runtimeRoot != nil))
     func usKeepsFixedTable() throws {
         let us = TypingLayout(runtime: .init(name: "US", root: try #require(Self.runtimeRoot).path))
-        #expect(try us.events(for: "Hello, World! #@") == TextToHIDEvents.convertTextToHIDEvents("Hello, World! #@"))
+        #expect(try us.events(for: "Hello, World! #@") == TypingLayout.us.events(for: "Hello, World! #@"))
         #expect(try us.keyStrokes(for: "é").count == 2)
         #expect(throws: TextToHIDEvents.TextConversionError.self) { try TypingLayout.us.keyStrokes(for: "é") }
     }

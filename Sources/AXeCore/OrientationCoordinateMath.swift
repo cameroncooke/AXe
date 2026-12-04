@@ -33,29 +33,4 @@ public enum OrientationCoordinateMath {
             return (x: portraitWidth - y, y: x)
         }
     }
-
-    public static func letterboxToPhysical(
-        x: Double,
-        y: Double,
-        scale: Double,
-        offsetX: Double,
-        offsetY: Double
-    ) -> (x: Double, y: Double) {
-        return (
-            x: offsetX + x * scale,
-            y: offsetY + y * scale
-        )
-    }
-
-    public static func letterboxParameters(
-        logicalWidth: Double,
-        logicalHeight: Double,
-        physicalWidth: Double,
-        physicalHeight: Double
-    ) -> (scale: Double, offsetX: Double, offsetY: Double) {
-        let scale = min(physicalWidth / logicalWidth, physicalHeight / logicalHeight)
-        let offsetX = (physicalWidth - logicalWidth * scale) / 2
-        let offsetY = (physicalHeight - logicalHeight * scale) / 2
-        return (scale, offsetX, offsetY)
-    }
 }

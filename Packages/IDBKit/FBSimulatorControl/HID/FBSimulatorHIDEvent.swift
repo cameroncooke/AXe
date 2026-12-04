@@ -74,39 +74,6 @@ public extension FBSimulatorHIDEvent {
   }
 }
 
-public extension FBSimulatorHID {
-
-  /// Sends a (possibly composite) HID event, then drains the transport exactly once.
-  ///
-  /// A `.composite` is flattened to its ordered sub-events so each is logged individually, and a
-  /// `.delay` suspends the task; the single drain (`flush()`) then runs after the whole event. So a
-  /// tap (down + up) or a typed string settles once, not after every primitive — which keeps the
-  /// gesture intact before the connection is torn down while avoiding a per-primitive stall (e.g.
-  /// slow typing on the DTUHID transport).
-  func send(event: FBSimulatorHIDEvent, logger: FBControlCoreLogger) async throws {
-    try await sendKeepingConnection(event: event, logger: logger)
-    try await flush()
-  }
-
-  /// Sends an event as `send(event:logger:)` does, without the drain after it. For a caller that
-  /// sends several events over one connection, such as a batch: the drain keeps the connection
-  /// open so the guest can take the last input before a disconnect, so one
-  /// `waitBeforeDisconnect()` after the last event replaces a drain after each.
-  func sendKeepingConnection(event: FBSimulatorHIDEvent, logger: FBControlCoreLogger) async throws {
-    let transportEvent = event.event(for: transportType)
-    for subEvent in transportEvent.subEvents ?? [transportEvent] {
-      switch subEvent {
-      case let .delay(duration):
-        logger.log("Delay \(duration)s")
-        try await Task.sleep(nanoseconds: UInt64(max(0, duration) * 1_000_000_000))
-      default:
-        logger.log("Sending \(subEvent)")
-        try await subEvent.sendAsync(on: self)
-      }
-    }
-  }
-}
-
 // MARK: - Transport adaptation
 
 extension FBSimulatorHIDEvent {
@@ -221,15 +188,6 @@ public extension FBSimulatorHIDEvent {
     ])
   }
 
-  static func shortKeyPressSequence(_ sequence: [NSNumber]) -> FBSimulatorHIDEvent {
-    var events: [FBSimulatorHIDEvent] = []
-    for keyCode in sequence {
-      events.append(.keyboard(direction: .down, keyCode: keyCode.uint32Value))
-      events.append(.keyboard(direction: .up, keyCode: keyCode.uint32Value))
-    }
-    return .composite(events)
-  }
-
   static func swipe(
     _ xStart: Double, yStart: Double, xEnd: Double, yEnd: Double, delta: Double, duration: Double
   ) -> FBSimulatorHIDEvent {
@@ -262,47 +220,6 @@ public extension FBSimulatorHIDEvent {
     return .composite(events)
   }
 
-  static func pinchAt(
-    x centerX: Double, y centerY: Double, scale: Double, duration: Double, radius: Double
-  ) -> FBSimulatorHIDEvent {
-    let startRadius = radius
-    let endRadius = radius * scale
-    let fingerDistance = abs(endRadius - startRadius)
-
-    let delta = DEFAULT_SWIPE_DELTA
-    var steps = Int(fingerDistance / delta)
-    if steps < 2 { steps = 2 }
-    let stepDelay = duration / Double(steps + 2)
-
-    var events: [FBSimulatorHIDEvent] = []
-
-    // Touch down at start positions (fingers on horizontal axis centered on target)
-    let f1Start = CGPoint(x: centerX - startRadius, y: centerY)
-    let f2Start = CGPoint(x: centerX + startRadius, y: centerY)
-    events.append(.twoFingerTouch(direction: .down, finger1: f1Start, finger2: f2Start))
-    events.append(.delay(stepDelay))
-
-    // Interpolated moves — same pattern as swipe
-    let dr = (endRadius - startRadius) / Double(steps)
-    for i in 1...steps {
-      let r = startRadius + dr * Double(i)
-      let f1 = CGPoint(x: centerX - r, y: centerY)
-      let f2 = CGPoint(x: centerX + r, y: centerY)
-      events.append(.twoFingerTouch(direction: .down, finger1: f1, finger2: f2))
-      events.append(.delay(stepDelay))
-    }
-
-    // Duplicate final touch-down to avoid inertial scroll on arm simulators
-    let f1End = CGPoint(x: centerX - endRadius, y: centerY)
-    let f2End = CGPoint(x: centerX + endRadius, y: centerY)
-    events.append(.twoFingerTouch(direction: .down, finger1: f1End, finger2: f2End))
-    events.append(.delay(stepDelay))
-
-    // Touch up at end positions
-    events.append(.twoFingerTouch(direction: .up, finger1: f1End, finger2: f2End))
-
-    return .composite(events)
-  }
 }
 
 // MARK: - CustomStringConvertible

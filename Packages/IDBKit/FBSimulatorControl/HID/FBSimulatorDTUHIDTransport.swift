@@ -297,19 +297,8 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
     logger.log("DTUHID first input: the log did not report the connection set up; sent after \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms")
   }
 
-  /// For a connection that replaces one with an unusable touchscreen: waits for the simulator to
-  /// set this one up, and says whether its touchscreen is usable. Without a verdict in the log it
-  /// is taken as unusable, since the caller is about to send the touch that the old one refused.
-  func awaitUsableTouchscreen() async -> Bool {
-    guard let setUp else { return false }
-    setUpAwaited = true
-    let log = setUp.log, index = setUp.index, processes = setUp.processes
-    _ = await log.wait(timeout: setUpTimeout) { $0.setUp(at: index, of: processes)?.isComplete == true }
-    return log.snapshot.setUp(at: index, of: processes)?.touchscreenUsable == true
-  }
-
-  /// Throws before a touch that the simulator has said it will ignore, so the caller can send it on
-  /// a new connection. A touchscreen with no verdict yet takes the touch as before: touches sent
+  /// Throws before a touch that the simulator has said it will ignore, so the caller can close this
+  /// connection and the next input opens a new one. A touchscreen with no verdict yet takes the touch as before: touches sent
   /// while the devices open are held by `dtuhidd` and delivered, and only keys disturb set-up.
   func requireUsableTouchscreen() async throws { try refuseIgnoredTouch() }
 

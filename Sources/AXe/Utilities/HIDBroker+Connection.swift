@@ -1,7 +1,6 @@
 import Darwin
 import Dispatch
 import Foundation
-import OSLog
 
 // Every connection receives this newline-delimited handshake before the client writes a request.
 // A false value guarantees that the broker has not read or executed any touch primitives.
@@ -44,11 +43,6 @@ struct HIDBrokerSocketIdentity: Equatable {
 }
 
 extension HIDBroker {
-    private static let diagnosticLogger = Logger(
-        subsystem: "com.cameroncooke.axe",
-        category: "HIDBroker"
-    )
-
     static func makeListener(at path: String) throws -> Int32 {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw posixError("socket") }
@@ -346,11 +340,6 @@ extension HIDBroker {
 
     static func monotonicTimeNanoseconds() -> UInt64 {
         DispatchTime.now().uptimeNanoseconds
-    }
-
-    static func logDiagnostic(_ error: Error) {
-        guard let notReady = error as? HIDBrokerNotReadyError else { return }
-        diagnosticLogger.debug("\(notReady.diagnosticDescription, privacy: .public)")
     }
 
     static func posixError(_ operation: String) -> NSError {

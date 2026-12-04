@@ -15,6 +15,4 @@ public protocol AsyncSimulatorLifecycleCommands: AnyObject {
   func focus() async throws
 
   func open(_ url: URL) async throws
-
-  func connectToHID() async throws -> FBSimulatorHID
 }

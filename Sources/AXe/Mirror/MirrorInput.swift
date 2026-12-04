@@ -13,16 +13,14 @@ enum MirrorTouchLimits {
     static let samplesKept = 4000
     static let openGestures = 64            // gestures whose lateness is being measured
     static let agesPerGesture = 2000
-    static let arrivals = 8000              // lines of the arrivals log
 
     /// Cuts each of them back to its limit. `gesture` is the one the newest message belongs to.
     static func bound(waiting: inout [MirrorTouch], samples: inout [MirrorTouch], openAges: inout [UInt32: [TimeInterval]],
-                      arrivals: inout [String], gesture: UInt32) {
+                      gesture: UInt32) {
         if waiting.count > Self.waiting { waiting.removeFirst(waiting.count - Self.waiting) }
         if samples.count > Self.samples { samples.removeFirst(samples.count - samplesKept) }
         if let own = openAges[gesture], own.count > agesPerGesture { openAges[gesture] = Array(own.suffix(agesPerGesture / 2)) }
         if openAges.count > openGestures { openAges = openAges.filter { $0.key == gesture } }
-        if arrivals.count > Self.arrivals { arrivals.removeFirst(arrivals.count - Self.arrivals / 2) }
     }
 }
 
@@ -51,7 +49,6 @@ final class MirrorInput {
     private var closed = false          // set by `close()`; the clock task then ends
     private var turned = 0              // see `rotation`
     private var lastMove: TimeInterval = 0
-    private var log: [String] = []
     // Replay mode: touches are played back `delay` seconds after they happened, at the times they
     // happened relative to each other, so network jitter does not change how fast a finger appears to move.
     private let delay: TimeInterval
@@ -76,8 +73,6 @@ final class MirrorInput {
     private var needs: [TimeInterval] = []       // the delay each of the last five gestures would have needed
     private var timedAges: [(at: TimeInterval, age: TimeInterval)] = []   // arrival ages of the last 20 s, for the "steady" rule
     private var steadyDelay: TimeInterval = 0, steadySet: TimeInterval = 0
-    private var arrivals: [String] = []          // every touch message as it arrived, for the arrivals log
-    private var recoveredCount = 0, repeatedCount = 0
     private var currentDelay: TimeInterval = 0   // the replay delay in force for the gesture being replayed
     private var startShift: TimeInterval = 0     // how much later than that delay this gesture started
     private var stall: TimeInterval = 0          // time this gesture's clock has waited for late samples
@@ -191,13 +186,8 @@ final class MirrorInput {
             defer { lock.unlock() }
             if message.kind == 4 {
                 // A move is used once: from its own datagram, or from the history of a later one.
-                guard memory.takeMove(gesture: message.gesture, sequence: message.sequence) else {
-                    if !message.recovered { repeatedCount += 1 }
-                    return
-                }
-                if message.recovered { recoveredCount += 1 }
+                guard memory.takeMove(gesture: message.gesture, sequence: message.sequence) else { return }
             }
-            arrivals.append(String(format: "%u,%u,%d,%.6f,%.6f,%d", message.gesture, message.sequence, Int(message.kind), message.touchTime, message.received, message.recovered ? 1 : 0))
             if message.kind != 4 { waiting.append(message) }
             // An up carries the finger's last position and time, so it closes the track: if the last
             // moves were lost on the way, the replay glides to it instead of standing still and jumping.
@@ -221,7 +211,7 @@ final class MirrorInput {
                 needs.append(ordered[min(ordered.count - 1, Int(Double(ordered.count) * 0.95))])
                 if needs.count > 5 { needs.removeFirst() }
             }
-            MirrorTouchLimits.bound(waiting: &waiting, samples: &samples, openAges: &openAges, arrivals: &arrivals, gesture: message.gesture)
+            MirrorTouchLimits.bound(waiting: &waiting, samples: &samples, openAges: &openAges, gesture: message.gesture)
             return
         }
         if message.recovered { return }
@@ -381,7 +371,6 @@ final class MirrorInput {
                 lock.lock()
                 waiting.removeAll { $0.gesture == up.gesture && !$0.isDown }
                 samples.removeAll { $0.gesture <= up.gesture }
-                log.append(String(format: "%u,0,91,%d,0.0,0.0,%.6f,%.6f,%.6f,%.6f,", up.gesture, Int(up.contacts), up.touchTime, up.received, time, mirrorNow()))
                 lock.unlock()
                 return
             }
@@ -433,9 +422,6 @@ final class MirrorInput {
                 lifted = true
                 lock.lock()
                 samples.removeAll { $0.gesture <= message.gesture }
-                // One line per finished gesture: the delay it was replayed at and how long it waited for late touches.
-                log.append(String(format: "%u,0,90,%d,%.1f,%.1f,%.6f,%.6f,%.6f,%.6f,", message.gesture, Int(message.contacts),
-                                  currentDelay * 1000, (startShift + stall) * 1000, message.touchTime, message.received, time, mirrorNow()))
                 lock.unlock()
             }
         }
@@ -502,22 +488,15 @@ final class MirrorInput {
         let event: FBSimulatorHIDEvent = message.contacts >= 2
             ? .twoFingerTouch(direction: direction, finger1: first, finger2: second)
             : .touch(direction: direction, x: first.x, y: first.y)
-        let start = mirrorNow()
-        var failure = ""
+        var delivered = true
         do {
             // An edge hint, for Home and the other system gestures, needs sendTouch(…nativeEdge:), which
             // is on its own branch and not yet in AXe; until then an edge swipe is sent as a plain touch.
             try await event.sendAsync(on: hid)
-        } catch { failure = String(describing: error).prefix(60).replacingOccurrences(of: ",", with: ";") }
+        } catch { delivered = false }
         if message.contacts < 2, direction == .up { edgeName = "" }
-        onResult?(failure.isEmpty)
+        onResult?(delivered)
         held = direction == .down ? message : nil
-        let line = String(format: "%u,%u,%d,%d,%.2f,%.2f,%.6f,%.6f,%.6f,%.6f,%@", message.gesture, message.sequence, Int(message.kind),
-                          Int(message.contacts), first.x, first.y, message.touchTime, message.received, start, mirrorNow(), failure)
-        lock.lock()
-        log.append(line)
-        if log.count > 4000 { log.removeFirst(2000) }
-        lock.unlock()
     }
 
     /// Presses a hardware button `count` times. `button` is FBSimulatorHIDButton's raw value:
@@ -525,30 +504,13 @@ final class MirrorInput {
     func press(button: UInt8, count: UInt8) {
         guard let which = FBSimulatorHIDButton(rawValue: Int32(button)) else { return }
         let hid = currentHID
-        Task.detached(priority: .userInitiated) { [self] in
+        Task.detached(priority: .userInitiated) {
             for index in 0..<max(1, Int(count)) {
                 if index > 0 { try? await Task.sleep(nanoseconds: 120_000_000) }
-                let start = mirrorNow()
-                var failure = ""
                 let event = FBSimulatorHIDEvent.composite([.button(direction: .down, button: which), .delay(0.05), .button(direction: .up, button: which)])
-                do { try await event.sendAsync(on: hid) } catch { failure = String(describing: error).prefix(60).replacingOccurrences(of: ",", with: ";") }
-                let line = String(format: "0,0,%d,0,0.00,0.00,%.6f,%.6f,%.6f,%.6f,%@", 100 + Int(button), start, start, start, mirrorNow(), failure)
-                lock.lock(); log.append(line); lock.unlock()
+                try? await event.sendAsync(on: hid)
             }
         }
     }
-
-    func csv() -> String {
-        lock.lock(); defer { lock.unlock() }
-        return "gesture,sequence,kind,contacts,x,y,touchTime,received,injectStart,injectDone,error\n" + log.joined(separator: "\n") + "\n"
-    }
-
-    /// Every touch message as it arrived (replay mode only): recovered is 1 for a move taken from a later message's history.
-    func arrivalsCSV() -> String {
-        lock.lock(); defer { lock.unlock() }
-        return "gesture,sequence,kind,touchTime,received,recovered\n" + arrivals.joined(separator: "\n") + "\n"
-    }
-
-    var summary: String { lock.lock(); defer { lock.unlock() }; return "moves recovered from history \(recoveredCount), moves that arrived after their recovery \(repeatedCount)" }
 }
 #endif

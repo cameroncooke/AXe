@@ -20,9 +20,6 @@ private let openURLRetries = 2
 
   func focus() -> FBFuture<NSNull>
 
-  @objc(disconnectWithTimeout:logger:)
-  func disconnect(withTimeout timeout: TimeInterval, logger: (any FBControlCoreLogger)?) -> FBFuture<NSNull>
-
   func connectToFramebuffer() -> FBFuture<FBFramebuffer>
 
   @objc(openURL:)
@@ -52,15 +49,6 @@ extension FBSimulator: FBSimulatorLifecycleCommandsProtocol {
     }
   }
 
-  @objc(disconnectWithTimeout:logger:)
-  public func disconnect(withTimeout timeout: TimeInterval, logger: (any FBControlCoreLogger)?) -> FBFuture<NSNull> {
-    do {
-      return try lifecycleCommands().disconnect(withTimeout: timeout, logger: logger)
-    } catch {
-      return FBFuture(error: error)
-    }
-  }
-
   @objc public func connectToFramebuffer() -> FBFuture<FBFramebuffer> {
     do {
       return try lifecycleCommands().connectToFramebuffer()
@@ -85,7 +73,6 @@ public final class FBSimulatorLifecycleCommands: NSObject, FBiOSTargetCommand {
   // MARK: - Properties
 
   private weak var simulator: FBSimulator?
-  private var hid: FBSimulatorHID?
 
   // MARK: - Initializers
 
@@ -113,14 +100,6 @@ public final class FBSimulatorLifecycleCommands: NSObject, FBiOSTargetCommand {
   public func focus() -> FBFuture<NSNull> {
     fbFutureFromAsync { [self] in
       try await focusAsync()
-      return NSNull()
-    }
-  }
-
-  @objc
-  public func disconnect(withTimeout timeout: TimeInterval, logger: (any FBControlCoreLogger)?) -> FBFuture<NSNull> {
-    fbFutureFromAsync { [self] in
-      try await disconnectAsync(withTimeout: timeout, logger: logger)
       return NSNull()
     }
   }
@@ -237,43 +216,11 @@ public final class FBSimulatorLifecycleCommands: NSObject, FBiOSTargetCommand {
     }
   }
 
-  fileprivate func disconnectAsync(withTimeout timeout: TimeInterval, logger: (any FBControlCoreLogger)?) async throws {
-    guard self.simulator != nil else {
-      throw FBSimulatorError.describe("Simulator deallocated").build()
-    }
-    let date = Date()
-    let teardownFuture =
-      fbFutureFromAsync { [self] in
-        try await terminateConnectionsAsync()
-        return NSNull()
-      }
-      .timeout(timeout, waitingFor: "Simulator connections to teardown") as! FBFuture<NSNull>
-    try await bridgeFBFutureVoid(teardownFuture)
-    logger?.debug().log("Simulator connections torn down in \(Date().timeIntervalSince(date)) seconds")
-  }
-
-  private func terminateConnectionsAsync() async throws {
-    hid?.disconnect()
-    self.hid = nil
-  }
-
   fileprivate func connectToFramebufferAsync() async throws -> FBFramebuffer {
     guard let simulator = self.simulator else {
       throw FBSimulatorError.describe("Simulator deallocated").build()
     }
     return try FBFramebuffer.mainScreenSurface(for: simulator, logger: simulator.logger!)
-  }
-
-  fileprivate func connectToHIDAsync(setUpLog: FBSimulatorDTUHIDSetUpLog? = nil) async throws -> FBSimulatorHID {
-    if let hid = self.hid {
-      return hid
-    }
-    guard let simulator = self.simulator else {
-      throw FBSimulatorError.describe("Simulator deallocated").build()
-    }
-    let hid = try await FBSimulatorHID.ready(for: simulator, setUpLog: setUpLog)
-    self.hid = hid
-    return hid
   }
 
   fileprivate func openAsync(_ url: URL) async throws {
@@ -340,15 +287,5 @@ extension FBSimulator: AsyncSimulatorLifecycleCommands {
 
   public func open(_ url: URL) async throws {
     try await lifecycleCommands().openAsync(url)
-  }
-
-  public func connectToHID() async throws -> FBSimulatorHID {
-    try await lifecycleCommands().connectToHIDAsync()
-  }
-
-  /// As `connectToHID()`, giving a new DTUHID connection a running reader of the simulator's log;
-  /// see `FBSimulatorHID.ready(for:setUpLog:)`.
-  public func connectToHID(setUpLog: FBSimulatorDTUHIDSetUpLog?) async throws -> FBSimulatorHID {
-    try await lifecycleCommands().connectToHIDAsync(setUpLog: setUpLog)
   }
 }

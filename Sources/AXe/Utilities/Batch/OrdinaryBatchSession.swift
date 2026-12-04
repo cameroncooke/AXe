@@ -122,8 +122,6 @@ struct OrdinaryBatchMessage: Codable, Sendable, Equatable {
     var x: Double? = nil
     var y: Double? = nil
     var seconds: Double? = nil
-
-    var endsTheBatch: Bool { kind == .end || kind == .abandon || kind == .fail }
 }
 
 /// The answer to the opening request and to every message: nothing when it worked, or the failure.

@@ -100,15 +100,6 @@ struct SliderFrameDrag: Sendable {
     /// A held slider's value can take this long to reach the accessibility tree; a driver whose
     /// reads are faster waits this long after a move before it reads.
     static let settleSeconds = 0.4
-    /// A move is a path, not a jump: a driver sends a point every few points of travel, about this
-    /// many points a second.
-    static let pointsPerSecond = 500.0
-    /// Touch events a driver sends at a move's last point once the path has reached it, a few tens
-    /// of milliseconds apart, before it reads. Measured on PencilKit's opacity slider (iPadOS 27.3):
-    /// the value it gives while a contact is held is the one before the contact's last event, so
-    /// without them it read up to 3 % behind where the contact had stopped, and every correction
-    /// chased a value that was already out of date.
-    static let restingEvents = 2
 
     let frame: Frame
     let target: Double

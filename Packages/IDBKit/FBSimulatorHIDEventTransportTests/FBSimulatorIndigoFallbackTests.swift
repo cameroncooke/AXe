@@ -21,8 +21,7 @@ struct FBSimulatorIndigoFallbackTests {
     }
   }
 
-  /// Indigo takes portrait points; a point of a turned interface is turned back as the plain commands
-  /// turn it (`OrientationCoordinateMath.translateToPhysical`).
+  /// Indigo takes portrait points; a point of a turned interface is turned back to the panel's.
   @Test func turnedPointsReachIndigoInPortraitPoints() throws {
     func context(_ rotation: FBSimulatorHIDDisplayRotation) throws -> FBSimulatorHIDDisplayContext {
       try FBSimulatorHIDDisplayContext(hidTarget: 1, nativePixelSize: CGSize(width: 2064, height: 2752), scale: 2,

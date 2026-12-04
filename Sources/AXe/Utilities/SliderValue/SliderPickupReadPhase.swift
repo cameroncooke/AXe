@@ -65,7 +65,6 @@ struct SliderPickupReadEvidence: Codable {
     var finalNativeToken: SliderPickupReadToken?
     var inputEvents = 0
     var valueWrites = 0
-    let geometryUnits = "raw search candidates only; pickup requires exact current native Slider or parent identity"
     var point: SliderPickupReadPoint?
     var nativePoint: SliderPickupReadPoint?
     var pointToken: SliderPickupReadToken?
@@ -86,7 +85,6 @@ struct SliderPickupReadEvidence: Codable {
     var finalSelectedFrame: SliderPickupReadRect?
     var finalSelectedToken: SliderPickupReadToken?
     var initialRootClosed = false
-    var finalRootClosed = false
     var expectedPID: Int32?
     var selectorKind = ""
     var selectorValue = ""
@@ -100,7 +98,6 @@ struct SliderPickupReadEvidence: Codable {
     var attributes: [SliderPickupReadAttribute] = []
     var genericAttributes: [SliderPickupReadAttribute] = []
     var verifiedAfterRead = false
-    var nativeSessionClosed = false
 }
 
 /// Declared AXP reads only. No independent automation client or session is constructed.
