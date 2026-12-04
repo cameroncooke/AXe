@@ -7,14 +7,6 @@ enum PhysicalTouchPhase: UInt64, Codable, Sendable {
     case down = 0
     case move = 1
     case up = 2
-
-    var wire: DigitizerEventType {
-        switch self {
-        case .down: .start
-        case .move: .position
-        case .up: .end
-        }
-    }
 }
 
 struct PhysicalTouchStep: Codable, Sendable {
@@ -38,7 +30,8 @@ enum PhysicalDeviceButton: UInt64, Codable, Sendable {
     case siri = 0xCF
 }
 
-/// Holds one RSD and HID session and owns every contact and key it starts.
+/// Holds one RSD and HID connection. Its input runs through an `FBSimulatorHIDSession`, as a
+/// simulator's does, which owns every contact, key and button it starts.
 actor PhysicalDeviceInputOwner {
     private static let controlService = "com.apple.coredevice.devicecontrol"
 
@@ -50,9 +43,10 @@ actor PhysicalDeviceInputOwner {
     private var busy = false
     private var closed = false
     private var uncertain = false
-    private var contact: HeldContact?
-    private var pressedKeys: [UInt64] = []
-    private var pressedButton: PhysicalDeviceButton?
+    /// A touch held between operations, as a batch's `touch --down` or an agent's slider drag leaves
+    /// it: the input session that owns it, and the display it went down on.
+    private var held: (session: FBSimulatorHIDSession, transport: PhysicalHIDTransport, display: PhysicalDeviceDisplay,
+                       edge: FBSimulatorHIDLogicalEdge?)?
     /// A stale display report a tree read settled; see `PhysicalDeviceDisplay.settled(byApplicationFrames:)`.
     private var settled: PhysicalDeviceDisplay?
 
@@ -123,36 +117,36 @@ actor PhysicalDeviceInputOwner {
         } else {
             geometry = try await readDisplay(timeout: 8)
         }
-        if let contact, contact.display != geometry {
-            try await releaseHeldInput()
+        if let held, held.display != geometry {
+            try await releaseHeld()
             throw CLIOutputFailure(code: "screenChanged", message: "The device display changed during a held contact.")
         }
 
-        var activeCount = contact?.points.count
-        var activeEdge = contact?.edge
-        let steps = try plan.map { step -> (HeldContact, PhysicalTouchPhase, TimeInterval) in
+        let rotation = try geometry.context.rotation
+        var activeCount: Int? = held == nil ? nil : 1
+        var activeEdge = held?.edge
+        var events: [FBSimulatorHIDEvent] = []
+        for step in plan {
             guard (1...2).contains(step.points.count),
                   step.points.count == 1 || step.points[0] != step.points[1] else {
                 throw CLIOutputFailure(code: "invalidArguments", message: "A touch step requires one or two distinct points.")
             }
             try Self.validateDelay(step.delayAfter)
-            let sample = try HeldContact(points: step.points.map(geometry.normalized),
-                edge: step.edge?.nativeEdge(for: geometry.context.rotation) ?? .none, display: geometry)
+            for point in step.points { _ = try geometry.normalized(point) }
             switch step.phase {
             case .down:
                 guard activeCount == nil else { throw Self.invalidContactSequence }
                 activeCount = step.points.count
-                activeEdge = sample.edge
+                activeEdge = step.edge
             case .move, .up:
-                guard activeCount == step.points.count, activeEdge == sample.edge else {
-                    throw Self.invalidContactSequence
-                }
-                if step.phase == .up {
-                    activeCount = nil
-                    activeEdge = nil
-                }
+                guard activeCount == step.points.count, activeEdge == step.edge else { throw Self.invalidContactSequence }
+                if step.phase == .up { activeCount = nil }
             }
-            return (sample, step.phase, step.delayAfter)
+            let direction: FBSimulatorHIDDirection = step.phase == .up ? .up : .down
+            events.append(step.points.count == 1
+                ? .touch(direction: direction, x: step.points[0].x, y: step.points[0].y)
+                : .twoFingerTouch(direction: direction, finger1: step.points[0], finger2: step.points[1]))
+            if step.delayAfter > 0 { events.append(.delay(step.delayAfter)) }
         }
         guard allowPartial || activeCount == nil else { throw Self.invalidContactSequence }
 
@@ -161,18 +155,7 @@ actor PhysicalDeviceInputOwner {
             throw CLIOutputFailure(code: "timeout",
                 message: "The element selection expired before AXe could send input.")
         }
-        do {
-            for (sample, phase, delay) in steps {
-                try Task.checkCancellation()
-                // A failed write may already have sent part of the event.
-                contact = sample
-                try await directory.sendHID(sample.message(phase))
-                if phase == .up { contact = nil }
-                try await Self.wait(delay)
-            }
-        } catch {
-            try await handleInterruptedInput(error)
-        }
+        try await run(events, on: geometry, edge: plan[0].edge, rotation: rotation, holding: allowPartial)
     }
 
     func keys(_ steps: [PhysicalKeyStep]) async throws {
@@ -183,6 +166,7 @@ actor PhysicalDeviceInputOwner {
             throw CLIOutputFailure(code: "invalidArguments", message: "Device keyboard input requires 1 to 8192 steps.")
         }
         var planned: Set<UInt64> = []
+        var events: [FBSimulatorHIDEvent] = []
         for step in steps {
             try Self.validateDelay(step.delayAfter)
             guard step.code <= 255 else {
@@ -193,21 +177,13 @@ actor PhysicalDeviceInputOwner {
             } else {
                 guard planned.remove(step.code) != nil else { throw Self.invalidKeySequence }
             }
+            events.append(.keyboard(direction: step.pressed ? .down : .up, keyCode: UInt32(step.code)))
+            if step.delayAfter > 0 { events.append(.delay(step.delayAfter)) }
         }
         guard planned.isEmpty else { throw Self.invalidKeySequence }
 
         try await directory.prepareHID()
-        do {
-            for step in steps {
-                try Task.checkCancellation()
-                if step.pressed { pressedKeys.append(step.code) }
-                try await directory.sendHID(Self.keyMessage(step.code, pressed: step.pressed))
-                if !step.pressed { pressedKeys.removeAll { $0 == step.code } }
-                try await Self.wait(step.delayAfter)
-            }
-        } catch {
-            try await handleInterruptedInput(error)
-        }
+        try await run(events, on: nil)
     }
 
     func pressButton(_ button: PhysicalDeviceButton, hold: TimeInterval = 0.08) async throws {
@@ -216,17 +192,77 @@ actor PhysicalDeviceInputOwner {
         try requireNoContact()
         try Self.validateDelay(hold)
         try await directory.prepareHID()
+        let target = button.hidButton
+        try await run([.button(direction: .down, button: target), .delay(hold), .button(direction: .up, button: target)], on: nil)
+    }
+
+    /// Runs input through an input session over the device's HID connection: a complete gesture in
+    /// one session, and a held touch in the session that keeps it until it is lifted. The connection
+    /// stays open for the next command; a failed operation leaves this owner refusing more input.
+    private func run(_ events: [FBSimulatorHIDEvent], on display: PhysicalDeviceDisplay?,
+                     edge: FBSimulatorHIDLogicalEdge? = nil, rotation: FBSimulatorHIDDisplayRotation = .rot0,
+                     holding: Bool = false) async throws {
+        let session: FBSimulatorHIDSession
+        let transport: PhysicalHIDTransport
+        if let held {
+            (session, transport) = (held.session, held.transport)
+        } else {
+            transport = PhysicalHIDTransport(directory: directory, display: display,
+                edge: edge?.nativeEdge(for: rotation) ?? .none)
+            let observation = try FBSimulatorHIDSessionObservation(simulatorUDID: deviceIdentifier,
+                bootIdentity: "physical-device", screenID: UInt32(truncatingIfNeeded: display?.hidTarget ?? 0),
+                screenUniqueID: display?.screenshotDisplayUniqueID ?? "default", axDisplayID: display?.lookupDisplayID ?? 0,
+                displayContext: try display?.context ?? Self.noDisplay, poseRevision: "operation-boundary")
+            let fixed = FBSimulatorHIDFixedObservation(observation)
+            session = FBSimulatorHIDSession(transport: transport, observation: observation,
+                freshnessProvider: fixed, liveProvider: fixed)
+        }
         do {
-            try Task.checkCancellation()
-            pressedButton = button
-            try await directory.sendHID(Self.buttonMessage(button, pressed: true))
-            try await Self.wait(hold)
-            try await directory.sendHID(Self.buttonMessage(button, pressed: false))
-            pressedButton = nil
+            if holding || held != nil {
+                _ = try await session.submitOwnedPart(.composite(events))
+                if await session.status().hasRetainedContact, let display {
+                    held = (session, transport, display, edge)
+                } else {
+                    held = nil
+                    _ = try await session.close()
+                }
+            } else {
+                _ = try await session.execute(.composite(events))
+                _ = try await session.close()
+            }
         } catch {
-            try await handleInterruptedInput(error)
+            held = nil
+            uncertain = true
+            throw await Self.failure(error, transport: transport)
         }
     }
+
+    /// The device's own error for a failed operation: a release that did not go out, an interruption,
+    /// or what the connection threw.
+    private static func failure(_ error: Error, transport: PhysicalHIDTransport) async -> Error {
+        guard case let FBSimulatorHIDSessionError.interrupted(reason, cleanup) = error else { return error }
+        if cleanup == .uncertain {
+            return CLIOutputFailure(code: "cleanupUncertain",
+                message: "AXe could not send all release events. Check the device before sending more input.")
+        }
+        if reason == .cancelled { return CancellationError() }
+        return await transport.lastError ?? error
+    }
+
+    /// Lifts a held touch through the session that holds it.
+    private func releaseHeld() async throws {
+        guard let held else { return }
+        self.held = nil
+        if try await held.session.close().cleanup == .uncertain {
+            uncertain = true
+            throw CLIOutputFailure(code: "cleanupUncertain",
+                message: "AXe could not send all release events. Check the device before sending more input.")
+        }
+    }
+
+    /// Keys and buttons need no display; their session is given one it never uses.
+    private static let noDisplay = try! FBSimulatorHIDDisplayContext(hidTarget: 0,
+        nativePixelSize: CGSize(width: 1, height: 1), scale: 1, rotation: .rot0)
 
     func rotate(_ direction: PhysicalRotationDirection, timeout: TimeInterval = 8) async throws {
         try begin()
@@ -308,7 +344,7 @@ actor PhysicalDeviceInputOwner {
             throw CLIOutputFailure(code: "busy", message: "The current device operation has not stopped.")
         }
         do {
-            try await releaseHeldInput()
+            try await releaseHeld()
             try await directory.drainHID()
         } catch {
             uncertain = true
@@ -328,7 +364,7 @@ actor PhysicalDeviceInputOwner {
     }
 
     private func requireNoContact() throws {
-        if contact != nil {
+        if held != nil {
             throw CLIOutputFailure(code: "busy", message: "Finish the held device touch before sending other input.")
         }
     }
@@ -372,38 +408,6 @@ actor PhysicalDeviceInputOwner {
     /// How long one display report may take before it is asked again. A report took 0.03 to 0.2 s.
     static let displayAnswerTime: TimeInterval = 2
 
-    private func handleInterruptedInput(_ error: Error) async throws -> Never {
-        uncertain = true
-        try await releaseHeldInput()
-        throw error
-    }
-
-    private func releaseHeldInput() async throws {
-        var failures = false
-        if let contact {
-            do {
-                try await directory.sendHID(contact.message(.up), cleanup: true)
-                self.contact = nil
-            } catch { failures = true }
-        }
-        for key in pressedKeys.reversed() {
-            do {
-                try await directory.sendHID(Self.keyMessage(key, pressed: false), cleanup: true)
-                pressedKeys.removeAll { $0 == key }
-            } catch { failures = true }
-        }
-        if let pressedButton {
-            do {
-                try await directory.sendHID(Self.buttonMessage(pressedButton, pressed: false), cleanup: true)
-                self.pressedButton = nil
-            } catch { failures = true }
-        }
-        if failures {
-            throw CLIOutputFailure(code: "cleanupUncertain",
-                message: "AXe could not send all release events. Check the device before sending more input.")
-        }
-    }
-
     private static var invalidContactSequence: CLIOutputFailure {
         CLIOutputFailure(code: "invalidArguments", message: "Device touch steps must use matching down, move, and up contacts.")
     }
@@ -422,22 +426,81 @@ actor PhysicalDeviceInputOwner {
         if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
     }
 
-    private static func keyMessage(_ code: UInt64, pressed: Bool) -> [String: RemoteXPCValue] {
-        CoreDeviceHIDMessage.key(code, down: pressed)
+}
+
+/// The device's HID connection as an input session's transport: the messages a simulator's DTUHID
+/// connection sends, written to the tunnel. The owner keeps the connection open between sessions and
+/// drains it once, when the command closes.
+actor PhysicalHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDOwnedCleanupTransport {
+    private let directory: DeviceServiceDirectory
+    private let display: PhysicalDeviceDisplay?
+    private let edge: FBSimulatorHIDNativeEdge
+    private var contact = DigitizerContactTracker()
+    private var pair = DigitizerContactTracker()
+    /// What the connection threw last, which the owner reports in place of the session's summary.
+    private(set) var lastError: Error?
+
+    init(directory: DeviceServiceDirectory, display: PhysicalDeviceDisplay?, edge: FBSimulatorHIDNativeEdge) {
+        self.directory = directory
+        self.display = display
+        self.edge = edge
     }
 
-    private static func buttonMessage(_ button: PhysicalDeviceButton, pressed: Bool) -> [String: RemoteXPCValue] {
-        CoreDeviceHIDMessage.button(page: 0x0C, usage: button.rawValue, down: pressed)
+    nonisolated func disconnect() {}
+    func flush() async throws {}
+
+    func sendTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double) async throws {
+        try await send(touch(CGPoint(x: x, y: y), nil, contact.eventType(for: direction)))
     }
 
-    private struct HeldContact {
-        let points: [CGPoint]
-        let edge: FBSimulatorHIDNativeEdge
-        let display: PhysicalDeviceDisplay
+    func sendTwoFingerTouch(direction: FBSimulatorHIDDirection, finger1: CGPoint, finger2: CGPoint) async throws {
+        try await send(touch(finger1, finger2, pair.eventType(for: direction)))
+    }
 
-        func message(_ phase: PhysicalTouchPhase) -> [String: RemoteXPCValue] {
-            CoreDeviceHIDMessage.touch(points[0], points.count == 2 ? points[1] : nil, phase: phase.wire, edge: edge,
-                                       target: display.hidTarget)
+    func sendButton(direction: FBSimulatorHIDDirection, button: FBSimulatorHIDButton) async throws {
+        try await send(button.message(down: direction == .down))
+    }
+
+    func sendKeyboard(direction: FBSimulatorHIDDirection, keyCode: UInt32) async throws {
+        try await send(CoreDeviceHIDMessage.key(UInt64(keyCode), down: direction == .down))
+    }
+
+    func releaseOwnedInput(_ release: FBSimulatorHIDOwnedRelease) async throws {
+        switch release {
+        case let .touch(point): try await send(touch(point, nil, contact.eventType(for: .up)), cleanup: true)
+        case let .pair(first, second): try await send(touch(first, second, pair.eventType(for: .up)), cleanup: true)
+        case let .key(code): try await send(CoreDeviceHIDMessage.key(UInt64(code), down: false), cleanup: true)
+        case let .button(button): try await send(button.message(down: false), cleanup: true)
+        }
+    }
+
+    private func touch(_ first: CGPoint, _ second: CGPoint?, _ phase: DigitizerEventType) throws -> [String: RemoteXPCValue] {
+        guard let display else { throw CLIOutputFailure(code: "inputUnavailable", message: "A touch needs the device display.") }
+        return CoreDeviceHIDMessage.touch(try display.normalized(first), try second.map(display.normalized), phase: phase,
+                                          edge: edge, target: display.hidTarget)
+    }
+
+    private func send(_ message: [String: RemoteXPCValue], cleanup: Bool = false) async throws {
+        do { try await directory.sendHID(message, cleanup: cleanup) } catch {
+            lastError = error
+            throw error
+        }
+    }
+}
+
+private extension FBSimulatorHIDButton {
+    func message(down: Bool) -> [String: RemoteXPCValue] {
+        let usage = dtuhidUsage ?? (0x0C, 0x30)
+        return CoreDeviceHIDMessage.button(page: UInt64(usage.page), usage: UInt64(usage.code), down: down)
+    }
+}
+
+extension PhysicalDeviceButton {
+    var hidButton: FBSimulatorHIDButton {
+        switch self {
+        case .home: .homeButton
+        case .lock: .lock
+        case .siri: .siri
         }
     }
 }

@@ -247,10 +247,11 @@ public actor FBSimulatorHIDSession {
       observation: observation, nativeEdge: nativeEdge)
   }
 
-  // Internal dependency boundary also permits local transport checks without simulator input.
-  init(transport: any FBSimulatorHIDTransport, observation: FBSimulatorHIDSessionObservation,
-       freshnessProvider: any FBSimulatorHIDFreshnessProvider,
-       liveProvider: (any FBSimulatorHIDLiveFreshnessProvider)? = nil) {
+  /// A session over any transport, such as a physical device's HID connection. Without a
+  /// transport owner the session drains with `flush()` after each operation and disconnects on close.
+  public init(transport: any FBSimulatorHIDTransport, observation: FBSimulatorHIDSessionObservation,
+              freshnessProvider: any FBSimulatorHIDFreshnessProvider,
+              liveProvider: (any FBSimulatorHIDLiveFreshnessProvider)? = nil) {
     self.transport = transport
     self.transportLease = nil
     self.observation = observation

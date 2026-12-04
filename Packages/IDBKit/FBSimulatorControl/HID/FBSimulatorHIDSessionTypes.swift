@@ -35,6 +35,16 @@ public protocol FBSimulatorHIDFreshnessProvider: Sendable {
   func observation() async throws -> FBSimulatorHIDSessionObservation
 }
 
+/// A target its caller checks at each operation's boundary, such as a physical device whose display
+/// is read before every input: the session's own checks find this observation unchanged.
+public struct FBSimulatorHIDFixedObservation: FBSimulatorHIDLiveFreshnessProvider {
+  let value: FBSimulatorHIDSessionObservation
+  public init(_ value: FBSimulatorHIDSessionObservation) { self.value = value }
+  public func observation() async throws -> FBSimulatorHIDSessionObservation { value }
+  public func validateCurrentRevision(expected: FBSimulatorHIDSessionObservation) throws {}
+  public func close() {}
+}
+
 public struct FBSimulatorHIDContactToken: Equatable, Sendable {
   let sessionID: UUID
   let contactID: UUID

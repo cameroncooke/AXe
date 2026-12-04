@@ -15,10 +15,12 @@ import XPC
 /// Tracks the per-contact phase so that a stream of Indigo `.down`/`.up` events maps onto the
 /// `dtuhidd` `start` / `position` / `end` model: the first `.down` is a `start`, subsequent `.down`s
 /// (a drag/swipe) are `position`s, and `.up` is the `end`.
-struct DigitizerContactTracker {
+public struct DigitizerContactTracker: Sendable {
   private var active = false
 
-  mutating func eventType(for direction: FBSimulatorHIDDirection) -> DigitizerEventType {
+  public init() {}
+
+  public mutating func eventType(for direction: FBSimulatorHIDDirection) -> DigitizerEventType {
     switch direction {
     case .down:
       if active {
@@ -560,7 +562,7 @@ extension FBSimulatorHIDButton {
   /// The HID usage (page, code) that drives this hardware button via `dtuhidd`'s `mainScreenButtons`
   /// service. All live-confirmed against a booted Xcode 27 / iOS 26 simulator (Consumer page 0x0C).
   /// Apple Pay has no single usage — it is a double-press of the side button — so it is nil.
-  var dtuhidUsage: (page: UInt16, code: UInt16)? {
+  public var dtuhidUsage: (page: UInt16, code: UInt16)? {
     switch self {
     case .homeButton:
       return (0x0C, 0x40) // Consumer: Menu

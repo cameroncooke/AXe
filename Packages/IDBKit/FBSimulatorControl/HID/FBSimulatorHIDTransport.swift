@@ -23,7 +23,7 @@ public enum FBSimulatorHIDTransportType: Equatable, Sendable {
 /// `FBSimulatorHID`'s Purple / Darwin paths.
 ///
 /// Conformers serialize their own sends, so the protocol refines `Sendable`.
-protocol FBSimulatorHIDTransport: Sendable {
+public protocol FBSimulatorHIDTransport: Sendable {
   /// Tears down any resources held by the transport.
   func disconnect()
   /// Sends a single-finger touch at the given point (in points).
@@ -46,13 +46,13 @@ protocol FBSimulatorHIDTransport: Sendable {
   func requireUsableTouchscreen() async throws
 }
 
-extension FBSimulatorHIDTransport {
+public extension FBSimulatorHIDTransport {
   func waitBeforeDisconnect() async throws { try await flush() }
   func requireUsableTouchscreen() async throws {}
 }
 
 /// Only the session's owned state can construct these release requests. No DOWN is representable.
-enum FBSimulatorHIDOwnedRelease: Sendable {
+public enum FBSimulatorHIDOwnedRelease: Sendable {
   case touch(CGPoint)
   case pair(CGPoint, CGPoint)
   case key(UInt32)
@@ -60,6 +60,6 @@ enum FBSimulatorHIDOwnedRelease: Sendable {
 }
 
 /// Keeps normal input closed after failure while allowing release on the original connection.
-protocol FBSimulatorHIDOwnedCleanupTransport: Sendable {
+public protocol FBSimulatorHIDOwnedCleanupTransport: Sendable {
   func releaseOwnedInput(_ release: FBSimulatorHIDOwnedRelease) async throws
 }
