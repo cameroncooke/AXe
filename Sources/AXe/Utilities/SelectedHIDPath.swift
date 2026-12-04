@@ -30,6 +30,9 @@ struct SelectedHIDPath: Codable, Sendable {
     /// Drag only: seconds the finger rests on the start point before it moves. Nil is `Drag.initialHold`.
     /// A list starts a reorder, and an icon lifts, only after a rest of about half a second.
     var hold: Double? = nil
+    /// Drag only: seconds the finger rests on the end point before it lifts. Nil is `Drag.finalHold`.
+    /// A plain slider by label rests 0.2 s, so the control takes the last move before the lift.
+    var finalHold: Double? = nil
     /// Draw only: every point of the stroke, in order. A drag is the two-point stroke of its endpoints.
     var points: [SelectedHIDCompleteGesture.Point]? = nil
     /// Nil is `selected`.
@@ -39,6 +42,7 @@ struct SelectedHIDPath: Codable, Sendable {
     private static let maximumOrdinaryMoves = 100_000
 
     var initialHold: Double { hold ?? Drag.initialHold }
+    var endHold: Double { finalHold ?? Drag.finalHold }
 
     var strokePoints: [CGPoint] {
         if let points { return points.map(\.cgPoint) }
@@ -46,8 +50,8 @@ struct SelectedHIDPath: Codable, Sendable {
     }
 
     func validate() throws {
-        if let hold {
-            guard kind == .drag, hold.isFinite, (0...Drag.maximumHold).contains(hold) else {
+        for rest in [hold, finalHold].compactMap({ $0 }) {
+            guard kind == .drag, rest.isFinite, (0...Drag.maximumHold).contains(rest) else {
                 throw SelectedHIDFailure.invalid("Only a drag takes a hold, of 0 to 10 seconds")
             }
         }
@@ -74,7 +78,7 @@ struct SelectedHIDPath: Codable, Sendable {
               postDelay.isFinite, (0...10).contains(postDelay) else {
             throw SelectedHIDFailure.invalid("Selected path duration must be in (0,10]; delays must be in [0,10]")
         }
-        let holds = kind == .drag ? initialHold + Drag.finalHold : 0
+        let holds = kind == .drag ? initialHold + endHold : 0
         guard preDelay + duration + holds + postDelay <= 20 else {
             throw SelectedHIDFailure.invalid("Selected path total delay exceeds 20 seconds")
         }
@@ -162,7 +166,7 @@ struct SelectedHIDPath: Codable, Sendable {
     /// The ordinary route's socket read bound: the motion plus two minutes. Selected paths use the default.
     var responseTimeoutMilliseconds: Int? {
         guard generator == .ordinary else { return nil }
-        return Int(ceil((duration + (kind == .swipe ? 0 : 0.1) + 120) * 1000))
+        return Int(ceil((duration + (kind == .swipe ? 0 : initialHold + endHold) + 120) * 1000))
     }
 
     /// The one event the owner sends for this path on the current display.
@@ -203,7 +207,7 @@ struct SelectedHIDPath: Codable, Sendable {
         }
         let moves = steps ?? TouchStroke.moveCount(duration: duration)
         return .composite(TouchStroke.primitives(through: stroke, duration: duration, moves: moves,
-            initialHold: initialHold, finalHold: Drag.finalHold).map(\.event))
+            initialHold: initialHold, finalHold: endHold).map(\.event))
     }
 
     /// Down at the start, `count` moves over `duration`, up at the end.
@@ -260,7 +264,7 @@ struct SelectedHIDPath: Codable, Sendable {
             let moves = steps ?? TouchStroke.moveCount(duration: duration)
             var result: [SelectedHIDPrimitive] = preDelay > 0 ? [.delay(preDelay)] : []
             result += TouchStroke.primitives(through: points, duration: duration, moves: moves,
-                initialHold: initialHold, finalHold: Drag.finalHold)
+                initialHold: initialHold, finalHold: endHold)
             if postDelay > 0 { result.append(.delay(postDelay)) }
             // Geometry and complete contact lifecycle are preflighted by the owned V12 session.
             return result

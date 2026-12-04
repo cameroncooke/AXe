@@ -348,6 +348,19 @@ struct Slider: AsyncParsableCommand {
     }
 
     private func performSliderDrag(_ dragPlan: SliderDragPlan, logger: AxeLogger) async throws {
+        // The drag planned here goes through the broker on every simulator it takes, with the same
+        // steps and rests; only the slider's lookup by label stays on this side.
+        if let context = try await OrdinaryBrokerInput.captureRoute(
+            simulatorUDID: simulatorUDID, preDelay: nil, logger: logger
+        )?.context {
+            let path = SelectedHIDPath(kind: .drag, startX: dragPlan.logicalStart.x, startY: dragPlan.logicalStart.y,
+                endX: dragPlan.logicalEnd.x, endY: dragPlan.logicalEnd.y, duration: Self.directDragDuration,
+                steps: Self.directDragSteps, hold: Self.directDragInitialHold, finalHold: Self.directDragFinalHold,
+                generator: .ordinary)
+            try await OrdinaryBrokerInput.perform(path: path, context: context, simulatorUDID: simulatorUDID,
+                postDelay: nil, logger: logger, verbose: selectedOutput.verbose)
+            return
+        }
         let physicalPoints = try await OrientationAwareCoordinates.translateBatch(
             points: [dragPlan.logicalStart, dragPlan.logicalEnd],
             for: simulatorUDID,
