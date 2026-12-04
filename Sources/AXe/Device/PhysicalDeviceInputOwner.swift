@@ -187,8 +187,8 @@ actor PhysicalDeviceInputOwner {
     /// one session, and a held touch in the session that keeps it until it is lifted. The connection
     /// stays open for the next command; a failed operation leaves this owner refusing more input.
     private func run(_ events: [FBSimulatorHIDEvent], on display: PhysicalDeviceDisplay?,
-                     edge: FBSimulatorHIDLogicalEdge? = nil, rotation: FBSimulatorHIDDisplayRotation = .rot0,
-                     holding: Bool = false) async throws {
+                     edge: FBSimulatorHIDLogicalEdge?, rotation: FBSimulatorHIDDisplayRotation,
+                     holding: Bool) async throws {
         let session: FBSimulatorHIDSession
         let transport: PhysicalHIDTransport
         if let held {
@@ -196,10 +196,7 @@ actor PhysicalDeviceInputOwner {
         } else {
             transport = PhysicalHIDTransport(directory: directory, display: display,
                 edge: edge?.nativeEdge(for: rotation) ?? .none)
-            let observation = try FBSimulatorHIDSessionObservation(simulatorUDID: deviceIdentifier,
-                bootIdentity: "physical-device", screenID: UInt32(truncatingIfNeeded: display?.hidTarget ?? 0),
-                screenUniqueID: display?.screenshotDisplayUniqueID ?? "default", axDisplayID: display?.lookupDisplayID ?? 0,
-                displayContext: try display?.context ?? Self.noDisplay, poseRevision: "operation-boundary")
+            let observation = try display?.observation ?? Self.noDisplay
             let fixed = FBSimulatorHIDFixedObservation(observation)
             session = FBSimulatorHIDSession(transport: transport, observation: observation,
                 freshnessProvider: fixed, liveProvider: fixed)
@@ -258,8 +255,11 @@ actor PhysicalDeviceInputOwner {
     }
 
     /// Keys and buttons need no display; their session is given one it never uses.
-    private static let noDisplay = try! FBSimulatorHIDDisplayContext(hidTarget: 0,
-        nativePixelSize: CGSize(width: 1, height: 1), scale: 1, rotation: .rot0)
+    private static let noDisplay = try! FBSimulatorHIDSessionObservation(simulatorUDID: "physical-device",
+        bootIdentity: "physical-device", screenID: 0, screenUniqueID: "default", axDisplayID: 0,
+        displayContext: FBSimulatorHIDDisplayContext(hidTarget: 0, nativePixelSize: CGSize(width: 1, height: 1),
+            scale: 1, rotation: .rot0),
+        poseRevision: "operation-boundary")
 
     func rotate(_ direction: PhysicalRotationDirection, timeout: TimeInterval = 8) async throws {
         try begin()
