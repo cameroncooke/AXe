@@ -60,7 +60,8 @@ enum OrdinaryBrokerInput {
         )
         let observation = try await reader.observation()
         guard observation.bootIdentity == discovery.bootIdentity else {
-            throw SelectedHIDFailure.invalid("Simulator boot changed during input preparation")
+            throw CLIOutputFailure(code: "bootChanged",
+                message: "The simulator restarted while AXe was preparing the input. Run the command again. No input was sent.")
         }
         return Route(context: SelectedHIDContext(observation))
     }
