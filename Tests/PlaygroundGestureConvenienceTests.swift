@@ -8,8 +8,10 @@ import Testing
 @Suite("Playground Gesture Conveniences E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundGestureConvenienceTests {
     /// One Drawing launch. The app counts completed strokes and reports the last one, so each gesture is
-    /// read back as the next strokes in the count. Control Centre goes last: Home leaves the app behind.
-    @Test("tap --hold, --count and --touches, drag --hold and scroll --distance on the Drawing screen; the top-right corner preset opens Control Centre")
+    /// read back as the next strokes in the count. The screen's labels grow once a stroke is reported,
+    /// which moves the canvas a few points, so the press on the canvas's centre goes first, while the
+    /// canvas is where it was read.
+    @Test("tap --hold, --count and --touches, drag --hold and scroll --distance are read back from the Drawing screen")
     func drawingScreen() async throws {
         let pad = try await StrokePad.open()
         var strokes = 0
@@ -18,18 +20,18 @@ struct PlaygroundGestureConvenienceTests {
             return try await pad.stroke(strokes)
         }
 
-        // tap --hold at a point is one long contact.
-        let centre = pad.app.point(in: pad.canvas, x: 0.5, y: 0.5)
-        try await pad.app.run(["tap", "-x", String(centre.x), "-y", String(centre.y), "--hold", "1.2"])
-        let pointHold = try await next()
-        #expect(pointHold.touches == 1 && pointHold.length == 0 && (1.0...1.8).contains(pointHold.duration), "\(pointHold)")
-
         // tap --hold on an element chosen by --id presses its centre.
         try await pad.app.run(["tap", "--id", "drawing.canvas", "--hold", "0.8"])
         let elementHold = try await next()
         #expect(elementHold.touches == 1 && (0.6...1.4).contains(elementHold.duration), "\(elementHold)")
         #expect(abs(elementHold.start.x - (pad.canvas.x + pad.canvas.width / 2)) <= 2
             && abs(elementHold.start.y - (pad.canvas.y + pad.canvas.height / 2)) <= 2, "\(elementHold) in \(pad.canvas)")
+
+        // tap --hold at a point is one long contact.
+        let centre = pad.app.point(in: pad.canvas, x: 0.5, y: 0.5)
+        try await pad.app.run(["tap", "-x", String(centre.x), "-y", String(centre.y), "--hold", "1.2"])
+        let pointHold = try await next()
+        #expect(pointHold.touches == 1 && pointHold.length == 0 && (1.0...1.8).contains(pointHold.duration), "\(pointHold)")
 
         // tap --count 2 is two short contacts.
         try await pad.app.run(["tap", "--id", "drawing.canvas", "--count", "2"])
@@ -62,22 +64,12 @@ struct PlaygroundGestureConvenienceTests {
         #expect(abs(long.length - pad.screen.height * 0.4) <= 12, "\(long) on \(pad.screen)")
         try await pad.app.run(["gesture", "scroll-down"])
         #expect(abs(try await next().length - 200) <= 8)
-
-        // swipe-from-top-right-corner opens Control Centre, which replaces the app in the tree. Its
-        // header has a Power button.
-        try await pad.app.run(["gesture", "swipe-from-top-right-corner"])
-        var tree = ""
-        for _ in 0..<10 {
-            tree = (try? await pad.app.run(["describe-ui"])) ?? ""
-            if tree.contains("\"Power\"") { break }
-            try await Task.sleep(nanoseconds: 300_000_000)
-        }
-        try await pad.app.run(["button", "home"])
-        #expect(tree.contains("\"Power\"") && !tree.contains("drawing.canvas"), "Control Centre did not open")
     }
 
-    @Test("A scroll preset repeats until the element is on screen")
-    func scrollUntil() async throws {
+    /// One Long Scroll launch. Control Centre goes last: Home leaves the app behind. (The Drawing screen
+    /// defers system edge gestures, so one corner swipe does not open Control Centre there.)
+    @Test("A scroll preset repeats until the element is on screen; the top-right corner preset opens Control Centre")
+    func scrollUntilAndControlCentre() async throws {
         let app = try CorePlaygroundSession()
         let initial = try await app.open("long-scroll-test", readyID: "long-scroll-test-scroll-view")
         let screen = try app.frame(of: initial)
@@ -97,6 +89,18 @@ struct PlaygroundGestureConvenienceTests {
         } catch {
             #expect("\(error)".contains("not on screen after 2 scrolls"), "\(error)")
         }
+
+        // swipe-from-top-right-corner opens Control Centre, which replaces the app in the tree. Its
+        // header has a Power button.
+        try await app.run(["gesture", "swipe-from-top-right-corner"])
+        var tree = ""
+        for _ in 0..<10 {
+            tree = (try? await app.run(["describe-ui"])) ?? ""
+            if tree.contains("\"Power\"") { break }
+            try await Task.sleep(nanoseconds: 300_000_000)
+        }
+        try await app.run(["button", "home"])
+        #expect(tree.contains("\"Power\"") && !tree.contains("long-scroll-test-scroll-view"), "Control Centre did not open")
     }
 }
 
