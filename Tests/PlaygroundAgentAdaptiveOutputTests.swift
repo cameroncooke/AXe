@@ -1,12 +1,32 @@
 import Foundation
 import Testing
 
-/// Run alone against one existing warm simulator. Normal playground UI supplies all state.
+/// The default (compact) and navigation agent views, in one launch of the Agent Examples page. Normal
+/// playground UI supplies all state. Each check compares against its own `before` read.
 @Suite("Playground Agent Adaptive Output E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundAgentAdaptiveOutputTests {
-    @Test("Default reading and navigation retain all canonical control references and capabilities")
-    func defaultAndNavigationKeepControlCoverage() async throws {
+    @Test("Compact and navigation output keep every control, value and lifetime rule")
+    func adaptiveOutput() async throws {
         let session = try await open()
+        try await controlsCheck("default and navigation views keep every control reference and capability") {
+            try await defaultAndNavigationKeepControlCoverage(session)
+        }
+        try await controlsCheck("an unchanged default read keeps the table without renewing it") {
+            try await unchangedHashRetainsTableAndDeadline(session)
+        }
+        try await controlsCheck("default taps return replacement references and stale reads send nothing") {
+            try await realTapReplacementAndStaleReadRefusal(session)
+        }
+        // Its Reset clears the taps and text edits the whitespace check counts from.
+        try await controlsCheck("long content stays bounded and reads back in exact chunks") {
+            try await longContentRemainsBoundedAndRecoverable(session)
+        }
+        try await controlsCheck("compact and detail values keep exact spaces across edits") {
+            try await exactWhitespaceValuesAndCache(session)
+        }
+    }
+
+    private func defaultAndNavigationKeepControlCoverage(_ session: PlaygroundAgentExamplesSession) async throws {
         let before = try session.document.read()
         let full = try await capture(session, view: "full")
         #expect(full.value["schemaVersion"]?.stringValue == "1")
@@ -40,9 +60,7 @@ struct PlaygroundAgentAdaptiveOutputTests {
         #expect(try session.document.read() == before)
     }
 
-    @Test("Unchanged default reads retain the same table without renewing its lifetime or resending rows")
-    func unchangedHashRetainsTableAndDeadline() async throws {
-        let session = try await open()
+    private func unchangedHashRetainsTableAndDeadline(_ session: PlaygroundAgentExamplesSession) async throws {
         let before = try session.document.read()
         let initial = try await capture(session)
         let original = try #require(initial.value["data"]?["capture"])
@@ -61,9 +79,7 @@ struct PlaygroundAgentAdaptiveOutputTests {
         #expect(try session.document.read() == before)
     }
 
-    @Test("Separate default calls use replacement references and refuse stale native reads without input")
-    func realTapReplacementAndStaleReadRefusal() async throws {
-        let session = try await open()
+    private func realTapReplacementAndStaleReadRefusal(_ session: PlaygroundAgentExamplesSession) async throws {
         let initial = try await capture(session)
         let first = try #require(initial.value["data"]?["capture"])
         let oldSnapshot = try #require(first["snapshotID"]?.stringValue)
@@ -106,9 +122,7 @@ struct PlaygroundAgentAdaptiveOutputTests {
         #expect(try session.document.read() == afterTwo)
     }
 
-    @Test("The normal long-content control gives bounded default output and exact native chunks")
-    func longContentRemainsBoundedAndRecoverable() async throws {
-        let session = try await open()
+    private func longContentRemainsBoundedAndRecoverable(_ session: PlaygroundAgentExamplesSession) async throws {
         do {
             let stable = try await stableCapture(session)
             let ready = try #require(stable.value["data"]?["capture"])
@@ -152,9 +166,11 @@ struct PlaygroundAgentAdaptiveOutputTests {
         try await reset(session)
     }
 
-    @Test("Normal field input keeps spaces in compact/detail values and replaces the cache after whitespace edits")
-    func exactWhitespaceValuesAndCache() async throws {
-        let session = try await open()
+    /// The keyboard's suggestion bar shows the last word typed and changes a moment after each edit's
+    /// reply (measured on iOS 27.3: the reply's table held “a”, the next read “b”), so each reply's
+    /// table can go out of date at once. The reply's own field row is checked; reads and the next edit
+    /// act from a table that two read-only observations agree on, as an agent would after screenChanged.
+    private func exactWhitespaceValuesAndCache(_ session: PlaygroundAgentExamplesSession) async throws {
         try await session.tap("agent-examples.text")
         let initial = try await session.capture()
         let seed = "  a b"
@@ -173,14 +189,16 @@ struct PlaygroundAgentAdaptiveOutputTests {
                 try #require(capture["screenHash"]?.stringValue))
         }
         let typedCapture = try #require(typed.value["data"]?["capture"])
-        let old = try field(typedCapture, expected: seed)
+        _ = try field(typedCapture, expected: seed)
+        let settledCapture = try #require(try await stableCapture(session).value["data"]?["capture"])
+        let old = try field(settledCapture, expected: seed)
         let detail = try await command(session, ["describe-ui", "--agent", "--snapshot-id", old.snapshot,
             "--read-ref", old.ref, "--text-field", "value"])
         #expect(detail.value["data"]?["detail"]?["text"]?.stringValue == seed)
         #expect(detail.value["data"]?["detail"]?["totalLength"]?.scalarText == String(seed.count))
         #expect(try session.document.read() == before)
 
-        let rows = try await collect(session, first: typedCapture, view: nil, snapshot: old.snapshot)
+        let rows = try await collect(session, first: settledCapture, view: nil, snapshot: old.snapshot)
         let summaries = rows.filter { $0.action == "text" && $0.label.contains("Log: Documents/agent-examples.json") }
         try #require(summaries.count == 1)
         let summary = try #require(summaries.first)
@@ -197,8 +215,9 @@ struct PlaygroundAgentAdaptiveOutputTests {
         let spacedState = try await session.document.waitFor("one normal trailing-space key") {
             $0.text == seed + " " && $0.textChanges == before.textChanges + 1 && $0.activeWindowTouches == 0
         }
-        let spaced = try field(try #require(space.value["data"]?["capture"]), expected: seed + " ")
-        #expect(spaced.snapshot != old.snapshot && spaced.hash != old.hash)
+        let spacedReply = try field(try #require(space.value["data"]?["capture"]), expected: seed + " ")
+        #expect(spacedReply.snapshot != old.snapshot && spacedReply.hash != old.hash)
+        let spaced = try field(try #require(try await stableCapture(session).value["data"]?["capture"]), expected: seed + " ")
         let spacedDetail = try await command(session, ["describe-ui", "--agent", "--snapshot-id", spaced.snapshot,
             "--read-ref", spaced.ref, "--text-field", "value"])
         #expect(spacedDetail.value["data"]?["detail"]?["text"]?.stringValue == seed + " ")
