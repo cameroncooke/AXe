@@ -111,9 +111,11 @@ struct PlaygroundDuoHingeWindowTests {
         print("Numeric hinge targets=\(targets.count), measured display switches=\(switches), same app PID=\(controls.pid)")
     }
 
-    @Test("Find and use controls inside a real smaller window", arguments: [false, true])
-    func insetWindow(inner: Bool) async throws {
-        try await withDuoPlaygroundScreen(pose: inner ? .open : .closed, rotation: inner ? 90 : 0) {
+    /// The inner landscape screen only: at outer0 this is the iPhone's check (`PlaygroundWindowTests`)
+    /// again, the same function on a phone-sized portrait screen.
+    @Test("Find and use controls inside a real smaller window on the inner landscape screen")
+    func insetWindow() async throws {
+        try await withDuoPlaygroundScreen(pose: .open, rotation: 90) {
             try await verifyInsetWindow()
         }
     }
