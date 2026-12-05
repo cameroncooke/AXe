@@ -86,13 +86,13 @@ The result directory must be new. Earlier failed output is never replaced. The d
 
 | Group | iPhone | iPad | Duo | Main behaviour |
 | --- | ---: | ---: | ---: | --- |
-| Core controls | 39 | 28 | 69 | Find, tap, long press, double tap, two-finger tap, type, scroll, scroll until visible, swipe, drag and drag hold, draw, PencilKit ink and tool picker, Control Centre, split view and the home gesture on the Duo, tiled windows on the iPad, pinch, switches, sliders, retained contacts and batches |
-| Agent controls | 28 | 4 | 16 | RS/1, selectors, references, cache, keys, gestures, sliders, clipboard, web sign-in (WKWebView and Safari) and refusals |
-| Keyboard and hardware | 11 | 4 | 28 | Text sources, editing, delays, held keys/modifiers, hardware buttons and release |
-| Capture and recording | 1 | 1 | 32 | PNG, video and streams on ordinary and selected screens, follow-active recording and cleanup |
-| Hinge and app layouts | 1 | 1 | 19 | Hinge/rotation, moved controls, inset windows and interrupted touch input |
+| Core controls | 39 | 28 | 39 | Find, tap, long press, double tap, two-finger tap, type, scroll, scroll until visible, swipe, drag and drag hold, draw, PencilKit ink and tool picker, Control Centre, split view and the home gesture on the Duo, tiled windows on the iPad, pinch, switches, sliders, retained contacts and batches |
+| Agent controls | 28 | 4 | 14 | RS/1, selectors, references, cache, keys, gestures, sliders, clipboard, web sign-in (WKWebView and Safari) and refusals |
+| Keyboard and hardware | 11 | 4 | 16 | Text sources, editing, delays, held keys/modifiers, hardware buttons and release |
+| Capture and recording | 1 | 1 | 8 | PNG, video and streams on ordinary and selected screens, follow-active recording and cleanup |
+| Hinge and app layouts | 1 | 1 | 12 | Hinge/rotation, moved controls, inset windows and interrupted touch input |
 | Lifecycle, last | 0 | 0 | 1 | Shutdown only the selected Duo and check the other guests |
-| **Total** | **78** | **38** | **161** | **277 case executions** |
+| **Total** | **78** | **38** | **88** | **204 case executions** |
 
 The focus-and-type suites belong to both the agent and keyboard groups and run once in a full run.
 
@@ -329,7 +329,7 @@ The lifecycle case waits about 61 seconds with no AXe call: references must surv
 
 ## Focus a field and type
 
-The focus-and-type suites use the normal UIKit Agent Examples field and the normal SwiftUI Text Input field. They run two cases on an ordinary iPhone and four on Duo: both fields on the outer portrait screen and inner landscape screen. They use the existing public CLI and normal Playground navigation. No extra fixture, injected state or external helper is required.
+The focus-and-type suites use the normal UIKit Agent Examples field and the normal SwiftUI Text Input field. They run two cases on an ordinary iPhone and two on the Duo: both fields on the inner landscape screen (the outer portrait screen was the iPhone check again). They use the existing public CLI and normal Playground navigation. No extra fixture, injected state or external helper is required.
 
 These six proof cases use `--view full`. The saved argument list includes that option and matches the actual command. They do not check the default compact focus-and-type response.
 
