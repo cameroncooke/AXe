@@ -9,21 +9,22 @@ import Testing
 /// the Playground's four colour markers upright from the captured pixels.
 @Suite("Playground Ordinary Media E2E", .serialized, .enabled(if: isOrdinaryPlaygroundE2EEnabled))
 struct PlaygroundOrdinaryMediaTests {
-    @Test("screenshot writes an upright PNG of the display")
-    func screenshot() async throws {
-        let app = try OrdinaryPlaygroundSession()
-        try await app.openMediaPattern()
-        let file = try app.artifact("screen.png")
-        let output = try await app.run(["screenshot", "--output", file.path])
-        try #require(output.contains(file.path), "screenshot did not report its file: \(output)")
-        let image = try PlaygroundMediaAssertions.image(Data(contentsOf: file), type: "public.png")
-        try #require(image.width > 300 && image.height > 300)
-    }
-
-    @Test("JPEG stream formats deliver upright scaled frames and stop cleanly on SIGINT", arguments: ["mjpeg", "raw", "ffmpeg"])
-    func compressedStream(format: String) async throws {
+    /// One colour-marker launch: the screenshot that measures the display (it reports its file and
+    /// decodes upright), then three streams and two recordings of the same screen, one after another.
+    @Test("screenshot writes an upright PNG; JPEG streams deliver upright scaled frames; record-video writes a decodable upright MP4 to a file or into a directory")
+    func capture() async throws {
         let app = try OrdinaryPlaygroundSession()
         let display = try await app.openMediaPattern()
+        for format in ["mjpeg", "raw", "ffmpeg"] {
+            try await compressedStream(app, display: display, format: format)
+        }
+        for target in ["file", "directory"] {
+            try await record(app, display: display, target: target)
+        }
+    }
+
+    /// A JPEG stream format delivers upright scaled frames and stops cleanly on SIGINT.
+    private func compressedStream(_ app: OrdinaryPlaygroundSession, display: (width: Int, height: Int), format: String) async throws {
         let stream = try app.start(["stream-video", "--format", format, "--fps", "4", "--quality", "70", "--scale", "0.5"], name: "stream")
         let frames: [Data]
         do {
@@ -43,10 +44,8 @@ struct PlaygroundOrdinaryMediaTests {
         }
     }
 
-    @Test("record-video writes a decodable upright MP4 to a file or into a directory", arguments: ["file", "directory"])
-    func record(target: String) async throws {
-        let app = try OrdinaryPlaygroundSession()
-        let display = try await app.openMediaPattern()
+    /// record-video writes a decodable upright MP4 to a file, or a new one into a directory it leaves alone.
+    private func record(_ app: OrdinaryPlaygroundSession, display: (width: Int, height: Int), target: String) async throws {
         let file = try app.artifact("recording.mp4")
         let directory = file.deletingLastPathComponent()
         let sentinel = directory.appendingPathComponent("sentinel.txt")
@@ -94,14 +93,17 @@ private struct OrdinaryMovieReceipt: Decodable {
 }
 
 extension OrdinaryPlaygroundSession {
-    /// Opens the colour-marker screen and returns the display's pixel size from a PNG of it.
+    /// Opens the colour-marker screen and returns the display's pixel size from a PNG of it. The
+    /// screenshot reports its file, and the PNG decodes with the four markers upright.
     @discardableResult
     func openMediaPattern() async throws -> (width: Int, height: Int) {
         _ = try await open("media-pattern", readyID: "media-pattern-phase")
         _ = try await core.waitFor("the first marker phase") { core.value("media-pattern-phase", in: $0) == "0" }
         let file = try artifact("display.png")
-        try await run(["screenshot", "--output", file.path])
+        let output = try await run(["screenshot", "--output", file.path])
+        try #require(output.contains(file.path), "screenshot did not report its file: \(output)")
         let image = try PlaygroundMediaAssertions.image(Data(contentsOf: file), type: "public.png")
+        try #require(image.width > 300 && image.height > 300)
         return (image.width, image.height)
     }
 
