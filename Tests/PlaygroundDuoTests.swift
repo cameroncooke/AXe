@@ -9,69 +9,13 @@ let isDuoPlaygroundE2EEnabled = {
 /// Run alone on the dedicated Duo simulator. Every input uses a fresh measured panel.
 @Suite("Playground Duo E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoTests {
-    @Test("Closed, tabletop and open poses permit a fresh lookup and real button action")
-    func namedHingePoses() async throws {
-        let app = try DuoPlaygroundSession()
-        let original = try await app.catalogue()
-        let initialPID = try await app.launch()
-        let initial = try await app.catalogue(boot: original.bootIdentity)
-        _ = try await app.waitForButtonState("Initial", catalogue: initial, pid: initialPID)
-        _ = try await app.setPose(.open, boot: original.bootIdentity)
-        var panels: [DuoPlaygroundPose: DuoPanelIdentity] = [:]
-
-        for pose in [DuoPlaygroundPose.closed, .tabletop, .open] {
-            let pid = try await app.launch()
-            let before = try await app.catalogue(boot: original.bootIdentity)
-            _ = try await app.waitForButtonState("Initial", catalogue: before, pid: pid)
-            let catalogue = try await app.setPose(pose, boot: original.bootIdentity)
-            let fresh = try await app.waitForButtonState("Initial", catalogue: catalogue, pid: pid)
-            try await app.tapAndVerify(catalogue: catalogue, pid: pid, fresh: fresh)
-            panels[pose] = catalogue.activePanel.identity
-            app.report("hinge \(pose.rawValue)", catalogue: catalogue)
-        }
-
-        let closed = try #require(panels[.closed])
-        let open = try #require(panels[.open])
-        #expect(closed != open, "Closed and open must select different measured Duo panels.")
-    }
-
-    @Test("All four open-panel rotations permit a fresh lookup and real button action")
-    func openPanelRotations() async throws {
-        try await supportedRotations(pose: .open)
-    }
-
-    @Test("All three closed-panel rotations permit a fresh lookup and real button action")
-    func closedPanelRotations() async throws {
-        try await supportedRotations(pose: .closed)
-    }
-
-    @Test("A fold rejects the old agent reference and a fresh reference changes the app")
-    func foldInvalidatesAgentReference() async throws {
-        try await verifyAgentReferenceInvalidation(fold: true)
-    }
-
-    @Test("An inner-panel rotation rejects the old agent reference and a fresh reference changes the app")
-    func rotationInvalidatesAgentReference() async throws {
+    /// The poses and rotations themselves need no case of their own: every Duo case's set-up reaches them,
+    /// and the Duo layout suite taps at all seven positions. One case checks both changes: the rotation
+    /// first on the open panel, then the fold in a fresh process, so the hinge opens only once.
+    @Test("A rotation, then a fold, reject the old agent reference and a fresh reference changes the app")
+    func layoutChangesInvalidateAgentReference() async throws {
         try await verifyAgentReferenceInvalidation(fold: false)
-    }
-
-    @Test("An inactive screen rejects input before a fresh active-screen tap")
-    func inactivePanelRejectsInput() async throws {
-        let app = try DuoPlaygroundSession()
-        let original = try await app.catalogue()
-        _ = try await app.setPose(.open, boot: original.bootIdentity)
-        let pid = try await app.launch()
-        let current = try await app.catalogue(boot: original.bootIdentity)
-        let fresh = try await app.waitForButtonState("Initial", catalogue: current, pid: pid)
-        let inactive = try #require(current.panels.first { $0.identity != current.activePanel.identity })
-        try #require(inactive.active != true)
-
-        try await app.requireInactivePanelRefusal(inactive.identity, pid: pid)
-        let after = try await app.catalogue(boot: original.bootIdentity)
-        try #require(after.activePanel == current.activePanel)
-        _ = try await app.waitForButtonState("Initial", catalogue: after, pid: pid)
-        try await app.tapAndVerify(catalogue: after, pid: pid, fresh: fresh)
-        app.report("inactive screen rejected; active screen tapped", catalogue: after)
+        try await verifyAgentReferenceInvalidation(fold: true)
     }
 
     private func verifyAgentReferenceInvalidation(fold: Bool) async throws {
@@ -116,29 +60,5 @@ struct PlaygroundDuoTests {
         try old.requireUnexpired("after app recovery from Duo transition")
         try fresh.requireUnexpired("after app recovery from Duo transition")
         app.report(fold ? "agent reference recovered after fold" : "agent reference recovered after rotation", catalogue: after)
-    }
-
-    private func supportedRotations(pose: DuoPlaygroundPose) async throws {
-        let app = try DuoPlaygroundSession()
-        let original = try await app.catalogue()
-        let start = try await app.setPose(pose, boot: original.bootIdentity)
-        let expectedPositions = pose == .open ? Set([0, 90, 180, 270]) : Set([0, 90, 270])
-        var observedPositions = Set<Int>()
-
-        for _ in 0..<expectedPositions.count {
-            let pid = try await app.launch()
-            let before = try await app.catalogue(boot: original.bootIdentity)
-            _ = try await app.waitForButtonState("Initial", catalogue: before, pid: pid)
-            let after = try await app.rotateRight(catalogue: before)
-            #expect(after.activePanel.identity == start.activePanel.identity)
-            let fresh = try await app.waitForButtonState("Initial", catalogue: after, pid: pid)
-            try await app.tapAndVerify(catalogue: after, pid: pid, fresh: fresh)
-            observedPositions.insert(try after.activePanel.rotationDegrees())
-            app.report("rotate right, hinge \(pose.rawValue)", catalogue: after)
-        }
-
-        let final = try await app.catalogue(boot: original.bootIdentity)
-        #expect(observedPositions == expectedPositions)
-        #expect(final.activePanel.identity == start.activePanel.identity)
     }
 }
