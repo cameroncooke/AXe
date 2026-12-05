@@ -28,6 +28,9 @@ struct PlaygroundAgentAdaptiveOutputTests {
 
     private func defaultAndNavigationKeepControlCoverage(_ session: PlaygroundAgentExamplesSession) async throws {
         let before = try session.document.read()
+        // The page has just opened, and its tree keeps filling in for a few seconds. Wait until two reads
+        // agree, so the snapshot taken next is still current when the compact views read it back.
+        _ = try await stableCapture(session)
         let full = try await capture(session, view: "full")
         #expect(full.value["schemaVersion"]?.stringValue == "1")
         let canonical = try #require(full.value["data"]?["capture"])
