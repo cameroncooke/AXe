@@ -4,17 +4,19 @@ import Testing
 /// Public raw keyboard input, real field readback, layout change, then fresh raw input.
 @Suite("Playground Duo Keyboard Interruption E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoKeyboardInterruptionTests {
-    @Test("Folding releases a held no-flag letter and fresh typing works")
-    func heldLetterDuringFold() async throws { try await verify(.fold) }
-
+    // The turns run first, the folds last; each case keeps the landscape orientation the one before it
+    // left (90 or 270), so the panel turns at most one step between cases.
     @Test("Rotating releases a held no-flag letter and fresh typing works")
     func heldLetterDuringRotation() async throws { try await verify(.rotate) }
 
-    @Test("Folding stops a no-flag key sequence before the second key")
-    func keySequenceDuringFold() async throws { try await verify(.fold, sequence: true) }
-
     @Test("Rotating stops a no-flag key sequence before the second key")
     func keySequenceDuringRotation() async throws { try await verify(.rotate, sequence: true) }
+
+    @Test("Folding releases a held no-flag letter and fresh typing works")
+    func heldLetterDuringFold() async throws { try await verify(.fold) }
+
+    @Test("Folding stops a no-flag key sequence before the second key")
+    func keySequenceDuringFold() async throws { try await verify(.fold, sequence: true) }
 
     private func verify(_ change: KeyboardLayoutChange, sequence: Bool = false) async throws {
         try await KeyboardInterruptionSession(change: change, sequence: sequence).run()
@@ -54,10 +56,10 @@ private struct KeyboardInterruptionSession {
         let pid = try await app.open("text-input", readyID: "text-input-field")
         var before = try await DuoStateReadWait.$preparation.withValue(preparation) { try await device.catalogue(boot: initial.bootIdentity) }
         for _ in 0..<4 {
-            if try before.activePanel.rotationDegrees() == 90 { break }
+            if [90, 270].contains(try before.activePanel.rotationDegrees()) { break }
             before = try await DuoStateReadWait.$preparation.withValue(preparation) { try await device.rotateRight(catalogue: before) }
         }
-        try #require(try before.activePanel.rotationDegrees() == 90)
+        try #require([90, 270].contains(try before.activePanel.rotationDegrees()))
         _ = try await app.run(["tap", "--id", "text-input-field", "--element-type", "TextField"])
         _ = try await app.waitFor("focused normal text field") {
             UIStateParser.findElement(in: $0, withIdentifier: "typing-active-indicator") != nil
@@ -79,11 +81,12 @@ private struct KeyboardInterruptionSession {
             rotationPlan = try DuoRotationPlan(catalogue: before, context: context)
         } else { rotationPlan = nil }
         let requestedDegrees = rotationPlan.map { Double($0.target) } ?? 0
-        let foldControl: DuoHeldLayoutControl? = try DuoHeldLayoutControl(boot: before.bootIdentity,
+        // Every case uses the held writer, so the change is confirmed only after the key has released.
+        let foldControl = try DuoHeldLayoutControl(boot: before.bootIdentity,
             udid: udid, degrees: requestedDegrees, artifacts: directory, rotation: rotationPlan)
         let operatorArguments = [change == .fold ? "fold-write-held" : "rotate-write-held", before.bootIdentity, String(panel.displayID), panel.uniqueID.uuidString,
             String(requestedDegrees), directory.appendingPathComponent("state-change-marker.json").path, udid]
-            + (foldControl?.arguments ?? [])
+            + foldControl.arguments
         try save(operatorArguments, name: "external-change-argv")
         let external = try PlaygroundTestProcess(executable: stateOperator, arguments: operatorArguments,
             directory: directory, name: "external-change")
@@ -93,18 +96,8 @@ private struct KeyboardInterruptionSession {
             try save(observed, name: "text-before-change")
             try #require(input.isRunning, "The held key ended before the layout change.")
             try external.start()
-            var changeReceipt: KeyboardExternalStateReceipt?
-            var rotationConfirmation: DuoRotationConfirmation?
-            if let foldControl {
-                try await foldControl.waitForReady(external)
-                try await input.wait(timeout: foldControl.remaining())
-            } else {
-                try await external.wait(timeout: 20)
-                let operatorDiagnostics = try external.diagnostics()
-                try #require(external.exitCode == 0, "The layout change failed: \(operatorDiagnostics)")
-                changeReceipt = try JSONDecoder().decode(KeyboardExternalStateReceipt.self, from: Data(try external.output().utf8))
-                try await input.wait(timeout: 15)
-            }
+            try await foldControl.waitForReady(external)
+            try await input.wait(timeout: foldControl.remaining())
             let diagnostics = try input.diagnostics()
             try #require(input.exitCode == 1, "The held key did not stop: \(diagnostics)")
             // The native interruption must confirm release; the --verbose receipt carries it.
@@ -122,17 +115,12 @@ private struct KeyboardInterruptionSession {
                 && errors.count == 1 && errors[0].hasPrefix("Error: Input stopped."),
                 "Raw key input lacks confirmed native release and no-replay evidence: \(diagnostics)")
             try save(errors, name: "confirmed-native-release-error")
-            if let foldControl {
-                rotationConfirmation = try await foldControl.confirmTargetAndRelease(external, device: device, pid: pid)
-                let operatorDiagnostics = try external.diagnostics()
-                try #require(external.exitCode == 0, "The layout change failed: \(operatorDiagnostics)")
-                changeReceipt = try JSONDecoder().decode(KeyboardExternalStateReceipt.self, from: Data(try external.output().utf8))
-            }
-            let changed = try #require(changeReceipt)
-            if let foldControl {
-                try foldControl.requireCompleted(changed.connectionHold,
-                    started: changed.startedUptime, finished: changed.finishedUptime)
-            }
+            var rotationConfirmation = try await foldControl.confirmTargetAndRelease(external, device: device, pid: pid)
+            let operatorDiagnostics = try external.diagnostics()
+            try #require(external.exitCode == 0, "The layout change failed: \(operatorDiagnostics)")
+            let changed = try JSONDecoder().decode(KeyboardExternalStateReceipt.self, from: Data(try external.output().utf8))
+            try foldControl.requireCompleted(changed.connectionHold,
+                started: changed.startedUptime, finished: changed.finishedUptime)
             let released = try await text(app: app, name: "after-owned-release")
             try requireOnlyLettersAdded(released, prefix: prefix)
             for index in 0..<4 {
@@ -179,7 +167,7 @@ private struct KeyboardInterruptionSession {
                 "freshText": finalText, "osPressedKeyInventory": "UNVERIFIED", "inputReplayed": "false"], name: "result")
             print("Duo raw key interruption passed: \(change.rawValue), owned release confirmed, fresh text=\(finalText). OS key inventory is unverified.")
         } catch {
-            do { try foldControl?.abort() }
+            do { try foldControl.abort() }
             catch { Issue.record("Cannot publish held fold abort: \(error)") }
             await external.finish()
             await input.finish()

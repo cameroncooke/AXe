@@ -2,8 +2,10 @@ import Foundation
 import Testing
 
 enum PlaygroundAgentInterruptedAction: String, CaseIterable, Sendable {
-    case referenceHoldFold, referenceDragFold, referencePinchFold, referencePinchRotate
-    case referenceSwipeFold, coordinateSwipeRotate, typeOpening, typeRotate, batchFold, independentPairFold
+    // Declared in run order: each case starts where the one before it ended where it can (a turn leaves
+    // the next case's orientation, a fold or an opening its hinge), so few cases reset the phone first.
+    case referencePinchRotate, referenceSwipeFold, coordinateSwipeRotate, typeOpening
+    case referenceHoldFold, referenceDragFold, independentPairFold, batchFold, referencePinchFold, typeRotate
     case referenceSliderFold, referenceSliderRotate
     static var selectedNonSliderCases: [Self] {
         let baseline = allCases.filter { !$0.slider }
@@ -88,12 +90,13 @@ private struct AgentLayoutInterruption {
         let identity = catalogue.activePanel.identity
         let rotationPlan = try action.rotating ? DuoRotationPlan(catalogue: catalogue, context: session.initialContext) : nil
         let requestedDegrees = rotationPlan.map { Double($0.target) } ?? (action == .typeOpening ? 180 : 0)
-        let foldControl: DuoHeldLayoutControl? = try DuoHeldLayoutControl(boot: catalogue.bootIdentity,
+        // Every case uses the held writer, so the change is confirmed only after the input has released.
+        let foldControl = try DuoHeldLayoutControl(boot: catalogue.bootIdentity,
             udid: session.agent.udid, degrees: requestedDegrees, artifacts: session.artifacts, rotation: rotationPlan)
         let external = try PlaygroundTestProcess(executable: externalPath,
             arguments: [action.rotating ? "rotate-write-held" : "fold-write-held", catalogue.bootIdentity, String(identity.displayID), identity.uniqueID.uuidString,
                 String(requestedDegrees), session.artifacts.appendingPathComponent("layout-change-marker.json").path,
-                session.agent.udid] + (foldControl?.arguments ?? []),
+                session.agent.udid] + foldControl.arguments,
             directory: session.artifacts, name: "external-layout-change")
         do {
             try input.start()
@@ -124,18 +127,9 @@ private struct AgentLayoutInterruption {
             try Data(contentsOf: session.document.url).write(to: session.artifacts.appendingPathComponent("input-before-layout-change.json"))
             try #require(input.isRunning)
             try external.start()
-            var changeReceipt: AgentExternalLayoutReceipt?
             var rotationConfirmation: DuoRotationConfirmation?
-            if let foldControl {
-                try await foldControl.waitForReady(external)
-                try await input.wait(timeout: foldControl.remaining())
-            } else {
-                try await external.wait(timeout: 20)
-                let changeDiagnostics = try external.diagnostics()
-                try #require(external.exitCode == 0, "External change failed: \(changeDiagnostics)")
-                changeReceipt = try JSONDecoder().decode(AgentExternalLayoutReceipt.self, from: Data(try external.output().utf8))
-                try await input.wait(timeout: 20)
-            }
+            try await foldControl.waitForReady(external)
+            try await input.wait(timeout: foldControl.remaining())
             try #require(input.exitCode != 0, "Input ran to normal completion across the layout change.")
             let output = try input.output()
             if action == .independentPairFold {
@@ -159,31 +153,21 @@ private struct AgentLayoutInterruption {
                         && slider.delivery == "sent" && slider.requestedPercent == sliderTarget && !slider.replayed)
                 }
             }
-            let released: PlaygroundControlsDocument
-            if let foldControl {
-                released = try await session.document.waitFor("all original contacts released",
-                    timeout: foldControl.remaining()) { $0.activeWindowTouches == 0 }
-            } else {
-                released = try await session.document.waitFor("all original contacts released") { $0.activeWindowTouches == 0 }
-            }
+            let released = try await session.document.waitFor("all original contacts released",
+                timeout: foldControl.remaining()) { $0.activeWindowTouches == 0 }
             try released.requireClear()
             if action.contacts > 0 { try requireOriginalContactsReleased(before: before, held: held, released: released, frame: frame) }
             if action.typing {
                 try #require(!released.text.isEmpty && released.text.count < payload.count && payload.hasPrefix(released.text))
             }
-            if let foldControl {
-                rotationConfirmation = try await foldControl.confirmTargetAndRelease(external, device: DuoPlaygroundSession(), pid: session.pid)
-                let changeDiagnostics = try external.diagnostics()
-                try #require(external.exitCode == 0, "External change failed: \(changeDiagnostics)")
-                changeReceipt = try JSONDecoder().decode(AgentExternalLayoutReceipt.self, from: Data(try external.output().utf8))
-            }
-            let changed = try #require(changeReceipt)
+            rotationConfirmation = try await foldControl.confirmTargetAndRelease(external, device: DuoPlaygroundSession(), pid: session.pid)
+            let changeDiagnostics = try external.diagnostics()
+            try #require(external.exitCode == 0, "External change failed: \(changeDiagnostics)")
+            let changed = try JSONDecoder().decode(AgentExternalLayoutReceipt.self, from: Data(try external.output().utf8))
             try #require(changed.mode == (action.rotating ? "rotate-write-held" : "fold-write-held")
                 && changed.finishedUptime >= changed.startedUptime)
-            if let foldControl {
-                try foldControl.requireCompleted(changed.connectionHold,
-                    started: changed.startedUptime, finished: changed.finishedUptime)
-            }
+            try foldControl.requireCompleted(changed.connectionHold,
+                started: changed.startedUptime, finished: changed.finishedUptime)
             try await Task.sleep(nanoseconds: 500_000_000)
             let settled = try session.document.read()
             try #require(settled.inputState == released.inputState, "Old input continued after release.")
@@ -276,7 +260,7 @@ private struct AgentLayoutInterruption {
             await external.finish()
             await input.finish()
         } catch {
-            do { try foldControl?.abort() }
+            do { try foldControl.abort() }
             catch { Issue.record("Cannot publish held fold abort: \(error)") }
             await external.finish(); await input.finish(); throw error
         }
