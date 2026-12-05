@@ -5,61 +5,47 @@ import Testing
 /// The matrix runs these on the iPhone, the iPad and the Duo.
 @Suite("Playground Drawing E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundDrawingTests {
-    @Test("A straight line starts, ends and stays on its points")
-    func line() async throws {
+    /// One Drawing launch. The app counts completed strokes and reports the last one, so each stroke is
+    /// checked as the next in the count. A two-point line is not drawn: the zigzag's five-point stroke is
+    /// checked the same way and covers it.
+    @Test("A closed triangle, a zigzag, a selected-input stroke and a batch step each draw one exact stroke")
+    func strokes() async throws {
         let canvas = try await DrawingCanvas.open()
-        try await canvas.draw([(0.15, 0.5), (0.85, 0.5)])
-    }
-
-    @Test("A closed triangle returns to its first point through every corner")
-    func closedTriangle() async throws {
-        let canvas = try await DrawingCanvas.open()
-        try await canvas.draw([(0.5, 0.2), (0.8, 0.8), (0.2, 0.8)], close: true, duration: 1.5)
-    }
-
-    @Test("A zigzag passes every turn in order")
-    func zigzag() async throws {
-        let canvas = try await DrawingCanvas.open()
-        try await canvas.draw([(0.1, 0.7), (0.3, 0.3), (0.5, 0.7), (0.7, 0.3), (0.9, 0.7)])
-    }
-
-    @Test("Selected input draws on the active screen")
-    func selected() async throws {
-        let canvas = try await DrawingCanvas.open()
-        try await canvas.draw([(0.2, 0.3), (0.8, 0.3), (0.8, 0.7)], flags: ["--input-mode", "selected"])
-    }
-
-    @Test("A batch step draws one stroke")
-    func batchStep() async throws {
-        let canvas = try await DrawingCanvas.open()
-        try await canvas.draw([(0.2, 0.7), (0.5, 0.3), (0.8, 0.7)], close: true, inBatch: true)
+        // A closed triangle returns to its first point through every corner.
+        try await canvas.draw([(0.5, 0.2), (0.8, 0.8), (0.2, 0.8)], close: true, duration: 1.5, number: 1)
+        // A zigzag passes every turn in order.
+        try await canvas.draw([(0.1, 0.7), (0.3, 0.3), (0.5, 0.7), (0.7, 0.3), (0.9, 0.7)], number: 2)
+        // Selected input draws on the active screen.
+        try await canvas.draw([(0.2, 0.3), (0.8, 0.3), (0.8, 0.7)], flags: ["--input-mode", "selected"], number: 3)
+        // A batch step draws one stroke.
+        try await canvas.draw([(0.2, 0.7), (0.5, 0.3), (0.8, 0.7)], close: true, inBatch: true, number: 4)
     }
 }
 
 /// Pinches the Playground Zoom screen's scroll view without selected input.
 @Suite("Playground Zoom E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundZoomTests {
-    @Test("Pinch at the default centre and radius zooms in, then out")
-    func defaultPinch() async throws {
-        try await pinchInThenOut(geometry: { _ in [] })
-    }
-
-    @Test("Pinch at an explicit point and radius zooms in, then out")
-    func explicitPinch() async throws {
-        try await pinchInThenOut { surface in
-            let radius = Int(min(surface.width, surface.height) / 6)
-            return ["-x", String(Int(surface.x + surface.width / 2)), "-y", String(Int(surface.y + surface.height / 2)),
-                    "--radius", String(radius)]
+    /// One Zoom launch; the screen's Reset button returns the scale to 1 and the event count to 0
+    /// between the two geometries.
+    @Test("Pinch at the default centre and radius, then at an explicit point and radius, zooms in, then out")
+    func pinches() async throws {
+        let app = try CorePlaygroundSession()
+        let initial = try await app.open("zoom", readyID: "zoom.surface")
+        let surface = try app.frame(of: app.element("zoom.surface", in: initial))
+        try await pinchInThenOut(app, options: [])
+        try await app.run(["tap", "--id", "zoom.reset"])
+        _ = try await app.waitFor("the zoom reset") { state in
+            app.value("zoom.scale", in: state) == "1.00" && app.value("zoom.events", in: state) == "0"
         }
+        let radius = Int(min(surface.width, surface.height) / 6)
+        try await pinchInThenOut(app, options: ["-x", String(Int(surface.x + surface.width / 2)),
+            "-y", String(Int(surface.y + surface.height / 2)), "--radius", String(radius)])
     }
 
     /// The scale lands short of the request (an iPad measured 1.82 for 2), so check direction and range.
-    private func pinchInThenOut(geometry: (UIElement.Frame) -> [String]) async throws {
-        let app = try CorePlaygroundSession()
-        let initial = try await app.open("zoom", readyID: "zoom.surface")
+    private func pinchInThenOut(_ app: CorePlaygroundSession, options: [String]) async throws {
+        let initial = try await app.state()
         try #require(app.value("zoom.scale", in: initial) == "1.00" && app.value("zoom.events", in: initial) == "0")
-        let surface = try app.frame(of: app.element("zoom.surface", in: initial))
-        let options = geometry(surface)
 
         try await app.run(["gesture", "pinch", "--scale", "2"] + options)
         let zoomedIn = try await app.waitFor("one zoom in") { state in
@@ -91,9 +77,10 @@ private struct DrawingCanvas {
         return DrawingCanvas(app: app, frame: try app.frame(of: app.element("drawing.canvas", in: state)))
     }
 
-    /// Draws through canvas-relative points and checks start, end, bounds, contacts, duration and path.
+    /// Draws through canvas-relative points as the launch's stroke `number` and checks start, end,
+    /// bounds, contacts, duration and path.
     func draw(_ relative: [(Double, Double)], close: Bool = false, duration: Double = 1,
-              flags: [String] = [], inBatch: Bool = false) async throws {
+              flags: [String] = [], inBatch: Bool = false, number: Int) async throws {
         let points = relative.map { CGPoint(x: (frame.x + frame.width * $0.0).rounded(),
                                             y: (frame.y + frame.height * $0.1).rounded()) }
         let arguments = points.map { "\(Int($0.x)),\(Int($0.y))" } + (close ? ["--close"] : [])
@@ -105,8 +92,8 @@ private struct DrawingCanvas {
             try await app.run(["draw"] + arguments + flags)
         }
         let elapsed = Date().timeIntervalSince(started)
-        let state = try await app.waitFor("one completed stroke") { state in
-            app.value("drawing.strokeCount", in: state) == "1" && app.value("drawing.active", in: state) == "false"
+        let state = try await app.waitFor("completed stroke \(number)") { state in
+            app.value("drawing.strokeCount", in: state) == String(number) && app.value("drawing.active", in: state) == "false"
         }
         let stroke = close ? points + [points[0]] : points
         let value = { (id: String) in app.value("drawing.last." + id, in: state) ?? "" }

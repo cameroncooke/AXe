@@ -1,7 +1,7 @@
 {
   "PlaygroundCoreTests": 2,
-  "PlaygroundDrawingTests": 5,
-  "PlaygroundZoomTests": 2,
+  "PlaygroundDrawingTests": 1,
+  "PlaygroundZoomTests": 1,
   "PlaygroundSketchTests": 6,
   "PlaygroundGestureConvenienceTests": 8,
   "PlaygroundKeyboardTests": 1,
