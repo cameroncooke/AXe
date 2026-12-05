@@ -81,7 +81,8 @@
     "TestUtilities.swift",
     "PlaygroundDuoSplitViewTests.swift",
     "PlaygroundPadWindowTests.swift",
-    "PlaygroundSharedLaunchSupport.swift"
+    "PlaygroundSharedLaunchSupport.swift",
+    "PlaygroundTapWaitTests.swift"
   ],
   "profiles": {
     "iphone": [
@@ -95,6 +96,7 @@
       "PlaygroundOrdinaryBatchTests",
       "PlaygroundInputHandoverTests",
       "PlaygroundColdInputHandoverTests",
+      "PlaygroundTapWaitTests",
       "PlaygroundAgentTests",
       "PlaygroundAgentSelectorTests",
       "PlaygroundAgentObservationTests",
@@ -410,7 +412,8 @@
         "PlaygroundOrdinaryInputTests",
         "PlaygroundOrdinaryBatchTests",
         "PlaygroundInputHandoverTests",
-        "PlaygroundColdInputHandoverTests"
+        "PlaygroundColdInputHandoverTests",
+        "PlaygroundTapWaitTests"
       ],
       "ipad": [
         "PlaygroundCoreTests",
@@ -607,6 +610,7 @@
     "PlaygroundDuoMotionOptionsTests": "PlaygroundDuoMotionOptionsTests.swift",
     "PlaygroundDuoNavigationTests": "PlaygroundDuoMotionOptionsTests.swift",
     "PlaygroundDuoTapWaitTests": "PlaygroundDuoTapWaitTests.swift",
+    "PlaygroundTapWaitTests": "PlaygroundTapWaitTests.swift",
     "PlaygroundDuoBatchCoverageTests": "PlaygroundDuoBatchCoverageTests.swift",
     "PlaygroundDuoLegacyBatchInterruptionTests": "PlaygroundDuoLegacyBatchInterruptionTests.swift",
     "PlaygroundDuoSameAppFoldTests": "PlaygroundDuoLegacyBatchInterruptionTests.swift",
