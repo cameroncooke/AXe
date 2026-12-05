@@ -593,6 +593,7 @@ class Target:
             if landscape:
                 self.ok('rotate', 'left')  # the Duo's inner screen splits only in landscape
             self.split(first='left')
+            self.sweep('split-left', pid=True, modes=('plain',))
             self.check('split-view swap exchanges the halves', 'split-view', lambda: self.ok('split-view', 'swap'))
             self.both()
             self.sweep('split-right', pid=True)

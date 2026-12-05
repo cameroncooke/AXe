@@ -111,6 +111,9 @@ def check(name, command, passed, timeout=None):
         if ok and after['activeWindowTouches'] == 0:
             break
         time.sleep(.15)
+    if ok and after['activeWindowTouches'] != 0:
+        # The effect arrived but a finger is still down: the input did not finish.
+        ok, error = False, f'{after["activeWindowTouches"]} touch(es) still down after the check'
     results.append(dict(check=name, passed=ok, seconds=seconds, error=error))
     print(('PASS  ' if ok else 'FAIL  ') + f'{name}  ({seconds} s)' + ('' if ok else '   ' + (error or 'app record did not change as expected')),
           flush=True)
