@@ -381,11 +381,11 @@ struct SplitView: PhysicalDeviceCommand {
     /// The command on either kind of target: read the divider, act, and read it again until it shows
     /// what was asked for.
     @MainActor
-    private func run(confirmWithin budget: Duration, state: @MainActor () async throws -> SplitViewState,
+    func run(confirmWithin budget: Duration, state: @MainActor () async throws -> SplitViewState,
                      perform: @MainActor (String) async throws -> Void,
                      send: @MainActor ((CGSize) throws -> SplitViewStroke) async throws -> Void) async throws -> SplitViewState {
         // A device now and then sends no tree for a read; the same read a moment later gets one.
-        let before: SplitViewState
+        var before: SplitViewState
         do {
             before = try await state()
         } catch let failure as CLIOutputFailure where failure.code == "treeUnavailable" {
@@ -404,6 +404,13 @@ struct SplitView: PhysicalDeviceCommand {
             try await send { try stroke(in: $0) }
             return try await state()
         default:
+            // A read can miss the divider just after a change (see below), so before refusing, read
+            // again for a second: on a device, where a read takes two to three seconds, that is one read.
+            let grace = ContinuousClock.now + .seconds(1)
+            while !before.split, ContinuousClock.now < grace {
+                try await Task.sleep(for: .milliseconds(150))
+                if let again = try? await state() { before = again }
+            }
             guard before.split else {
                 throw CLIOutputFailure(code: "splitViewUnavailable",
                     message: "The screen is not split. Start with axe split-view left or right.")

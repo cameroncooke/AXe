@@ -161,6 +161,44 @@ struct SplitViewStrokeTests {
         #expect(try command(["pin"]).isDone(pinned, from: before))
         #expect(try command(["unpin"]).isDone(before, from: pinned))
     }
+
+    /// Reads that return the given states in turn, then the last one for good.
+    @MainActor
+    private final class Reads {
+        private var states: [SplitViewState]
+        private(set) var count = 0
+        init(_ states: [SplitViewState]) { self.states = states }
+        func next() -> SplitViewState {
+            count += 1
+            return states.count > 1 ? states.removeFirst() : states[0]
+        }
+    }
+
+    @Test("A read that misses the divider just after a change does not refuse the next action")
+    @MainActor
+    func missedDividerRead() async throws {
+        let both = SplitViewState(value: "Not Pinned", actions: Self.actions, loneAppOnLeft: true)
+        let pinned = SplitViewState(value: "Pinned", actions: Self.actions, loneAppOnLeft: true)
+        let reads = Reads([.none, both, pinned])
+        var performed: [String] = []
+        let after = try await SplitView.parse(["pin", "--udid", "x"]).run(confirmWithin: .seconds(1),
+            state: { reads.next() }, perform: { performed.append($0) }, send: { _ = try $0(Self.duo) })
+        #expect(after == pinned)
+        #expect(performed == [SplitViewState.pin])
+    }
+
+    @Test("A screen that is not split is still refused, after reading it again for a second")
+    @MainActor
+    func notSplit() async throws {
+        let reads = Reads([.none])
+        await #expect(throws: CLIOutputFailure.self) {
+            try await SplitView.parse(["pin", "--udid", "x"]).run(confirmWithin: .seconds(1),
+                state: { reads.next() }, perform: { _ in Issue.record("Nothing should be performed.") },
+                send: { _ = try $0(Self.duo) })
+        }
+        // One read, then one about every 150 ms for a second.
+        #expect((2...8).contains(reads.count))
+    }
 }
 
 @Suite("Split view on an iPad")
