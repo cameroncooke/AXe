@@ -1,152 +1,135 @@
 import Foundation
 import Testing
 
+/// Every hardware button check in one launch at closed outer0. Each press returns to the same app
+/// process and ends with a fresh physical tap, so the next check starts from the app in front, as a
+/// fresh launch did. The timed selected Siri press is the selected Siri activation's press.
 @Suite("Playground Duo Hardware E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoHardwareTests {
-    @Test("Selected Siri default and timed presses complete and release", arguments: [false, true])
-    func selectedSiri(timed: Bool) async throws {
-        try await hardwareScreen {
+    @Test("Siri, Lock, side-button and Apple Pay presses complete, release and leave the app usable")
+    func hardwareButtons() async throws {
+        try await preparePlaygroundChangingScreen(pose: .closed, rotation: 0) {
             let check = try await HardwareAcceptanceSession()
-            var arguments = ["button", "siri", "--expected-boot", check.controls.catalogue.bootIdentity]
-            if timed { arguments += ["--duration", "0.2"] }
-            let receipt = try await check.selected(arguments)
-            try receipt.requireComplete(kind: "siri", events: 2, controls: check.controls)
-            try await check.returnToSameApp()
-            try await check.controls.freshTap()
-        }
-    }
-
-    @Test("A wrong boot rejects selected Siri before any hardware input")
-    func wrongBootSiri() async throws {
-        try await hardwareScreen {
-            let check = try await HardwareAcceptanceSession()
-            let before = try check.controls.documents.read()
-            let receipt = try await check.selected(["button", "siri", "--expected-boot", "wrong-boot"], allowFailure: true)
-            try #require(receipt.outcome == "failedNoReplay" && receipt.enqueuedEventCount == 0)
-            try #require(receipt.cleanup == "notNeeded" && receipt.quarantine == nil
-                && receipt.error?.contains("Selected siri boot identity differs; no input") == true)
-            let after = try check.controls.documents.read()
-            try #require(before.counts == after.counts && before.text == after.text
-                && before.slider == after.slider && before.switchOn == after.switchOn)
-            try after.requireClear()
-            try await check.controls.freshTap()
-        }
-    }
-
-    @Test("Selected Lock shows the locked screen and changes the backlight state")
-    func selectedLock() async throws {
-        try await hardwareScreen {
-            let check = try await HardwareAcceptanceSession()
-            _ = try await check.waitForBacklight("activeOn")
-            let receipt = try await check.selected(["button", "lock",
-                "--expected-boot", check.controls.catalogue.bootIdentity])
-            try receipt.requireComplete(kind: "lock", events: 2, controls: check.controls)
-            _ = try await check.waitForBacklight("inactiveOn")
-            _ = try await check.waitForLockScreen(.dimmed)
-            try await check.returnToSameApp()
-            try await check.controls.freshTap()
-        }
-    }
-
-    @Test("Selected side-button wakes the display and keeps the real clock visible")
-    func selectedWake() async throws {
-        try await hardwareScreen {
-            let check = try await HardwareAcceptanceSession()
-            let lock = try await check.selected(["button", "side-button", "--duration", "0.2",
-                "--expected-boot", check.controls.catalogue.bootIdentity])
-            try lock.requireComplete(kind: "side-button", events: 2, controls: check.controls)
-            _ = try await check.waitForBacklight("inactiveOn")
-            let locked = try await check.waitForLockScreen(.dimmed)
-            let clockOwner = try #require(locked.pid)
-            let wake = try await check.selected(["button", "side-button", "--duration", "0.2",
-                "--expected-boot", check.controls.catalogue.bootIdentity])
-            try wake.requireComplete(kind: "side-button", events: 2, controls: check.controls)
-            _ = try await check.waitForBacklight("activeOn")
-            _ = try await check.waitForLockScreen(.lit, expectedOwner: clockOwner)
-            try await check.returnToSameApp()
-            try await check.controls.freshTap()
-        }
-    }
-
-    @Test("Apple Pay sends four released hardware events; payment UI is excluded", arguments: [false, true])
-    func applePayDelivery(batch: Bool) async throws {
-        try await hardwareScreen {
-            let check = try await HardwareAcceptanceSession()
-            let receipt: HardwareAcceptanceReceipt
-            if batch {
-                let output = try await check.command(["batch", "--step", "button apple-pay --duration 0.2 --expected-boot "
-                    + check.controls.catalogue.bootIdentity] + check.controls.selection())
-                let line = output.output.split(separator: "\n", omittingEmptySubsequences: false).first ?? ""
-                let step = try JSONDecoder().decode(HardwareBatchReceipt.self, from: Data(line.utf8))
-                try #require(step.index == 1 && step.totalSteps == 1 && step.command == "button" && step.status == "completed")
-                receipt = try #require(step.response)
-            } else {
-                receipt = try await check.selected(["button", "apple-pay", "--expected-boot", check.controls.catalogue.bootIdentity])
+            try await controlsCheck("a wrong boot rejects selected Siri before any hardware input") {
+                let before = try check.controls.documents.read()
+                let receipt = try await check.selected(["button", "siri", "--expected-boot", "wrong-boot"], allowFailure: true)
+                try #require(receipt.outcome == "failedNoReplay" && receipt.enqueuedEventCount == 0)
+                try #require(receipt.cleanup == "notNeeded" && receipt.quarantine == nil
+                    && receipt.error?.contains("Selected siri boot identity differs; no input") == true)
+                let after = try check.controls.documents.read()
+                try #require(before.counts == after.counts && before.text == after.text
+                    && before.slider == after.slider && before.switchOn == after.switchOn)
+                try after.requireClear()
+                try await check.controls.freshTap()
             }
-            try receipt.requireComplete(kind: "apple-pay", events: 4, controls: check.controls)
-            // With no payment UI the double press locks the simulator about 0.6 s after the command
-            // returns. Returning to the app reads the display once, and a read during that change sent
-            // its wake press into it, which stopped the press. Let the lock finish first, as the Lock
-            // check does; a runtime that does not lock here goes on after the waits.
-            _ = try? await check.waitForBacklight("inactiveOn")
-            _ = try? await check.waitForLockScreen(.dimmed)
-            try await check.returnToSameApp()
-            try await check.controls.freshTap()
-        }
-    }
-
-    @Test("Legacy Siri exposes its real window and enabled listening control")
-    func legacySiriActivation() async throws { try await siriActivation(selected: false) }
-
-    @Test("Selected Siri exposes its real window and enabled listening control")
-    func selectedSiriActivation() async throws { try await siriActivation(selected: true) }
-
-    private func siriActivation(selected: Bool) async throws {
-        try await hardwareScreen {
-            let check = try await HardwareAcceptanceSession()
-            let before = try await check.systemTree()
-            let isExistingSiri: (HardwareSystemNode) -> Bool = { node in
-                node.identifier == "siri-interface-window" || check.isSiriState(node)
+            try await controlsCheck("selected Siri with the default duration completes and releases") {
+                let receipt = try await check.selected(["button", "siri", "--expected-boot", check.controls.catalogue.bootIdentity])
+                try receipt.requireComplete(kind: "siri", events: 2, controls: check.controls)
+                try await check.returnToSameApp()
+                try await check.controls.freshTap()
             }
-            var existingSiri: HardwareSystemNode?
-            for root in before {
-                existingSiri = root.find(where: isExistingSiri)
-                if existingSiri != nil { break }
+            try await controlsCheck("selected Siri exposes its real window and enabled listening control") {
+                try await siriActivation(check, selected: true)
             }
-            try #require(existingSiri == nil)
-            if selected {
-                let response = try await check.selected(["button", "siri", "--duration", "0.2",
+            try await controlsCheck("legacy Siri exposes its real window and enabled listening control") {
+                try await siriActivation(check, selected: false)
+            }
+            try await controlsCheck("selected Lock shows the locked screen and changes the backlight state") {
+                _ = try await check.waitForBacklight("activeOn")
+                let receipt = try await check.selected(["button", "lock",
                     "--expected-boot", check.controls.catalogue.bootIdentity])
-                try response.requireComplete(kind: "siri", events: 2, controls: check.controls)
-            } else {
-                _ = try await check.command(["button", "siri", "--input-mode", "legacy", "--duration", "0.2"])
+                try receipt.requireComplete(kind: "lock", events: 2, controls: check.controls)
+                _ = try await check.waitForBacklight("inactiveOn")
+                _ = try await check.waitForLockScreen(.dimmed)
+                try await check.returnToSameApp()
+                try await check.controls.freshTap()
             }
-            let deadline = ProcessInfo.processInfo.systemUptime + 10
-            var found = false
-            while ProcessInfo.processInfo.systemUptime < deadline {
-                let roots = try await check.systemTree(timeout: deadline - ProcessInfo.processInfo.systemUptime)
-                if ProcessInfo.processInfo.systemUptime < deadline,
-                   let window = try check.systemWindow("siri-interface-window", in: roots),
-                   let owner = window.pid, owner != check.controls.pid {
-                    let isCurrentSiriState: (HardwareSystemNode) -> Bool = { node in
-                        check.isSiriState(node) && node.pid == owner
-                    }
-                    let listening = window.find(where: isCurrentSiriState)
-                    if listening != nil {
-                        found = true
-                        break
-                    }
+            try await controlsCheck("selected side-button locks, then wakes the display with the real clock visible") {
+                let lock = try await check.selected(["button", "side-button", "--duration", "0.2",
+                    "--expected-boot", check.controls.catalogue.bootIdentity])
+                try lock.requireComplete(kind: "side-button", events: 2, controls: check.controls)
+                _ = try await check.waitForBacklight("inactiveOn")
+                let locked = try await check.waitForLockScreen(.dimmed)
+                let clockOwner = try #require(locked.pid)
+                let wake = try await check.selected(["button", "side-button", "--duration", "0.2",
+                    "--expected-boot", check.controls.catalogue.bootIdentity])
+                try wake.requireComplete(kind: "side-button", events: 2, controls: check.controls)
+                _ = try await check.waitForBacklight("activeOn")
+                _ = try await check.waitForLockScreen(.lit, expectedOwner: clockOwner)
+                try await check.returnToSameApp()
+                try await check.controls.freshTap()
+            }
+            for batch in [false, true] {
+                try await controlsCheck("Apple Pay sends four released hardware events" + (batch ? " from a batch" : "")) {
+                    try await applePay(check, batch: batch)
                 }
-                try await check.pause(until: deadline)
             }
-            try #require(found, "The accepted Siri input did not expose its real window and enabled listening control.")
-            try await check.returnToSameApp()
-            try await check.controls.freshTap()
         }
     }
 
-    private func hardwareScreen(check: () async throws -> Void) async throws {
-        try await preparePlaygroundChangingScreen(pose: .closed, rotation: 0, check: check)
+    private func applePay(_ check: HardwareAcceptanceSession, batch: Bool) async throws {
+        let receipt: HardwareAcceptanceReceipt
+        if batch {
+            let output = try await check.command(["batch", "--step", "button apple-pay --duration 0.2 --expected-boot "
+                + check.controls.catalogue.bootIdentity] + check.controls.selection())
+            let line = output.output.split(separator: "\n", omittingEmptySubsequences: false).first ?? ""
+            let step = try JSONDecoder().decode(HardwareBatchReceipt.self, from: Data(line.utf8))
+            try #require(step.index == 1 && step.totalSteps == 1 && step.command == "button" && step.status == "completed")
+            receipt = try #require(step.response)
+        } else {
+            receipt = try await check.selected(["button", "apple-pay", "--expected-boot", check.controls.catalogue.bootIdentity])
+        }
+        try receipt.requireComplete(kind: "apple-pay", events: 4, controls: check.controls)
+        // With no payment UI the double press locks the simulator about 0.6 s after the command
+        // returns. Returning to the app reads the display once, and a read during that change sent
+        // its wake press into it, which stopped the press. So let a lock that starts finish first, as
+        // the Lock check does; a runtime that has not locked within 4 s goes straight on.
+        if try await check.pollBacklight("inactiveOn", seconds: 4) != nil {
+            _ = try await check.waitForLockScreen(.dimmed)
+        }
+        try await check.returnToSameApp()
+        try await check.controls.freshTap()
+    }
+
+    private func siriActivation(_ check: HardwareAcceptanceSession, selected: Bool) async throws {
+        let before = try await check.systemTree()
+        let isExistingSiri: (HardwareSystemNode) -> Bool = { node in
+            node.identifier == "siri-interface-window" || check.isSiriState(node)
+        }
+        var existingSiri: HardwareSystemNode?
+        for root in before {
+            existingSiri = root.find(where: isExistingSiri)
+            if existingSiri != nil { break }
+        }
+        try #require(existingSiri == nil)
+        if selected {
+            let response = try await check.selected(["button", "siri", "--duration", "0.2",
+                "--expected-boot", check.controls.catalogue.bootIdentity])
+            try response.requireComplete(kind: "siri", events: 2, controls: check.controls)
+        } else {
+            _ = try await check.command(["button", "siri", "--input-mode", "legacy", "--duration", "0.2"])
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        var found = false
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            let roots = try await check.systemTree(timeout: deadline - ProcessInfo.processInfo.systemUptime)
+            if ProcessInfo.processInfo.systemUptime < deadline,
+               let window = try check.systemWindow("siri-interface-window", in: roots),
+               let owner = window.pid, owner != check.controls.pid {
+                let isCurrentSiriState: (HardwareSystemNode) -> Bool = { node in
+                    check.isSiriState(node) && node.pid == owner
+                }
+                let listening = window.find(where: isCurrentSiriState)
+                if listening != nil {
+                    found = true
+                    break
+                }
+            }
+            try await check.pause(until: deadline)
+        }
+        try #require(found, "The accepted Siri input did not expose its real window and enabled listening control.")
+        try await check.returnToSameApp()
+        try await check.controls.freshTap()
     }
 }
 
@@ -245,7 +228,13 @@ struct HardwareAcceptanceSession {
     }
 
     func waitForBacklight(_ expected: String) async throws -> HardwarePowerCatalogue {
-        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        if let value = try await pollBacklight(expected, seconds: 10) { return value }
+        throw TestError.unexpectedState("The display backlight did not become " + expected + ".")
+    }
+
+    /// The display once its backlight reaches `expected`, or nil when it has not within `seconds`.
+    func pollBacklight(_ expected: String, seconds: TimeInterval) async throws -> HardwarePowerCatalogue? {
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
         while ProcessInfo.processInfo.systemUptime < deadline {
             let result = try await command(["displays", "--verbose"],
                 timeout: deadline - ProcessInfo.processInfo.systemUptime, allowChangedDisplayRead: true)
@@ -258,7 +247,7 @@ struct HardwareAcceptanceSession {
             }
             try await pause(until: deadline)
         }
-        throw TestError.unexpectedState("The display backlight did not become " + expected + ".")
+        return nil
     }
 
     /// What a read of the lock screen must hold. iOS 27.3 leaves the date view out of the tree while
