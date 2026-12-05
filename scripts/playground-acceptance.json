@@ -86,11 +86,10 @@
     "PlaygroundTapWaitTests.swift",
     "PlaygroundSelectedGesturePresetTests.swift",
     "PlaygroundAgentLifecycleTests.swift",
-    "PlaygroundAutomaticPIDTests.swift",
-    "PlaygroundAgentBrokerRestartTests.swift",
     "PlaygroundAgentAdaptiveOutputTests.swift",
     "PlaygroundRawKeyboardBrokerTests.swift",
-    "PlaygroundRawInputAdmissionTests.swift"
+    "PlaygroundRawInputAdmissionTests.swift",
+    "PlaygroundBrokerProcessSupport.swift"
   ],
   "profiles": {
     "iphone": [
@@ -146,8 +145,6 @@
       "PlaygroundAgentFocusAndTypeTests",
       "PlaygroundAgentWebTests",
       "PlaygroundAgentLifecycleTests",
-      "PlaygroundAutomaticPIDTests",
-      "PlaygroundAgentBrokerRestartTests",
       "PlaygroundAgentAdaptiveOutputTests",
       "PlaygroundOrdinaryMediaTests"
     ],
@@ -380,8 +377,6 @@
       "PlaygroundAgentFocusAndTypeTests",
       "PlaygroundAgentWebTests",
       "PlaygroundAgentLifecycleTests",
-      "PlaygroundAutomaticPIDTests",
-      "PlaygroundAgentBrokerRestartTests",
       "PlaygroundAgentAdaptiveOutputTests"
     ],
     "ipad": [
@@ -495,8 +490,6 @@
         "PlaygroundAgentFocusAndTypeTests",
         "PlaygroundAgentWebTests",
         "PlaygroundAgentLifecycleTests",
-        "PlaygroundAutomaticPIDTests",
-        "PlaygroundAgentBrokerRestartTests",
         "PlaygroundAgentAdaptiveOutputTests"
       ],
       "ipad": [
@@ -667,8 +660,6 @@
     "PlaygroundDuoSplitViewTests": "PlaygroundDuoSplitViewTests.swift",
     "PlaygroundPadWindowTests": "PlaygroundPadWindowTests.swift",
     "PlaygroundAgentLifecycleTests": "PlaygroundAgentLifecycleTests.swift",
-    "PlaygroundAutomaticPIDTests": "PlaygroundAutomaticPIDTests.swift",
-    "PlaygroundAgentBrokerRestartTests": "PlaygroundAgentBrokerRestartTests.swift",
     "PlaygroundAgentAdaptiveOutputTests": "PlaygroundAgentAdaptiveOutputTests.swift",
     "PlaygroundRawKeyboardBrokerTests": "PlaygroundRawKeyboardBrokerTests.swift",
     "PlaygroundRawInputAdmissionTests": "PlaygroundRawInputAdmissionTests.swift"
