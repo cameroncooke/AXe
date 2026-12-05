@@ -367,7 +367,14 @@ private struct AgentLayoutInterruption {
         try #require(batch.totalSteps == 8 && batch.completedSteps > 0 && batch.completedSteps < 8
             && batch.stoppedAt != nil && !batch.replayed && !batch.rolledBack)
         let actual = try session.document.read()
-        try #require(actual.count("tap") == batch.completedSteps && actual.activeWindowTouches == 0)
+        // A stopped tap whose touch-down was sent ends with AXe's release at the same point. If that
+        // release lands before the fold reaches the app, the app counts the tap, so it may count one more
+        // tap than the completed steps. The reply says so: it was started, not repeated.
+        let stopped = batch.steps.last { $0.status == "failed" }
+        let started = (stopped?.receipt?.enqueuedEventCount ?? 0) > 0
+        let taps = actual.count("tap")
+        try #require((taps == batch.completedSteps || (started && taps == batch.completedSteps + 1))
+            && actual.activeWindowTouches == 0)
     }
 }
 
@@ -389,6 +396,12 @@ private struct AgentInterruptedBatchEnvelope: Decodable {
         let stoppedAt: Int?
         let replayed: Bool
         let rolledBack: Bool
+        let steps: [Step]
+    }
+    struct Step: Decodable {
+        struct Receipt: Decodable { let enqueuedEventCount: Int }
+        let status: String
+        let receipt: Receipt?
     }
     let data: Payload
     static func decode(_ output: String) throws -> Self {
