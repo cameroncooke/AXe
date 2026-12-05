@@ -1,13 +1,13 @@
 import Foundation
 import Testing
 
-/// Selected default horizontal presets on the reference iPhone. The Duo ran this on its inner landscape
-/// screen; the preset is centred on whatever screen is active, so the geometry check is the same here.
+/// Selected default horizontal presets, centred on the active screen: on the reference iPhone, and on the
+/// Duo's inner screen at 90 degrees, where the preset's centre and direction are in a rotated frame.
 @Suite("Playground Default Horizontal Presets", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundHorizontalPresetTests {
     @Test("Default horizontal presets traverse200points in each direction")
     func defaultHorizontal() async throws {
-        let app = try await prepareControls()
+        let app = try await prepareControls(.inner90)
         let frame = try await app.frame("feature.pad")
         let screen = try controlsLogicalSize(app.catalogue.activePanel)
         let x = screen.width / 2
@@ -26,19 +26,20 @@ struct PlaygroundHorizontalPresetTests {
     }
 }
 
-/// Selected back navigation from the Controls page on the reference iPhone. Each check leaves the page,
-/// so each opens its own.
+/// Selected back navigation from the Controls page: on the reference iPhone, and on the Duo at the
+/// positions it ran at, where the left edge of the interface is a different native edge once the inner
+/// screen is turned. Each check leaves the page, so each opens its own.
 @Suite("Playground Edge Navigation", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundNavigationTests {
     @Test("Default edge gesture returns from the visible controls page")
-    func defaultEdge() async throws { try await navigate(explicitPath: false, inset: nil) }
+    func defaultEdge() async throws { try await navigate(position: .outer0, explicitPath: false, inset: nil) }
     @Test("Explicit edge inset returns from the visible controls page")
-    func edgeInset() async throws { try await navigate(explicitPath: false, inset: 1) }
+    func edgeInset() async throws { try await navigate(position: .inner90, explicitPath: false, inset: 1) }
     @Test("Explicit x1 path returns from the visible controls page")
-    func coordinatePath() async throws { try await navigate(explicitPath: true, inset: nil) }
+    func coordinatePath() async throws { try await navigate(position: .inner90, explicitPath: true, inset: nil) }
 
-    private func navigate(explicitPath: Bool, inset: Int?) async throws {
-        let app = try await prepareControls()
+    private func navigate(position: DuoPosition, explicitPath: Bool, inset: Int?) async throws {
+        let app = try await prepareControls(position)
         let arguments: [String]
         if explicitPath {
             let screen = try controlsLogicalSize(app.catalogue.activePanel)

@@ -208,7 +208,9 @@
       "PlaygroundDuoTests",
       "PlaygroundDuoInterruptionTests",
       "PlaygroundDuoHingeWindowTests",
-      "PlaygroundDuoAgentFocusAndTypeTests"
+      "PlaygroundDuoAgentFocusAndTypeTests",
+      "PlaygroundHorizontalPresetTests",
+      "PlaygroundNavigationTests"
     ]
   },
   "runLast": [
@@ -452,7 +454,9 @@
         "PlaygroundDuoLegacyBatchInterruptionTests",
         "PlaygroundDuoSameAppFoldTests",
         "PlaygroundDuoSplitViewTests",
-        "PlaygroundDuoManualBoundaryTests"
+        "PlaygroundDuoManualBoundaryTests",
+        "PlaygroundHorizontalPresetTests",
+        "PlaygroundNavigationTests"
       ]
     },
     "agent-controls": {
