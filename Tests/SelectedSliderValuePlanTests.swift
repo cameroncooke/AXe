@@ -52,4 +52,9 @@ struct SelectedSliderValuePlanTests {
         #expect(SliderValuePathPlan.budgetSeconds(runtimeMajorVersion: 26) == 25)
         #expect(SliderValuePathPlan.budgetSeconds(runtimeMajorVersion: 27) == 15)
     }
+
+    @Test func releasedVerificationOutlastsOneStalledRead() {
+        // One read just after UP stalled for the whole of the old two-second window.
+        #expect(SliderValuePathPlan.releasedVerificationSeconds > 2 + SliderValuePathPlan.minimumSettleSeconds)
+    }
 }

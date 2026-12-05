@@ -56,13 +56,22 @@ enum SliderValuePathPlan {
     }
     /// The whole operation's time. A runtime before iOS 27 has no DTUHID, and its reads and Indigo input
     /// are slower: 40 to 90 on an iPhone 17 Pro took 14.6 s on Xcode 26.5 against 10.2 s on Xcode 27,
-    /// and about one long move in five ran out of the 15 s (3 December 2026).
+    /// and about one long move in five ran out of the 15 s (3 December 2026). Raising iOS 27 to 25 s
+    /// when four busy simulators made long moves run out did not help (5 December 2026): the finger
+    /// stays down for the whole budget, and the longer holds still met interrupted, uncertain releases.
     static func budgetSeconds(runtimeMajorVersion: Int) -> Double {
         runtimeMajorVersion < 27 ? 25 : 15
     }
 
     /// One MOVE to an adjacent pixel and one back before UP.
     static let releaseMoves = 2
+
+    /// The read-only check after UP: the value must hold for `minimumSettleSeconds`, then one final
+    /// read agrees. A single accessibility read can stall for two seconds when several simulators
+    /// are busy (5 December 2026: one read just after UP took 2.0 s on two simulators at once while
+    /// the held reads before it took 20 to 116 ms), so this window is wider than one stall. A fast
+    /// read still returns at once; the input has already ended.
+    static let releasedVerificationSeconds = 6.0
 
     static func canBegin(remainingSeconds: Double, releaseReserveSeconds: Double) -> Bool {
         let pacingSeconds = Double(steps - 1) * Double(pauseNanoseconds) / 1_000_000_000
@@ -394,7 +403,7 @@ final class SelectedSliderValueOperation {
             throw SliderValueFailure.rejected("Slider contact did not end and drain")
         }
         // Input has ended. One fixed deadline now covers read-only verification.
-        let verificationDeadline = ProcessInfo.processInfo.systemUptime + 2
+        let verificationDeadline = ProcessInfo.processInfo.systemUptime + SliderValuePathPlan.releasedVerificationSeconds
         let (stable, final) = try await PhaseTimer.measure("slider.verify") {
             let stable = try await settledValue(initial: initial, released: true, deadline: verificationDeadline)
             return (stable, try await readNative(reader, phase: "final", deadline: verificationDeadline, final: true))
@@ -582,7 +591,8 @@ final class SelectedSliderValueOperation {
         deadline: Double, target: (value: Double, tolerance: Double)? = nil) async throws -> FBSimulatorSliderCapabilities {
         guard let backend, let session else { throw SliderValueFailure.rejected("Slider feedback ownership is unavailable") }
         let readDeadline = released ? deadline : deadline - releaseReserveSeconds
-        var until = min(readDeadline, ProcessInfo.processInfo.systemUptime + 2)
+        var until = min(readDeadline, ProcessInfo.processInfo.systemUptime
+            + (released ? SliderValuePathPlan.releasedVerificationSeconds : 2))
         var previous: Double?
         var stableSince = 0.0
         var fullAdmissionNext = false
@@ -643,7 +653,7 @@ final class SelectedSliderValueOperation {
             try await Task.sleep(nanoseconds: 25_000_000)
         }
         throw SliderValueFailure.rejected(released
-            ? "Native Slider value did not settle within two seconds"
+            ? "Native Slider value did not settle within \(Int(SliderValuePathPlan.releasedVerificationSeconds)) seconds of release"
             : "Slider value settling or fresh screen admission did not finish within its read limits")
     }
 
