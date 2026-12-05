@@ -238,11 +238,11 @@ class Target:
             time.sleep(.5)
         raise Fail('the Playground did not show its Duo Controls page')
 
-    def sweep(self, layout, pid=False):
+    def sweep(self, layout, pid=False, modes=('plain', 'agent')):
         """The input sweep, plain then agent mode: tap, touch, gestures, swipe, drag, draw, slider, switches,
         scrolling, type, key, key-sequence, key-combo, batch --agent and describe-ui --agent."""
         self.stage = layout
-        for mode in ('plain', 'agent'):
+        for mode in modes:
             started = time.time()
             report, error = self.sweep_once(mode, f'{self.name}-{layout}', pid)
             if not report:
@@ -544,6 +544,7 @@ class Target:
         self.readers()
         self.media()
         self.check('device-port prints the line that finds the port', 'device-port', lambda: self.ok('device-port'))
+        self.device_split_stage()
         self.home()
 
     def portrait(self):
@@ -604,7 +605,10 @@ class Target:
     def split(self, first):
         def arrange():
             self.ok('split-view', first)
-            must(['xcrun', 'simctl', 'launch', self.udid, 'com.apple.Preferences'])
+            if self.device:
+                must(['xcrun', 'devicectl', 'device', 'process', 'launch', '--device', self.udid, 'com.apple.Preferences'], 90)
+            else:
+                must(['xcrun', 'simctl', 'launch', self.udid, 'com.apple.Preferences'])
             time.sleep(2)
             if 'home screen' in self.ok('split-view', 'status'):
                 self.ok('split-view', 'right' if first == 'left' else 'left')
@@ -612,6 +616,49 @@ class Target:
             if not self.result('split-view', 'status').get('split'):
                 raise Fail('split-view status does not report a split')
         self.check(f'split-view {first} puts two apps side by side', 'split-view', arrange)
+
+    def device_split_stage(self):
+        """Split view on a physical iPhone Duo, which is app layout and not a setting: the Playground and
+        Settings side by side, the sweep in the right half (both modes) and the left half (plain), then the
+        Playground on the whole screen again. It needs the inner screen in landscape. A folded phone is
+        skipped, since nothing here can open it; a phone held upright is turned and turned back."""
+        screen = self.result('displays')['activeScreen']
+        if screen.get('role') != 'inner':
+            self.say('split view skipped: the inner screen is not in use')
+            return
+        self.stage = 'split'
+        upright = screen.get('orientation') == 'portrait'
+        try:
+            if upright:
+                self.ok('rotate', 'left')
+            self.launch()
+            self.split(first='left')
+            self.check('split-view swap exchanges the halves', 'split-view', lambda: self.swapped('right'))
+            self.sweep('split-right', pid=True)
+            self.check('split-view swap brings the Playground back to the left', 'split-view', lambda: self.swapped('left'))
+            self.sweep('split-left', pid=True, modes=('plain',))
+        finally:
+            self.unsplit()
+            if upright:
+                run([self.axe_path, 'rotate', 'right', '--udid', self.udid])
+
+    def swapped(self, side):
+        self.ok('split-view', 'swap')
+        status = self.result('split-view', 'status')
+        if status.get(side) != 'AxePlayground' or not status.get('left') or not status.get('right'):
+            raise Fail(f'after the swap: {json.dumps(status)}')
+
+    def unsplit(self):
+        """The Playground on the whole screen, from whichever half it is in."""
+        done = run([self.axe_path, '--output', 'json', 'split-view', 'status', '--udid', self.udid], 60)
+        try:
+            status = json.loads(done.stdout)['data']
+            status = status.get('result', status)
+        except (ValueError, KeyError):
+            return
+        if status.get('split'):
+            side = 'right' if status.get('right') == 'AxePlayground' else 'left'
+            run([self.axe_path, 'split-view', 'full', side, '--udid', self.udid], 60)
 
 
 # MARK: Builds
