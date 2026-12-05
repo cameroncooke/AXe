@@ -40,10 +40,41 @@ final class ControlsTouchObserver: UIGestureRecognizer {
 
     private func record(_ touch: UITouch, phase: String, contactID: Int? = nil) {
         guard let identity = contactID ?? contacts[ObjectIdentifier(touch)] else { return }
-        let point = touch.location(in: view?.window)
+        let window = view?.window
+        let point = touch.location(in: window)
+        let screen = ControlsScreenSpace.point(point, in: window)
         let hit = touch.view.map { $0.accessibilityIdentifier ?? String(describing: type(of: $0)) } ?? "(none)"
         onContact?(ControlsContact(contactID: identity, phase: phase, x: Double(point.x), y: Double(point.y),
+            screenX: Double(screen.x), screenY: Double(screen.y),
             timestamp: touch.timestamp, activeTouches: contacts.count, hitView: hit))
+    }
+}
+
+/// Window points in the screen's coordinates, as AXe and the accessibility tree give them: in split view the
+/// window does not start at the screen's origin. On the iPhone Duo's inner screen in landscape left, UIKit's
+/// conversion to `UIScreen.coordinateSpace` leaves the right half's window at the screen's origin (iOS 27.3
+/// simulator), while the conversion to the fixed portrait space keeps its place. So points go through the
+/// fixed space and are then turned to the scene's interface orientation.
+enum ControlsScreenSpace {
+    static func point(_ point: CGPoint, in window: UIWindow?) -> CGPoint {
+        guard let window, let scene = window.windowScene else { return point }
+        let fixedSpace = scene.screen.fixedCoordinateSpace
+        let fixed = window.convert(point, to: fixedSpace)
+        let width = fixedSpace.bounds.width, height = fixedSpace.bounds.height
+        switch scene.effectiveGeometry.interfaceOrientation {
+        case .portraitUpsideDown: return CGPoint(x: width - fixed.x, y: height - fixed.y)
+        case .landscapeLeft: return CGPoint(x: height - fixed.y, y: fixed.x)
+        case .landscapeRight: return CGPoint(x: fixed.y, y: width - fixed.x)
+        default: return fixed
+        }
+    }
+
+    static func rect(_ rect: CGRect, of view: UIView) -> CGRect {
+        let window = view.window
+        let first = point(view.convert(rect.origin, to: window), in: window)
+        let second = point(view.convert(CGPoint(x: rect.maxX, y: rect.maxY), to: window), in: window)
+        return CGRect(x: min(first.x, second.x), y: min(first.y, second.y),
+                      width: abs(second.x - first.x), height: abs(second.y - first.y))
     }
 }
 

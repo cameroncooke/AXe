@@ -44,13 +44,19 @@ struct ControlsState: Encodable {
     let recognizerTrace: [ControlsRecognizerEvent]
     let frames: [ControlsFrame]
     let geometry: [String: ControlsRect]
+    /// `geometry` in the screen's coordinates: in split view the window does not start at the screen's origin.
+    let screenGeometry: [String: ControlsRect]
 }
 
 struct ControlsContact: Codable {
     let contactID: Int
     let phase: String
+    /// The point in the window's coordinates.
     let x: Double
     let y: Double
+    /// The same point in the screen's coordinates.
+    let screenX: Double
+    let screenY: Double
     let timestamp: TimeInterval
     let activeTouches: Int
     let hitView: String

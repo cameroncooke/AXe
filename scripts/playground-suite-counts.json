@@ -75,5 +75,6 @@
   "PlaygroundAgentWebTests": 2,
   "PlaygroundDuoSplitViewTests": 8,
   "PlaygroundPadWindowTests": 2,
-  "PlaygroundDuoLayoutTests": 7
+  "PlaygroundDuoLayoutTests": 7,
+  "PlaygroundDuoSplitLayoutTests": 4
 }

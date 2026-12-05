@@ -23,6 +23,44 @@ struct PlaygroundDuoLayoutTests {
     }
 }
 
+/// Split view as layouts: the inner screen in landscape at 90 and 270 degrees, the Controls page in one
+/// half and Settings in the other. Each case runs the plain and selected coordinate input, one pair gesture
+/// and the agent checks on the page, judged by the page's screen copy of each contact and of its geometry,
+/// so each point proves where it landed in that half. Every case ends with the Playground on the whole screen
+/// and Settings closed. A suite of its own: with the seven positions one suite would near the matrix's 900 s
+/// limit for a suite.
+@Suite("Playground Duo Split Layouts", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
+struct PlaygroundDuoSplitLayoutTests {
+    @Test("Every input lands where intended in one half of the split inner screen", arguments: DuoSplitLayout.allCases)
+    func split(_ layout: DuoSplitLayout) async throws {
+        try await withDuoPlaygroundScreen(pose: layout.position.pose, rotation: layout.position.rotation) {
+            let app = try await DuoLayoutPage.openControls()
+            let split = try SplitViewSession()
+            try await split.leaveSplitView()
+            let entered = try await split.splitView([layout.side])
+            try #require(layout.side == "left" ? entered.left == SplitViewSession.playground : entered.right == SplitViewSession.playground)
+            var failure: (any Error)?
+            do {
+                try await split.launch("com.apple.Preferences")
+                let roots = try await split.bothApplications()
+                try #require(Set(roots.compactMap(\.label)) == [SplitViewSession.playground, SplitViewSession.settings])
+                let page = try DuoLayoutPage(app: app, position: layout.position, screenCoordinates: true, name: layout.rawValue)
+                try await page.runSplitChecks(side: layout.side)
+            } catch { failure = error }
+            let after = try await split.splitView(["full", layout.side])
+            try #require(!after.split)
+            _ = try await CommandRunner.run("xcrun simctl terminate \(app.app.udid) com.apple.Preferences", allowFailure: true, timeout: 30)
+            if let failure { throw failure }
+        }
+    }
+}
+
+enum DuoSplitLayout: String, CaseIterable {
+    case inner90Left, inner90Right, inner270Left, inner270Right
+    var position: DuoPosition { rawValue.hasPrefix("inner90") ? .inner90 : .inner270 }
+    var side: String { rawValue.hasSuffix("Left") ? "left" : "right" }
+}
+
 /// The two-contact gesture points. Other suites use this type as well.
 struct PlaygroundPairPoint { let x: Double; let y: Double }
 
@@ -40,31 +78,46 @@ struct DuoLayoutPage {
     let app: PlaygroundControlsSession
     let position: DuoPosition
     let documents: DuoLayoutDocuments
+    /// The layout's name in the log.
+    let name: String
 
     /// The whole screen: the window starts at the screen's origin, so the page's own window points are checked.
     init(position: DuoPosition) async throws {
-        let app = try await PlaygroundControlsSession()
-        try self.init(app: app, position: position, screenCoordinates: false)
+        let app = try await Self.openControls()
+        try self.init(app: app, position: position, screenCoordinates: false, name: position.rawValue)
     }
 
-    init(app: PlaygroundControlsSession, position: DuoPosition, screenCoordinates: Bool) throws {
+    /// The first `simctl launch` after the matrix's fresh boot sometimes returns no process ("did not return a
+    /// process handle nor launch error"; both baseline runs of PlaygroundDuoCoreTests and one split run on
+    /// 5 Dec). No app started and no input was sent, so the launch is made once more.
+    static func openControls() async throws -> PlaygroundControlsSession {
+        do {
+            return try await PlaygroundControlsSession()
+        } catch where String(describing: error).contains("did not return a process handle") {
+            print("Duo layout: the Playground launch returned no process; launching it once more. \(error)")
+            return try await PlaygroundControlsSession()
+        }
+    }
+
+    init(app: PlaygroundControlsSession, position: DuoPosition, screenCoordinates: Bool, name: String) throws {
         self.app = app
         self.position = position
+        self.name = name
         documents = try DuoLayoutDocuments(reader: app.documents, screenCoordinates: screenCoordinates)
     }
 
-    func step(_ name: String, _ body: () async throws -> Void) async throws {
+    func step(_ check: String, _ body: () async throws -> Void) async throws {
         let started = ProcessInfo.processInfo.systemUptime
         do {
             try await body()
         } catch {
             let seconds = String(format: "%.1f", ProcessInfo.processInfo.systemUptime - started)
-            print("Duo layout \(position.rawValue): \(name) FAILED after \(seconds) s: \(error)")
-            try? app.preserveState("failed-" + name.replacingOccurrences(of: " ", with: "-"))
+            print("Duo layout \(name): \(check) FAILED after \(seconds) s: \(error)")
+            try? app.preserveState("failed-" + name + "-" + check.replacingOccurrences(of: " ", with: "-"))
             throw error
         }
         let seconds = String(format: "%.1f", ProcessInfo.processInfo.systemUptime - started)
-        print("Duo layout \(position.rawValue): \(name) passed in \(seconds) s")
+        print("Duo layout \(name): \(check) passed in \(seconds) s")
     }
 
     func runPositionChecks() async throws {
@@ -112,6 +165,60 @@ struct DuoLayoutPage {
         if Self.canvasPositions.contains(position) {
             try await step("canvas in four directions") { try await fourWayCanvas() }
         }
+        try documents.read().requireClear()
+    }
+
+    /// The checks of one half of split view. `documents` reads the page's screen copies here.
+    func runSplitChecks(side: String) async throws {
+        var measured: DuoContext?
+        try await step("agent capture names the Playground") { measured = try await agentCapture().context }
+        let context = try #require(measured)
+        // Both apps' tree roots span the screen; the bar between the halves is at the landscape screen's middle.
+        let middle = context.logicalWidth / 2
+        let half = side == "left" ? (from: 0.0, to: middle) : (from: middle, to: context.logicalWidth)
+        // A contact makes the page publish its geometry with the window in its final place.
+        try await showSection("feature.showPad")
+        try await step("the page's screen geometry is where the tree shows it, in its half") {
+            let record = try documents.read()
+            for identifier in ["feature.tap", "feature.pad"] {
+                let recorded = try #require(record.geometry[identifier])
+                let tree = try await app.frame(identifier)
+                try #require(abs(recorded.x - tree.x) <= 1 && abs(recorded.y - tree.y) <= 1
+                    && abs(recorded.width - tree.width) <= 1 && abs(recorded.height - tree.height) <= 1,
+                    "\(identifier): recorded \(recorded), tree \(tree)")
+                try #require(recorded.x >= half.from && recorded.x + recorded.width <= half.to,
+                    "\(identifier) at \(recorded) is not in the \(side) half \(half)")
+            }
+        }
+        try await step("raw coordinate tap") {
+            try await rawTap()
+            // The page's own window point is offset from the screen point by the window's place: nothing in the
+            // left half, the bar and more in the right half, and the same offset as the page's own geometry.
+            let window = try app.documents.read(), screen = try documents.read()
+            let windowEnd = try #require(window.windowTouchTrace.last), screenEnd = try #require(screen.windowTouchTrace.last)
+            try #require(windowEnd.contactID == screenEnd.contactID)
+            let offset = screenEnd.x - windowEnd.x
+            let windowTap = try #require(window.geometry["feature.tap"]), screenTap = try #require(screen.geometry["feature.tap"])
+            try #require(abs(offset - (screenTap.x - windowTap.x)) <= 0.5 && abs(screenEnd.y - windowEnd.y) <= 0.5)
+            try #require(side == "left" ? abs(offset) <= 0.5 : offset >= middle - 0.5,
+                "window \(windowEnd.x),\(windowEnd.y), screen \(screenEnd.x),\(screenEnd.y), middle \(middle)")
+        }
+        try await step("selected pad padTap") { try await selectedPadAction(.tap) }
+        for verb in ["swipe", "drag"] {
+            for selected in [false, true] {
+                try await step("\(selected ? "selected" : "plain") \(verb)") { try await motion(verb, selected: selected) }
+            }
+        }
+        try await step("selected pinch") { try await pair(.pinch) }
+        try await step("agent tap by ref") { try await agentTap() }
+        try await step("agent hold by ref") { try await agentHold() }
+        try await step("agent pinch by ref") { try await agentPinch() }
+        try await reset()
+        try await step("agent type --focus by ref") { try await agentFocusAndType() }
+        try await reset()
+        try await step("agent drag by ref on the list") { try await agentDrag() }
+        try await reset()
+        try await step("agent swipe by ref on the page") { try await agentSwipe() }
         try documents.read().requireClear()
     }
 }

@@ -372,8 +372,12 @@ final class ControlsController: UIViewController, UIGestureRecognizerDelegate, U
             + "List \(Int(listScroll.contentOffset.y)), page \(Int(mainScroll.contentOffset.y)), canvas \(Int(canvas.contentOffset.x)),\(Int(canvas.contentOffset.y))\n"
             + "Text: \(field.text ?? "")\n\(event); log Documents/state.json"
         var geometry: [String: ControlsRect] = [:]
+        var screenGeometry: [String: ControlsRect] = [:]
         let frames = frameViews.map { item in
-            if let identifier = item.accessibilityIdentifier { geometry[identifier] = ControlsRect(item.convert(item.bounds, to: view.window)) }
+            if let identifier = item.accessibilityIdentifier {
+                geometry[identifier] = ControlsRect(item.convert(item.bounds, to: view.window))
+                screenGeometry[identifier] = ControlsRect(ControlsScreenSpace.rect(item.bounds, of: item))
+            }
             return ControlsFrame(className: String(describing: type(of: item)), id: item.accessibilityIdentifier ?? "",
                 frame: NSCoder.string(for: item.frame), bounds: NSCoder.string(for: item.bounds), hidden: item.isHidden,
                 alpha: Double(item.alpha), inWindow: item.window != nil, subviewCount: item.subviews.count, ambiguous: item.hasAmbiguousLayout)
@@ -389,7 +393,8 @@ final class ControlsController: UIViewController, UIGestureRecognizerDelegate, U
             interfaceOrientation: view.window?.windowScene?.interfaceOrientation.rawValue ?? 0,
             windowTraceDropped: droppedContacts, activeWindowTouches: observer.activeCount,
             windowFirstX: Double(firstPoint.x), windowFirstY: Double(firstPoint.y), windowLastX: Double(lastPoint.x), windowLastY: Double(lastPoint.y),
-            windowTouchTrace: contacts, recognizerTraceDropped: droppedRecognizers, recognizerTrace: recognizers, frames: frames, geometry: geometry)
+            windowTouchTrace: contacts, recognizerTraceDropped: droppedRecognizers, recognizerTrace: recognizers, frames: frames, geometry: geometry,
+            screenGeometry: screenGeometry)
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

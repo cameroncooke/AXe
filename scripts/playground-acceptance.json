@@ -158,6 +158,7 @@
     ],
     "duo": [
       "PlaygroundDuoLayoutTests",
+      "PlaygroundDuoSplitLayoutTests",
       "PlaygroundInputHandoverTests",
       "PlaygroundDuoSelectedSwitchTests",
       "PlaygroundDuoRetainedInputTests",
@@ -423,6 +424,7 @@
       ],
       "duo": [
         "PlaygroundDuoLayoutTests",
+        "PlaygroundDuoSplitLayoutTests",
         "PlaygroundInputHandoverTests",
         "PlaygroundDuoSelectedSwitchTests",
         "PlaygroundDuoRetainedInputTests",
@@ -625,7 +627,8 @@
     "PlaygroundAgentLifecycleTests": "PlaygroundAgentLifecycleTests.swift",
     "PlaygroundAgentAdaptiveOutputTests": "PlaygroundAgentAdaptiveOutputTests.swift",
     "PlaygroundRawInputAdmissionTests": "PlaygroundRawInputAdmissionTests.swift",
-    "PlaygroundDuoLayoutTests": "PlaygroundDuoLayoutTests.swift"
+    "PlaygroundDuoLayoutTests": "PlaygroundDuoLayoutTests.swift",
+    "PlaygroundDuoSplitLayoutTests": "PlaygroundDuoLayoutTests.swift"
   },
   "directSuiteSources": {
     "PlaygroundAgentAdaptiveOutputTests": "PlaygroundAgentAdaptiveOutputTests.swift",
