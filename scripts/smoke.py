@@ -20,6 +20,7 @@ Physical devices run only when named, because the devices to hand are personal o
 Usage:
   scripts/smoke.py                                  build AXe and the Playground, then run every target
   scripts/smoke.py --only iphone,duo                some targets
+  scripts/smoke.py --only older,mirror              the older runtime and Mirror, which make e2e adds to its matrix
   scripts/smoke.py --device 00008160-001844641E280036
   scripts/smoke.py --axe e2e-results/<run>/payload/axe --no-mirror
 
@@ -857,14 +858,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--axe', help='the axe to test (default: build the SwiftPM debug build here)')
     parser.add_argument('--device', action='append', default=[], help='also check this physical device (repeatable)')
-    parser.add_argument('--only', default='', help='comma-separated targets: iphone, ipad, duo, iphone-<version>, mirror, device')
+    parser.add_argument('--only', default='', help='comma-separated targets: iphone, ipad, duo, iphone-<version> (or older), mirror, device')
     parser.add_argument('--no-mirror', action='store_true', help='skip the AXe Mirror e2e (it needs the internet)')
     parser.add_argument('--out', help='results folder (default: e2e-results/smoke-<time>)')
     args = parser.parse_args()
     wanted = [w for w in args.only.split(',') if w]
 
     def picked(name):
-        return not wanted or any(name == w or (w == 'device' and name.startswith('device-')) for w in wanted)
+        return not wanted or any(name == w or (w == 'device' and name.startswith('device-'))
+                                 or (w == 'older' and name.startswith('iphone-')) for w in wanted)
 
     CACHE.mkdir(parents=True, exist_ok=True)
     out = Path(args.out or ROOT / 'e2e-results' / time.strftime('smoke-%Y%m%dT%H%M%S'))

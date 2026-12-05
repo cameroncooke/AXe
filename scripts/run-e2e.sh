@@ -104,14 +104,26 @@ matrix() {
         --iphone "$IPHONE" --ipad "$IPAD" "$@"
 }
 
+# The older iOS runtime, which has an input route of its own, and AXe Mirror are not in the matrix:
+# smoke's targets for them run after it, against the same payload.
+older_and_mirror() {
+    python3 scripts/smoke.py --axe "$RUN/payload/axe" --only older,mirror --out "$RUN/smoke"
+}
+
 if [[ -n "$DUO" ]]; then
-    matrix --duo "$DUO" --suite all --output "$RUN/matrix"
-    echo "Full suite passed on iPhone, iPad and iPhone Duo: $RUN/matrix"
+    status=0
+    matrix --duo "$DUO" --suite all --output "$RUN/matrix" || status=$?
+    older_and_mirror || status=1
+    if [[ "$status" == 0 ]]; then
+        echo "Full suite passed on iPhone, iPad, iPhone Duo, the older runtime and AXe Mirror: $RUN"
+    fi
+    exit "$status"
 else
     # --only checks just the named device, so the Duo argument is a placeholder.
     placeholder="00000000-0000-0000-0000-000000000000"
     matrix --duo "$placeholder" --only iphone --output "$RUN/matrix-iphone"
     matrix --duo "$placeholder" --only ipad --output "$RUN/matrix-ipad"
+    older_and_mirror
     echo "iPhone and iPad passed, but no iPhone Duo simulator is installed, so Duo was not tested." >&2
     exit 2
 fi
