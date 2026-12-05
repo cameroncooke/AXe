@@ -16,7 +16,6 @@
     "PlaygroundAgentPinchTests.swift",
     "PlaygroundAgentSelectorTests.swift",
     "PlaygroundAgentSliderTests.swift",
-    "PlaygroundAgentSystemOwnerTests.swift",
     "PlaygroundAgentTests.swift",
     "PlaygroundAgentTouchTests.swift",
     "PlaygroundAgentTypeTests.swift",
@@ -123,7 +122,6 @@
       "PlaygroundAgentPinchTests",
       "PlaygroundAgentSliderTests",
       "PlaygroundAgentNativeStateTests",
-      "PlaygroundAgentSystemOwnerTests",
       "PhotosButtonLeafE2ETests",
       "PlaygroundAgentBatchTests",
       "PlaygroundClipboardTests",
@@ -191,7 +189,6 @@
       "PlaygroundAgentPinchTests",
       "PlaygroundAgentSliderTests",
       "PlaygroundAgentNativeStateTests",
-      "PlaygroundAgentSystemOwnerTests",
       "PhotosButtonLeafE2ETests",
       "PlaygroundAgentBatchTests",
       "PlaygroundClipboardTests",
@@ -335,9 +332,6 @@
       "AXE_MEDIA_PROCESS_OBSERVER_PATH",
       "AXE_E2E_RESOURCE_PROBE_PATH"
     ],
-    "PlaygroundAgentSystemOwnerTests": [
-      "AXE_MEDIA_PROCESS_OBSERVER_PATH"
-    ],
     "PhotosButtonLeafE2ETests": [
       "AXE_MEDIA_PROCESS_OBSERVER_PATH"
     ],
@@ -363,7 +357,6 @@
       "PlaygroundAgentPinchTests",
       "PlaygroundAgentSliderTests",
       "PlaygroundAgentNativeStateTests",
-      "PlaygroundAgentSystemOwnerTests",
       "PhotosButtonLeafE2ETests",
       "PlaygroundAgentBatchTests",
       "PlaygroundClipboardTests",
@@ -393,7 +386,6 @@
       "PlaygroundAgentPinchTests",
       "PlaygroundAgentSliderTests",
       "PlaygroundAgentNativeStateTests",
-      "PlaygroundAgentSystemOwnerTests",
       "PhotosButtonLeafE2ETests",
       "PlaygroundAgentBatchTests",
       "PlaygroundClipboardTests",
@@ -474,7 +466,6 @@
         "PlaygroundAgentPinchTests",
         "PlaygroundAgentSliderTests",
         "PlaygroundAgentNativeStateTests",
-        "PlaygroundAgentSystemOwnerTests",
         "PhotosButtonLeafE2ETests",
         "PlaygroundAgentBatchTests",
         "PlaygroundClipboardTests",
@@ -504,7 +495,6 @@
         "PlaygroundAgentPinchTests",
         "PlaygroundAgentSliderTests",
         "PlaygroundAgentNativeStateTests",
-        "PlaygroundAgentSystemOwnerTests",
         "PhotosButtonLeafE2ETests",
         "PlaygroundAgentBatchTests",
         "PlaygroundClipboardTests",
@@ -569,7 +559,8 @@
   "profileNotes": {
     "ipad": "Existing baseline core, keyboard, agent, ordinary regression and real window checks only. The new generic agent cases retain the prior iPhone and Duo scope.",
     "lifecycle": "Run last, after local package checks. This case leaves Duo shut down.",
-    "freshBootAfterMinutes": "Each listed device starts its first suite fresh unless the run booted it, then boots again before a suite once it has been up for that many minutes. After about an hour of input the Duo simulator's hinge reads time out and guest barriers go unanswered until a reboot; rebooting before every suite cost about 11 minutes a run."
+    "freshBootAfterMinutes": "Each listed device starts its first suite fresh unless the run booted it, then boots again before a suite once it has been up for that many minutes. After about an hour of input the Duo simulator's hinge reads time out and guest barriers go unanswered until a reboot; rebooting before every suite cost about 11 minutes a run.",
+    "formerHandRunSuites": "The reference lifecycle (with the former automatic-PID and broker-restart checks), adaptive output and raw input admission (with the former raw keyboard broker check) suites, once run only by hand, run in the iPhone profile, each in one launch. The reference lifecycle waits about 61 seconds with no AXe call: that idle wait is what proves reference expiry. Input handover runs its cold-broker check first, on the iPhone only, after stopping the idle broker its launch started, so it no longer depends on the suites before it. The Photos prompt opens three times in one case, once per way of denying it, with one final process check."
   },
   "suiteSources": {
     "PlaygroundCoreTests": "PlaygroundCoreTests.swift",
@@ -590,7 +581,6 @@
     "PlaygroundAgentPinchTests": "PlaygroundAgentPinchTests.swift",
     "PlaygroundAgentSliderTests": "PlaygroundAgentSliderTests.swift",
     "PlaygroundAgentNativeStateTests": "PlaygroundAgentNativeStateTests.swift",
-    "PlaygroundAgentSystemOwnerTests": "PlaygroundAgentSystemOwnerTests.swift",
     "PlaygroundAgentBatchTests": "PlaygroundAgentBatchTests.swift",
     "PlaygroundClipboardTests": "PlaygroundClipboardTests.swift",
     "PlaygroundIndependentPairTests": "PlaygroundIndependentPairTests.swift",
