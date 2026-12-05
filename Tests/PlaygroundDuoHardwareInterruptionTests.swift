@@ -3,14 +3,21 @@ import Testing
 
 @Suite("Playground Duo Hardware Interruption E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoHardwareInterruptionTests {
-    @Test("Library Home and side-button holds release on fold or turn",
-          arguments: ["home", "side-button"], ["fold", "rotate"])
+    // Declared in run order. Each case follows the kind of case that came before it in the original
+    // six-case order (a Home fold first, then a Home turn, a side-button fold and a side-button turn):
+    // with a library side-button fold straight before the public Home fold, the fold left the outer
+    // display report stale twice in a row, and every later display read failed.
+    @Test("Public Home hold releases on folding")
+    func publicHomeDuringFold() async throws { try await verify(button: "home", mode: "fold", publicCLI: true) }
+
+    /// The library cases cover the two button and change pairs the public cases do not. Home on a fold
+    /// and side-button on a turn run only through the public CLI, which drives the same library session;
+    /// the driver checks the same owned release, release identity and transport evidence for both routes.
+    @Test("Library Home hold releases on a turn and side-button hold on a fold",
+          arguments: zip(["home", "side-button"], ["rotate", "fold"]))
     func libraryHardware(button: String, mode: String) async throws {
         try await verify(button: button, mode: mode, publicCLI: false)
     }
-
-    @Test("Public Home hold releases on folding")
-    func publicHomeDuringFold() async throws { try await verify(button: "home", mode: "fold", publicCLI: true) }
 
     @Test("Public side-button hold releases on inner rotation")
     func publicSideButtonDuringRotation() async throws { try await verify(button: "side-button", mode: "rotate", publicCLI: true) }

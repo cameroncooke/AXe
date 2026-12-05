@@ -210,6 +210,11 @@ try:
     if args.public:
         # This schedules the external action only. It is not evidence that a
         # native DOWN occurred; the final typed receipt bounds that claim.
+        # No live marker is available: the public CLI prints its receipt only
+        # when it exits, and a held Home or side button changes nothing the app
+        # or the accessibility tree shows while it is down. The receipt (one of
+        # two primitives sent, phase delay) and a release that starts after the
+        # change began prove the change came during the hold.
         time.sleep(2)
         controls.save(check.folder / 'public-schedule.json', {'delaySeconds': 2,
                       'clock': 'driverMonotonic', 'scheduledAt': time.monotonic(),

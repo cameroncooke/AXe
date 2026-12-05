@@ -110,7 +110,12 @@ struct PlaygroundDuoSelectedKeyInterruptionTests {
     func heldSpaceDuringRotation() async throws { try await heldSpace(mode: "rotate", pose: .open, rotation: 90, angle: 0) }
 
     private func heldSpace(mode: String, pose: DuoPlaygroundPose, rotation: Int, angle: Int) async throws {
-        try await preparePlaygroundChangingScreen(pose: pose, rotation: rotation) {
+        // The turn case keeps whichever landscape orientation the opening left, instead of turning back to 90.
+        func prepare(_ check: () async throws -> Void) async throws {
+            if pose == .open { try await prepareDuoLandscapeChangingScreen(check: check) }
+            else { try await preparePlaygroundChangingScreen(pose: pose, rotation: rotation, check: check) }
+        }
+        try await prepare {
             let check = try await KeyboardAcceptanceSession()
             try await check.focus()
             let environment = ProcessInfo.processInfo.environment

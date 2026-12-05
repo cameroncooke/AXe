@@ -3,14 +3,15 @@ import Testing
 
 @Suite("Playground Duo Held Modifier E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoHeldModifierTests {
-    @Test("Folding releases the held A and Shift keys, then lowercase input works")
-    func heldModifierDuringFold() async throws { try await verify(mode: "fold") }
-
+    /// The turn first, then the fold, each from the landscape orientation the case before it left.
     @Test("Rotating releases the held A and Shift keys, then lowercase input works")
     func heldModifierDuringRotation() async throws { try await verify(mode: "rotate") }
 
+    @Test("Folding releases the held A and Shift keys, then lowercase input works")
+    func heldModifierDuringFold() async throws { try await verify(mode: "fold") }
+
     private func verify(mode: String) async throws {
-        try await preparePlaygroundChangingScreen(pose: .open, rotation: 90) {
+        try await prepareDuoLandscapeChangingScreen {
             let controls = try await PlaygroundControlsSession()
             try await controls.show("feature.showText")
             _ = try await controls.app.run(["tap", "--id", "feature.text", "--element-type", "TextField"])
@@ -77,7 +78,7 @@ struct PlaygroundDuoHeldModifierTests {
                 if mode == "fold" { try #require(after.activePanel.identity != pair) }
                 else {
                     let rotation = try after.activePanel.rotationDegrees()
-                    try #require(after.activePanel.identity == pair && rotation != 90)
+                    try #require(after.activePanel.identity == pair && rotation != (try catalogue.activePanel.rotationDegrees()))
                 }
                 try await controls.freshTap()
                 try await controls.show("feature.showText")

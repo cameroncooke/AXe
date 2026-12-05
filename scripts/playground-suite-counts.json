@@ -30,7 +30,7 @@
   "PlaygroundSelectedBatchKeyboardTests": 1,
   "PlaygroundDuoHeldModifierTests": 2,
   "PlaygroundDuoHardwareTests": 9,
-  "PlaygroundDuoHardwareInterruptionTests": 6,
+  "PlaygroundDuoHardwareInterruptionTests": 4,
   "PlaygroundSimulatorLifecycleTests": 1,
   "PlaygroundDuoKeyboardInterruptionTests": 4,
   "PlaygroundDuoHingeWindowTests": 7,

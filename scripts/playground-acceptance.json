@@ -37,6 +37,7 @@
     "PlaygroundKeyboardSourcesTests.swift",
     "PlaygroundRawLongTextTests.swift",
     "PlaygroundDuoLegacyBatchInterruptionTests.swift",
+    "PlaygroundDuoFaultSupport.swift",
     "PlaygroundDuoLifetimeSupport.swift",
     "PlaygroundDuoMediaSafetyTests.swift",
     "PlaygroundDuoMediaTests.swift",
