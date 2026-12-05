@@ -86,17 +86,17 @@ The result directory must be new. Earlier failed output is never replaced. The d
 
 | Group | iPhone | iPad | Duo | Main behaviour |
 | --- | ---: | ---: | ---: | --- |
-| Core controls | 41 | 28 | 177 | Find, tap, long press, double tap, two-finger tap, type, scroll, scroll until visible, swipe, drag and drag hold, draw, PencilKit ink and tool picker, Control Centre, split view and the home gesture on the Duo, tiled windows on the iPad, pinch, switches, sliders, retained contacts and batches |
-| Agent controls | 28 | 4 | 40 | RS/1, selectors, references, cache, keys, gestures, sliders, clipboard, web sign-in (WKWebView and Safari) and refusals |
+| Core controls | 39 | 28 | 175 | Find, tap, long press, double tap, two-finger tap, type, scroll, scroll until visible, swipe, drag and drag hold, draw, PencilKit ink and tool picker, Control Centre, split view and the home gesture on the Duo, tiled windows on the iPad, pinch, switches, sliders, retained contacts and batches |
+| Agent controls | 28 | 4 | 38 | RS/1, selectors, references, cache, keys, gestures, sliders, clipboard, web sign-in (WKWebView and Safari) and refusals |
 | Keyboard and hardware | 11 | 4 | 28 | Text sources, editing, delays, held keys/modifiers, hardware buttons and release |
 | Capture and recording | 1 | 1 | 32 | PNG, video and streams on ordinary and selected screens, follow-active recording and cleanup |
 | Hinge and app layouts | 1 | 1 | 19 | Hinge/rotation, moved controls, inset windows and interrupted touch input |
 | Lifecycle, last | 0 | 0 | 1 | Shutdown only the selected Duo and check the other guests |
-| **Total** | **80** | **38** | **293** | **411 case executions** |
+| **Total** | **78** | **38** | **289** | **405 case executions** |
 
 The focus-and-type suites belong to both the agent and keyboard groups and run once in a full run.
 
-The Duo core group has 20 explicit core cases, 217 expanded cases, eight selected client-exit cases, three raw/selected input handover cases and the twenty drawing, zoom, PencilKit sketch and gesture cases that every device runs. The ordinary iPhone also checks cold-broker admission. Agent checks include the Photos permission buttons and slider input during folding and rotation.
+The Duo core group has 20 explicit core cases, 217 expanded cases, eight selected client-exit cases, one raw/selected input handover case and the twenty drawing, zoom, PencilKit sketch and gesture cases that every device runs. On the ordinary iPhone the handover case first checks cold-broker admission. Agent checks include the Photos permission buttons and slider input during folding and rotation.
 
 ## One sweep for every context
 
@@ -266,7 +266,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 The exact Swift Testing filter is `PlaygroundDuoRawLongTextTests/exactLongText`: one case. Registration and count checks do not prove that this case ran or passed.
 
-The Photos button suite requires the matching process observer from a matrix run. Its two cases use a fresh agent reference and a selected accessibility ID:
+The Photos button suite requires the matching process observer from a matrix run. Its one case opens the system prompt three times and denies it by a fresh agent reference, a selected accessibility ID and an agent label selector:
 
 ```sh
 AXE_BIN_PATH=/absolute/path/to/final-runtime/axe \
@@ -302,45 +302,21 @@ The check compares fresh native frames with the app's window coordinates and vis
 
 Each result contains the actual CLI, native framework, app and script hashes; command arguments, output and process results; display context; broker executable observations; and before/after app state. Failed runs retain their output and final state when it can be read. These are current-pose checks only. A Duo outer-screen result does not prove inner-screen, other-rotation or fold-interruption coverage, and these two actions do not replace the matrix.
 
-## Reference and raw-input follow-up checks
+## Reference, adaptive output and raw-input checks
 
-These checks use the full AXe Swift package through `test-runner.sh`. Their sources are registered under `directSuiteSources` in `scripts/playground-acceptance.json`, separately from the matrix source list. The raw suites import AXe internals and must not be copied into the matrix standalone package.
+These suites once ran only by hand. They now build in the matrix's standalone package (none imports AXe) and run in the ordinary iPhone profile, each as one case in one launch of its page:
 
-| Direct suite | Cases | Device |
-| --- | ---: | --- |
-| `PlaygroundAgentLifecycleTests` | 6 | iPhone or Duo |
-| `PlaygroundAgentBrokerRestartTests` | 1 | iPhone or Duo |
-| `PlaygroundRawKeyboardBrokerTests` | 1 | Ordinary iPhone |
-| `PlaygroundRawInputAdmissionTests` | 6 | Ordinary iPhone |
-| `PlaygroundAgentNativeStateTests` | 6 | iPhone or Duo |
+| Suite | Group | Checks in its one case |
+| --- | --- | --- |
+| `PlaygroundAgentLifecycleTests` | `agent-controls` | The shared reference table; replacement references; owners found with and without `--expected-pid`; wrong, zero and negative PIDs; a PID-free batch; invalidation by a selected read, a raw edit and a broker exit; busy refusals while an agent touch is held; absolute expiry; a new owner after Home |
+| `PlaygroundAgentAdaptiveOutputTests` | `agent-controls` | Compact and navigation control coverage, unchanged reads, replacement taps and stale reads, long content, exact whitespace |
+| `PlaygroundRawInputAdmissionTests` | `core-controls` | A held raw key or touch against a raw tap, touch or key, with no late replay; a retained raw touch against a key |
 
-Use an existing warm simulator with the normal Playground installed. First build the full-package test host from the same source and matching native frameworks. `--tests-only` does not build that host. Set `AXE_BIN_PATH` to the actual matched CLI executable, not an installation wrapper. The broker-restart case checks that executable, simulator, user and process start time before it stops its own idle worker.
-
-Run one command at a time. Read each saved result before the next command. These commands describe 20 cases on one ordinary iPhone; they are not passing results:
+The lifecycle case waits about 61 seconds with no AXe call: references must survive 35 idle seconds and then expire at their original deadline. Its broker check stops only the idle broker it identifies by executable, simulator, user and start time. Run one suite with the matrix's `--group`, or directly with the same environment as the focus-and-type suites below:
 
 ```sh
-export DEVELOPER_DIR=/absolute/path/to/Xcode.app/Contents/Developer
-export AXE_BIN_PATH=/absolute/path/to/matched-runtime/axe
-export SIMULATOR_UDID=IPHONE_UUID
-export AXE_DUO_E2E=0
 ./test-runner.sh --tests-only PlaygroundAgentLifecycleTests
-./test-runner.sh --tests-only PlaygroundAgentBrokerRestartTests
-./test-runner.sh --tests-only PlaygroundRawKeyboardBrokerTests
-./test-runner.sh --tests-only PlaygroundRawInputAdmissionTests
-./test-runner.sh --tests-only PlaygroundAgentNativeStateTests
 ```
-
-Then use the warm Duo for the three shared suites, 13 cases. The ordinary-only raw suites reject Duo mode before simulator work:
-
-```sh
-export SIMULATOR_UDID=DUO_UUID
-export AXE_DUO_E2E=1
-./test-runner.sh --tests-only PlaygroundAgentLifecycleTests
-./test-runner.sh --tests-only PlaygroundAgentBrokerRestartTests
-./test-runner.sh --tests-only PlaygroundAgentNativeStateTests
-```
-
-The direct runner writes a separate result directory and rejects failed, missing or skipped cases using the registered count. Keep failed output. Do not combine these commands or earlier focused results into a full-suite pass. Check CPU and memory between jobs as described below.
 
 ## Focus a field and type
 

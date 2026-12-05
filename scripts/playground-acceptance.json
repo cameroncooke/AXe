@@ -647,11 +647,15 @@
     "PlaygroundRawInputAdmissionTests": "PlaygroundRawInputAdmissionTests.swift"
   },
   "directSuiteSources": {
+    "PlaygroundAgentAdaptiveOutputTests": "PlaygroundAgentAdaptiveOutputTests.swift",
+    "PlaygroundAgentLifecycleTests": "PlaygroundAgentLifecycleTests.swift",
+    "PlaygroundRawInputAdmissionTests": "PlaygroundRawInputAdmissionTests.swift",
     "PlaygroundAgentFocusAndTypeTests": "PlaygroundAgentFocusAndTypeTests.swift",
     "PlaygroundDuoAgentFocusAndTypeTests": "PlaygroundDuoAgentFocusAndTypeTests.swift",
     "PlaygroundAgentWebTests": "PlaygroundAgentWebTests.swift"
   },
   "ordinaryOnlyDirectSuites": [
+    "PlaygroundRawInputAdmissionTests",
     "PlaygroundAgentFocusAndTypeTests",
     "PlaygroundAgentWebTests"
   ]
