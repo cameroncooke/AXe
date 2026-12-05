@@ -28,7 +28,7 @@ struct PlaygroundPadWindowTests {
     @Test("Tile two windows, read and tap each where it is, swap them and fill the screen again")
     func tileReadSwapAndFill() async throws {
         let session = try SplitViewSession()
-        let pid = try await session.app.open("controls", readyID: "feature.tap")
+        let pid = try await openOnWholeScreen(session)
         let documents = try await PlaygroundDocumentReader<PlaygroundControlsDocument>(
             udid: session.app.udid, pid: pid, fileName: "state.json")
         let none = SplitViewReceipt(split: false, pinned: false, left: nil, right: nil)
@@ -76,7 +76,7 @@ struct PlaygroundPadWindowTests {
     @Test("In landscape the same reads, taps and tiling work, and the iPad is left upright")
     func landscape() async throws {
         let session = try SplitViewSession()
-        let pid = try await session.app.open("controls", readyID: "feature.tap")
+        let pid = try await openOnWholeScreen(session)
         let documents = try await PlaygroundDocumentReader<PlaygroundControlsDocument>(
             udid: session.app.udid, pid: pid, fileName: "state.json")
         let none = SplitViewReceipt(split: false, pinned: false, left: nil, right: nil)
@@ -203,6 +203,22 @@ struct PlaygroundPadWindowTests {
     /// (iOS 27.3), Fill from a pair gives the whole screen, 820 by 1180 points, and Fill from a window
     /// tiled beside the home screen gives a window 820 by 1057. Where Settings covers the Playground's
     /// window the screen shows Settings alone, so there Settings is closed first.
+    /// Opens the Controls page with the Playground on the whole screen, upright. A case that failed part
+    /// way can leave the iPad turned, or the Playground tiled, and its restore may fail with it; iPadOS
+    /// also keeps a window's place for the app's next launch, so a relaunch can bring the tile back. The
+    /// page is opened first and the layout put right after, so a failure is reported once, by the case
+    /// that met it, and not again by the next case's start check.
+    private func openOnWholeScreen(_ session: SplitViewSession) async throws -> Int32 {
+        for _ in 0..<2 {
+            let output = try await session.app.run(["--output", "json", "displays"]).output
+            guard output.contains("\"orientation\":\"landscape\"") else { break }
+            _ = try await session.app.run(["rotate", "right"])
+        }
+        let pid = try await session.app.open("controls", readyID: "feature.tap")
+        if try await session.splitView(["status"]).split { try await fillWithPlayground(session) }
+        return pid
+    }
+
     private func fillWithPlayground(_ session: SplitViewSession) async throws {
         func closeSettings() async throws {
             _ = try await CommandRunner.run("xcrun simctl terminate \(session.app.udid) com.apple.Preferences", allowFailure: true, timeout: 30)
