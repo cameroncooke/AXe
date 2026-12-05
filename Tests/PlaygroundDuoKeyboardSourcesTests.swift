@@ -4,8 +4,8 @@ import Testing
 @Suite("Playground Duo Keyboard Sources E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoKeyboardSourcesTests {
     @Test("Literal, file and stdin input change the real field exactly",
-          arguments: [DuoControlsPosition.outer0, .inner90], KeyboardSourceCase.all)
-    func exactText(position: DuoControlsPosition, sourceCase: KeyboardSourceCase) async throws {
+          arguments: [DuoPosition.outer0, .inner90], KeyboardSourceCase.all)
+    func exactText(position: DuoPosition, sourceCase: KeyboardSourceCase) async throws {
         let interface = sourceCase.interface
         let source = sourceCase.source
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
@@ -37,8 +37,8 @@ struct PlaygroundDuoKeyboardSourcesTests {
     }
 
     @Test("Selected Backspace, shortcut, sequence and Return have real effects",
-          arguments: [DuoControlsPosition.outer0, .inner90])
-    func selectedEdits(position: DuoControlsPosition) async throws {
+          arguments: [DuoPosition.outer0, .inner90])
+    func selectedEdits(position: DuoPosition) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let check = try await KeyboardAcceptanceSession()
             try await check.focus()
@@ -65,8 +65,8 @@ struct PlaygroundDuoKeyboardSourcesTests {
     }
 
     @Test("Focus loss stops remaining keys and unfocused input sends zero events",
-          arguments: [DuoControlsPosition.outer0, .inner90])
-    func selectedFocusLoss(position: DuoControlsPosition) async throws {
+          arguments: [DuoPosition.outer0, .inner90])
+    func selectedFocusLoss(position: DuoPosition) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let check = try await KeyboardAcceptanceSession()
             try await check.focus()
@@ -132,8 +132,8 @@ struct PlaygroundDuoSelectedKeyInterruptionTests {
 @Suite("Playground Duo Selected Batch Keyboard E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoSelectedBatchKeyboardTests {
     @Test("Selected batch reads each text source at its step and then taps a real Button",
-          arguments: [DuoControlsPosition.outer0, .inner90], KeyboardTextSource.allCases)
-    func sources(position: DuoControlsPosition, source: KeyboardTextSource) async throws {
+          arguments: [DuoPosition.outer0, .inner90], KeyboardTextSource.allCases)
+    func sources(position: DuoPosition, source: KeyboardTextSource) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let check = try await KeyboardAcceptanceSession()
             try await check.focus()
@@ -168,8 +168,8 @@ struct PlaygroundDuoSelectedBatchKeyboardTests {
     }
 
     @Test("EOF rejects the second stdin step and omits later Button input",
-          arguments: [DuoControlsPosition.outer0, .inner90])
-    func stdinEOF(position: DuoControlsPosition) async throws {
+          arguments: [DuoPosition.outer0, .inner90])
+    func stdinEOF(position: DuoPosition) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let check = try await KeyboardAcceptanceSession()
             try await check.focus()
@@ -188,8 +188,8 @@ struct PlaygroundDuoSelectedBatchKeyboardTests {
     }
 
     @Test("A completed Return makes the later type step reject before input",
-          arguments: [DuoControlsPosition.outer0, .inner90])
-    func focusLoss(position: DuoControlsPosition) async throws {
+          arguments: [DuoPosition.outer0, .inner90])
+    func focusLoss(position: DuoPosition) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let check = try await KeyboardAcceptanceSession()
             try await check.focus()

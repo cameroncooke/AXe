@@ -1,9 +1,9 @@
 import Foundation
 import CoreGraphics
 
-struct DuoControlsState: Encodable {
+struct ControlsState: Encodable {
     let fixtureVersion = 6
-    let traceScope = "duo-controls-page"
+    let traceScope = "controls-page"
     let generation: UUID
     let pid: Int32
     let sequence: Int
@@ -39,14 +39,14 @@ struct DuoControlsState: Encodable {
     let windowFirstY: Double
     let windowLastX: Double
     let windowLastY: Double
-    let windowTouchTrace: [DuoControlsContact]
+    let windowTouchTrace: [ControlsContact]
     let recognizerTraceDropped: Int
-    let recognizerTrace: [DuoControlsRecognizerEvent]
-    let frames: [DuoControlsFrame]
-    let geometry: [String: DuoControlsRect]
+    let recognizerTrace: [ControlsRecognizerEvent]
+    let frames: [ControlsFrame]
+    let geometry: [String: ControlsRect]
 }
 
-struct DuoControlsContact: Codable {
+struct ControlsContact: Codable {
     let contactID: Int
     let phase: String
     let x: Double
@@ -56,7 +56,7 @@ struct DuoControlsContact: Codable {
     let hitView: String
 }
 
-struct DuoControlsRecognizerEvent: Codable {
+struct ControlsRecognizerEvent: Codable {
     let name: String
     let state: Int
     let touches: Int
@@ -65,7 +65,7 @@ struct DuoControlsRecognizerEvent: Codable {
     let y: Double
 }
 
-struct DuoControlsFrame: Codable {
+struct ControlsFrame: Codable {
     let className: String
     let id: String
     let frame: String
@@ -82,7 +82,7 @@ struct DuoControlsFrame: Codable {
     }
 }
 
-struct DuoControlsRect: Codable {
+struct ControlsRect: Codable {
     let x: Double
     let y: Double
     let width: Double

@@ -26,7 +26,7 @@ struct PlaygroundFocusTypeCheck {
     let document: PlaygroundDocumentReader<PlaygroundAgentExamplesDocument>?
     private let text = "AXe ref 123"
 
-    static func run(field: PlaygroundFocusField, position: DuoControlsPosition = .outer0) async throws {
+    static func run(field: PlaygroundFocusField, position: DuoPosition = .outer0) async throws {
         let app = try AgentPlaygroundSession()
         let pid = try await openAgentPlaygroundScreen(app, screen: field.screen,
             readyID: field.identifier, position: position)
@@ -101,7 +101,7 @@ struct PlaygroundFocusTypeCheck {
         return selected
     }
 
-    private func verify(position: DuoControlsPosition) async throws {
+    private func verify(position: DuoPosition) async throws {
         let first = try await capture("initial-capture")
         let context = first.context
         let expectedScreen: UInt32 = isDuoPlaygroundE2EEnabled && position == .inner90 ? 3 : 1

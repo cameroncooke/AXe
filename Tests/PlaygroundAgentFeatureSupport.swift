@@ -72,7 +72,7 @@ struct PlaygroundAgentFeatureSession {
     let initialContext: DuoContext
     let artifacts: URL
 
-    static func open(caseName: String = "agent-case", position: DuoControlsPosition = .outer0) async throws -> PlaygroundAgentFeatureSession {
+    static func open(caseName: String = "agent-case", position: DuoPosition = .outer0) async throws -> PlaygroundAgentFeatureSession {
         let root = try #require(ProcessInfo.processInfo.environment["AXE_E2E_ARTIFACT_DIR"],
             "Set AXE_E2E_ARTIFACT_DIR through the Playground matrix.")
         let artifacts = URL(fileURLWithPath: root).appendingPathComponent(caseName + "-" + UUID().uuidString)
@@ -80,7 +80,7 @@ struct PlaygroundAgentFeatureSession {
         print("Agent case artifacts: \(artifacts.path)")
         let core = try CorePlaygroundSession()
         let agent = try AgentPlaygroundSession()
-        let pid = try await openAgentPlaygroundScreen(agent, screen: "duo-controls", readyID: "feature.tap", position: position)
+        let pid = try await openAgentPlaygroundScreen(agent, screen: "controls", readyID: "feature.tap", position: position)
         let document = try await PlaygroundDocumentReader<PlaygroundControlsDocument>(
             udid: agent.udid, pid: pid, fileName: "state.json")
         _ = try await document.waitFor("released normal controls") { $0.activeWindowTouches == 0 }
@@ -182,7 +182,7 @@ struct PlaygroundAgentFeatureSession {
         let after = try await document.waitFor("one real Button callback and release") {
             $0.count("tap") == before.count("tap") + 1 && $0.activeWindowTouches == 0
         }
-        try #require(after.traceScope == "duo-controls-page")
+        try #require(after.traceScope == "controls-page")
         try #require(after.windowTraceDropped == before.windowTraceDropped)
         _ = try contacts(after: before, in: after, count: 1)
         try #require(after.slider == before.slider && after.switchOn == before.switchOn
@@ -280,7 +280,7 @@ extension PlaygroundAgentFeatureSession {
 }
 
 func openAgentPlaygroundScreen(_ app: AgentPlaygroundSession, screen: String, readyID: String,
-                               position: DuoControlsPosition = .outer0) async throws -> Int32 {
+                               position: DuoPosition = .outer0) async throws -> Int32 {
     guard isDuoPlaygroundE2EEnabled else { return try await app.open(screen, readyID: readyID) }
     let device = try DuoPlaygroundSession()
     let original = try await device.catalogue()

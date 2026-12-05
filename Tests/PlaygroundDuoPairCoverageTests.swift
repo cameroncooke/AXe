@@ -6,8 +6,8 @@ struct PlaygroundPairPoint { let x: Double; let y: Double }
 
 @Suite("Playground Duo Complete Pair Gestures", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoPairCoverageTests {
-    @Test("Complete pair gestures produce real effects and release both contacts", arguments: DuoControlsPosition.allCases, PlaygroundPairAction.allCases)
-    func pair(position: DuoControlsPosition, action: PlaygroundPairAction) async throws {
+    @Test("Complete pair gestures produce real effects and release both contacts", arguments: DuoPosition.allCases, PlaygroundPairAction.allCases)
+    func pair(position: DuoPosition, action: PlaygroundPairAction) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let app = try await PlaygroundControlsSession()
             let frame = try await app.frame("feature.pad")

@@ -84,7 +84,7 @@ struct PlaygroundDuoNavigationTests {
     @Test("Explicit inner x1 path returns from the visible controls page")
     func innerCoordinates() async throws { try await navigate(position: .inner90, explicitPath: true, inset: nil) }
 
-    private func navigate(position: DuoControlsPosition, explicitPath: Bool, inset: Int?) async throws {
+    private func navigate(position: DuoPosition, explicitPath: Bool, inset: Int?) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let app = try await PlaygroundControlsSession()
             let panel = app.catalogue.activePanel

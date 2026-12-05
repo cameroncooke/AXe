@@ -15,7 +15,7 @@ struct PlaygroundAgentTouchTests {
         .rawCompatibility, .selectedCompatibility, .freshReference, .legacyBatch, .fieldLongHold,
     ]))
     func completeTouch(_ variant: PlaygroundAgentTouchVariant) async throws {
-        let position: DuoControlsPosition = isDuoPlaygroundE2EEnabled ? .inner270 : .outer0
+        let position: DuoPosition = isDuoPlaygroundE2EEnabled ? .inner270 : .outer0
         let session = try await PlaygroundAgentFeatureSession.open(caseName: "touch-" + variant.rawValue, position: position)
         if variant == .fieldLongHold {
             try await session.focusField()

@@ -4,17 +4,17 @@ import Testing
 /// Each argument is one named device position and one public input interface.
 @Suite("Playground Duo Swipe and Drag Coverage", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoGestureCoverageTests {
-    @Test("Swipe reaches its physical endpoints after rotation", arguments: DuoControlsPosition.allCases, [false, true])
-    func swipe(position: DuoControlsPosition, selected: Bool) async throws {
+    @Test("Swipe reaches its physical endpoints after rotation", arguments: DuoPosition.allCases, [false, true])
+    func swipe(position: DuoPosition, selected: Bool) async throws {
         try await checkMotion("swipe", position: position, selected: selected)
     }
 
-    @Test("Drag reaches its physical endpoints after rotation", arguments: DuoControlsPosition.allCases, [false, true])
-    func drag(position: DuoControlsPosition, selected: Bool) async throws {
+    @Test("Drag reaches its physical endpoints after rotation", arguments: DuoPosition.allCases, [false, true])
+    func drag(position: DuoPosition, selected: Bool) async throws {
         try await checkMotion("drag", position: position, selected: selected)
     }
 
-    private func checkMotion(_ verb: String, position: DuoControlsPosition, selected: Bool) async throws {
+    private func checkMotion(_ verb: String, position: DuoPosition, selected: Bool) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let app = try await PlaygroundControlsSession()
             let frame = try await app.frame("feature.pad")
@@ -46,8 +46,8 @@ struct PlaygroundDuoGestureCoverageTests {
 
 @Suite("Playground Duo Coordinate Coverage", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoCoordinateCoverageTests {
-    @Test("Legacy coordinate tap after rotation", arguments: DuoControlsPosition.allCases)
-    func rawTap(position: DuoControlsPosition) async throws {
+    @Test("Legacy coordinate tap after rotation", arguments: DuoPosition.allCases)
+    func rawTap(position: DuoPosition) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let app = try await PlaygroundControlsSession()
             let frame = try await app.frame("feature.tap")
@@ -61,8 +61,8 @@ struct PlaygroundDuoCoordinateCoverageTests {
         }
     }
 
-    @Test("Selected coordinate tap, hold and double tap after rotation", arguments: DuoControlsPosition.allCases, CoordinateAction.allCases)
-    func selectedPadAction(position: DuoControlsPosition, action: CoordinateAction) async throws {
+    @Test("Selected coordinate tap, hold and double tap after rotation", arguments: DuoPosition.allCases, CoordinateAction.allCases)
+    func selectedPadAction(position: DuoPosition, action: CoordinateAction) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let app = try await PlaygroundControlsSession()
             let frame = try await app.frame("feature.pad")

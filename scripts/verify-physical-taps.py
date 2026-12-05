@@ -116,7 +116,7 @@ class Probe:
         require(self.state_file is not None, "App document was not resolved")
         require(self.state_file.stat().st_size <= 8*1024*1024, "Unexpected oversized fixture document")
         value = json.loads(self.state_file.read_bytes())
-        require(value.get("fixtureVersion") == 6 and value.get("traceScope") == "duo-controls-page",
+        require(value.get("fixtureVersion") == 6 and value.get("traceScope") == "controls-page",
                 "Existing fixture v6 is required")
         require(value.get("pid") == self.pid, "Document PID differs from normal launch")
         return value
@@ -280,7 +280,7 @@ class Probe:
         self.validate_candidate()
         self.catalogue("initial-displays")
         launch = self.command("normal-page-launch", ["/usr/bin/xcrun","simctl","launch",
-                              self.args.udid,BUNDLE,"--launch-arg","screen=duo-controls"])
+                              self.args.udid,BUNDLE,"--launch-arg","screen=controls"])
         match = re.search(re.escape(BUNDLE)+r":\s*(\d+)",launch)
         require(match is not None, "Normal launch PID missing")
         self.pid = int(match[1])

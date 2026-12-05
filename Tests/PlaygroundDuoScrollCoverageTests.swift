@@ -25,8 +25,8 @@ struct PlaygroundDuoScrollCoverageTests {
         }
     }
 
-    @Test("Nested list scrolls both ways while the page stays fixed", arguments: DuoControlsPosition.allCases)
-    func nestedList(position: DuoControlsPosition) async throws {
+    @Test("Nested list scrolls both ways while the page stays fixed", arguments: DuoPosition.allCases)
+    func nestedList(position: DuoPosition) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let app = try await PlaygroundControlsSession()
             try await app.show("feature.showList")
@@ -53,8 +53,8 @@ struct PlaygroundDuoScrollCoverageTests {
         }
     }
 
-    @Test("Page scroll preserves nested content and controls", arguments: [DuoControlsPosition.outer90, .outer270])
-    func page(position: DuoControlsPosition) async throws {
+    @Test("Page scroll preserves nested content and controls", arguments: [DuoPosition.outer90, .outer270])
+    func page(position: DuoPosition) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let app = try await PlaygroundControlsSession()
             let frame = try await app.frame("feature.mainScroll")
@@ -76,8 +76,8 @@ struct PlaygroundDuoScrollCoverageTests {
         }
     }
 
-    @Test("Canvas scrolls in all four directions", arguments: [DuoControlsPosition.outer0, .inner90])
-    func fourWayCanvas(position: DuoControlsPosition) async throws {
+    @Test("Canvas scrolls in all four directions", arguments: [DuoPosition.outer0, .inner90])
+    func fourWayCanvas(position: DuoPosition) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let app = try await PlaygroundControlsSession()
             try await app.show("feature.showCanvas")

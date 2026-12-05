@@ -3,8 +3,8 @@ import Testing
 
 @Suite("Playground Duo Selected Discovery", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoSelectedTargetTests {
-    @Test("Selected point, label and exact value resolve the current app", arguments: [DuoControlsPosition.outer0, .inner90])
-    func targets(position: DuoControlsPosition) async throws {
+    @Test("Selected point, label and exact value resolve the current app", arguments: [DuoPosition.outer0, .inner90])
+    func targets(position: DuoPosition) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let app = try await PlaygroundControlsSession()
             let treeOutput = try await app.app.run(["describe-ui", "--expected-pid", String(app.pid)] + app.selection(), allowFailure: true)

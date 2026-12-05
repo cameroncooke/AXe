@@ -51,7 +51,7 @@ struct PlaygroundDuoSemanticSwitchTests {
     func tabletopSwitchValueChange() async throws { try await verifySemanticSwitch(position: .inner90, tabletop: true) }
 }
 
-private func verifySemanticSwitch(position: DuoControlsPosition, tabletop: Bool) async throws {
+private func verifySemanticSwitch(position: DuoPosition, tabletop: Bool) async throws {
     let session = try await PlaygroundAgentFeatureSession.open(caseName: "semantic-" + position.rawValue + (tabletop ? "-tabletop" : ""), position: position)
     if tabletop {
         let device = try DuoPlaygroundSession()
@@ -116,12 +116,12 @@ private struct SemanticSwitchReceipt: Decodable {
 struct PlaygroundDuoInteriorSliderTests {
     @Test("An inner slider reaches an interior value and releases input in both recorded rotations")
     func innerSliderValue() async throws {
-        for position in [DuoControlsPosition.inner90, .inner180] {
+        for position in [DuoPosition.inner90, .inner180] {
             try await verifySlider(position: position)
         }
     }
 
-    private func verifySlider(position: DuoControlsPosition) async throws {
+    private func verifySlider(position: DuoPosition) async throws {
         let session = try await PlaygroundAgentFeatureSession.open(caseName: "inner-slider-interior-" + position.rawValue, position: position)
         let before = try session.document.read()
         try #require(abs(before.slider - 50) <= 0.07)

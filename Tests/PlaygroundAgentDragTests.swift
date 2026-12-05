@@ -12,14 +12,14 @@ struct PlaygroundAgentDragTests {
         .outsideDisplay, .rawCompatibility, .referenceSwipe,
     ])
     func drag(_ variant: PlaygroundAgentDragVariant) async throws {
-        let position: DuoControlsPosition = isDuoPlaygroundE2EEnabled ? .inner270 : .outer0
+        let position: DuoPosition = isDuoPlaygroundE2EEnabled ? .inner270 : .outer0
         try await verify(variant, position: position)
         if isDuoPlaygroundE2EEnabled && (variant == .normal || variant == .referenceSwipe) {
             try await verify(variant, position: .outer0)
         }
     }
 
-    private func verify(_ variant: PlaygroundAgentDragVariant, position: DuoControlsPosition) async throws {
+    private func verify(_ variant: PlaygroundAgentDragVariant, position: DuoPosition) async throws {
         let session = try await PlaygroundAgentFeatureSession.open(caseName: "drag-" + variant.rawValue + "-" + position.rawValue, position: position)
         try await session.show("feature.showList")
         let state = try await session.core.state()

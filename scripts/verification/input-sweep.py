@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run every AXe input command, plain or in agent mode, against the Playground's Duo Controls page on
+"""Run every AXe input command, plain or in agent mode, against the Playground's Controls page on
 a simulator or a physical device, and check each against the app's own record (Documents/state.json).
 
 Usage: sweep.py --udid <UDID> --mode plain|agent --label <name> [--device] [--pid] [--axe <path>] [--out <dir>]
@@ -255,7 +255,7 @@ def agent_mode():
         return
     print(options.label, 'pid', pid, 'captured pid', shot.get('pid'), 'rows', len(shot['rows']), flush=True)
     results.append(dict(check='describe-ui --agent captures the Playground', passed=shot.get('pid') == pid, seconds=0, error=None))
-    menu = [r for r in shot['rows'] if r.split('|')[3].startswith('Duo Controls, ')]
+    menu = [r for r in shot['rows'] if r.split('|')[3].startswith('Controls, ')]
     if menu and not any(r.split('|')[3] == 'Reset' for r in shot['rows']):
         agent('tap', '--snapshot-id', shot['snapshotID'], '--ref', menu[0].split('|')[0])
         time.sleep(1)

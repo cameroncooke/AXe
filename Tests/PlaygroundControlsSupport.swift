@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-enum DuoControlsPosition: String, CaseIterable {
+enum DuoPosition: String, CaseIterable {
     case outer0, outer90, outer270, inner0, inner90, inner180, inner270
     var pose: DuoPlaygroundPose { rawValue.hasPrefix("outer") ? .closed : .open }
     var rotation: Int {
@@ -50,7 +50,7 @@ struct PlaygroundControlsDocument: PlaygroundObservedDocument {
 
     func count(_ name: String) -> Int { counts[name, default: 0] }
     func requireClear() throws {
-        try #require(fixtureVersion == 6 && traceScope == "duo-controls-page")
+        try #require(fixtureVersion == 6 && traceScope == "controls-page")
         try #require(windowTraceDropped == 0 && recognizerTraceDropped == 0 && activeWindowTouches == 0)
     }
 }
@@ -99,7 +99,7 @@ struct PlaygroundControlsSession {
 
     init() async throws {
         let app = try AgentPlaygroundSession()
-        let pid = try await app.open("duo-controls", readyID: "feature.tap")
+        let pid = try await app.open("controls", readyID: "feature.tap")
         self.app = app
         self.pid = pid
         documents = try await PlaygroundDocumentReader(udid: app.udid, pid: pid, fileName: "state.json")

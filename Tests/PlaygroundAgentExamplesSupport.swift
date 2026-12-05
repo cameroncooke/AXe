@@ -36,7 +36,7 @@ struct PlaygroundAgentExamplesSession {
     let document: PlaygroundDocumentReader<PlaygroundAgentExamplesDocument>
     let artifacts: URL
 
-    static func open(position: DuoControlsPosition = .outer0) async throws -> Self {
+    static func open(position: DuoPosition = .outer0) async throws -> Self {
         let app = try AgentPlaygroundSession()
         let core = try CorePlaygroundSession()
         let root = try #require(ProcessInfo.processInfo.environment["AXE_E2E_ARTIFACT_DIR"])

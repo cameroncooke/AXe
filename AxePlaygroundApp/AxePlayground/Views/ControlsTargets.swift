@@ -1,7 +1,7 @@
 import UIKit
 
 /// Visible examples for exact slider identity and delayed-target selection.
-final class DuoControlsTargets: UIStackView {
+final class ControlsTargets: UIStackView {
     var onChange: ((String) -> Void)?
     private var sliders: [String: UISlider] = [:]
     private var timer: Timer?

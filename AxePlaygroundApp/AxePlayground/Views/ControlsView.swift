@@ -2,28 +2,28 @@ import SwiftUI
 import UIKit
 
 /// A normal visible Playground page for controls, nested scrolling and contact readback.
-struct DuoControlsView: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> DuoControlsController { DuoControlsController() }
-    func updateUIViewController(_ controller: DuoControlsController, context: Context) {}
+struct ControlsView: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> ControlsController { ControlsController() }
+    func updateUIViewController(_ controller: ControlsController, context: Context) {}
 }
 
-final class DuoControlsController: UIViewController, UIGestureRecognizerDelegate, UIScrollViewDelegate, UITextFieldDelegate {
+final class ControlsController: UIViewController, UIGestureRecognizerDelegate, UIScrollViewDelegate, UITextFieldDelegate {
     private let generation = UUID()
     private let summary = UILabel()
     private let mainScroll = UIScrollView()
     private let listScroll = UIScrollView()
     private let canvas = UIScrollView()
-    private let pad = DuoControlsPad()
+    private let pad = ControlsPad()
     private let slider = UISlider()
     private let toggle = UISwitch()
-    private let mergedRow = DuoControlsMergedRow()
+    private let mergedRow = ControlsMergedRow()
     private let field = UITextField()
-    private let observer = DuoControlsTouchObserver()
-    private let targets = DuoControlsTargets()
+    private let observer = ControlsTouchObserver()
+    private let targets = ControlsTargets()
     private var frameViews: [UIView] = []
     private var counts: [String: Int] = [:]
-    private var contacts: [DuoControlsContact] = []
-    private var recognizers: [DuoControlsRecognizerEvent] = []
+    private var contacts: [ControlsContact] = []
+    private var recognizers: [ControlsRecognizerEvent] = []
     private var droppedContacts = 0
     private var droppedRecognizers = 0
     private var sequence = 0
@@ -277,7 +277,7 @@ final class DuoControlsController: UIViewController, UIGestureRecognizerDelegate
         return value
     }
 
-    private func recordContact(_ value: DuoControlsContact) {
+    private func recordContact(_ value: ControlsContact) {
         if value.phase == "windowTouchBegan" && value.activeTouches == 1 { firstPoint = CGPoint(x: value.x, y: value.y) }
         lastPoint = CGPoint(x: value.x, y: value.y)
         contacts.append(value)
@@ -287,7 +287,7 @@ final class DuoControlsController: UIViewController, UIGestureRecognizerDelegate
 
     private func recognize(_ name: String, _ recognizer: UIGestureRecognizer, completesAt state: UIGestureRecognizer.State = .ended) {
         let point = recognizer.location(in: view.window)
-        recognizers.append(DuoControlsRecognizerEvent(name: name, state: recognizer.state.rawValue,
+        recognizers.append(ControlsRecognizerEvent(name: name, state: recognizer.state.rawValue,
             touches: recognizer.numberOfTouches, timestamp: ProcessInfo.processInfo.systemUptime,
             x: Double(point.x), y: Double(point.y)))
         if recognizers.count > 4096 { recognizers.removeFirst(); droppedRecognizers += 1 }
@@ -371,14 +371,14 @@ final class DuoControlsController: UIViewController, UIGestureRecognizerDelegate
             + "Held contacts \(observer.activeCount), slider \(Int(slider.value)), switch \(toggle.isOn)\n"
             + "List \(Int(listScroll.contentOffset.y)), page \(Int(mainScroll.contentOffset.y)), canvas \(Int(canvas.contentOffset.x)),\(Int(canvas.contentOffset.y))\n"
             + "Text: \(field.text ?? "")\n\(event); log Documents/state.json"
-        var geometry: [String: DuoControlsRect] = [:]
+        var geometry: [String: ControlsRect] = [:]
         let frames = frameViews.map { item in
-            if let identifier = item.accessibilityIdentifier { geometry[identifier] = DuoControlsRect(item.convert(item.bounds, to: view.window)) }
-            return DuoControlsFrame(className: String(describing: type(of: item)), id: item.accessibilityIdentifier ?? "",
+            if let identifier = item.accessibilityIdentifier { geometry[identifier] = ControlsRect(item.convert(item.bounds, to: view.window)) }
+            return ControlsFrame(className: String(describing: type(of: item)), id: item.accessibilityIdentifier ?? "",
                 frame: NSCoder.string(for: item.frame), bounds: NSCoder.string(for: item.bounds), hidden: item.isHidden,
                 alpha: Double(item.alpha), inWindow: item.window != nil, subviewCount: item.subviews.count, ambiguous: item.hasAmbiguousLayout)
         }
-        let state = DuoControlsState(generation: generation, pid: ProcessInfo.processInfo.processIdentifier,
+        let state = ControlsState(generation: generation, pid: ProcessInfo.processInfo.processIdentifier,
             sequence: sequence, event: event, counts: counts, advancedSliders: targets.sliderValues,
             waitTargetVisible: !targets.target.isHidden, waitDuplicateVisible: !targets.duplicate.isHidden,
             targetAppearedUptime: targets.appearedUptime, scheduleGeneration: targets.scheduleGeneration, slider: slider.value, switchOn: toggle.isOn,
@@ -402,7 +402,7 @@ final class DuoControlsController: UIViewController, UIGestureRecognizerDelegate
 
 /// A row exposed as one accessibility Button, its action on a trailing button, as list rows in many
 /// apps are built. A tap at the row's centre misses that button; AXPress, as VoiceOver sends, runs it.
-final class DuoControlsMergedRow: UIView {
+final class ControlsMergedRow: UIView {
     var onAction: (() -> Void)?
     private let action = UIButton(type: .system)
 

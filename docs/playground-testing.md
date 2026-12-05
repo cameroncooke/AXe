@@ -53,7 +53,7 @@ make smoke DEVICE=<HARDWARE UDID>     # also a physical device; repeat DEVICE va
 - AXe Mirror: the whole `scripts/e2e-mirror.py`, about five minutes, which covers `remote` (pairing, streaming, taps through the app, and installing builds). It needs the internet; `--no-mirror` skips it.
 - The Mac: `list-simulators`, `list-devices`, `init`, `remote devices` and `remote builds`.
 
-It uses the same dedicated simulators as `make e2e`, turns each screen upright before its sweep (a short screen in landscape hides part of the Duo Controls page, and AXe rightly refuses an element that is off screen), and ends each split view as `PlaygroundPadWindowTests` does: Settings in the left half when the Playground fills the screen from the right, then Settings closed. iPadOS keeps a closed app's window place, and Settings kept in the right half comes back beside the Playground at its next tiling, which that suite does not expect. A physical device runs only when named, because the devices to hand are personal ones. On a device it runs the sweep and the read-only commands, presses Home, and never changes a setting, rotates, locks or shuts down. The Playground must be installable on it, as for `make e2e-devices`. AXe is built first (the SwiftPM debug build), unless `--axe <path>` names one to test. The Playground and the AXe Mirror app are built once for each change to their sources and kept in `e2e-results/smoke-cache/`. `--only iphone,duo` runs some targets.
+It uses the same dedicated simulators as `make e2e`, turns each screen upright before its sweep (a short screen in landscape hides part of the Controls page, and AXe rightly refuses an element that is off screen), and ends each split view as `PlaygroundPadWindowTests` does: Settings in the left half when the Playground fills the screen from the right, then Settings closed. iPadOS keeps a closed app's window place, and Settings kept in the right half comes back beside the Playground at its next tiling, which that suite does not expect. A physical device runs only when named, because the devices to hand are personal ones. On a device it runs the sweep and the read-only commands, presses Home, and never changes a setting, rotates, locks or shuts down. The Playground must be installable on it, as for `make e2e-devices`. AXe is built first (the SwiftPM debug build), unless `--axe <path>` names one to test. The Playground and the AXe Mirror app are built once for each change to their sources and kept in `e2e-results/smoke-cache/`. `--only iphone,duo` runs some targets.
 
 Results go to `e2e-results/smoke-<time>/`: `summary.md` has a table of passes and failures for each target and stage, which of the 32 commands ran, and each failure with its error. `results.json` has every check, `logs/` each sweep's output, and `failures/` a screenshot taken at each failed check. With every simulator working at once, a slow moment can stop a slider that takes 10 seconds alone, so a sweep with up to four failures tries them once more in the same layout once the Mac is less busy; `summary.md` lists those under "Passed on a second try". More failures than that are not retried. The script exits 1 on any failure that is not listed in `KNOWN` at the top of the script.
 
@@ -100,7 +100,7 @@ The Duo core group has 20 explicit core cases, 217 expanded cases, eight selecte
 
 ## One sweep for every context
 
-`scripts/verification/input-sweep.py` runs every input command against the Playground's Duo Controls page and judges each by the app's own record of what it received (`Documents/state.json`), never by AXe's output. It is the same script on a simulator and on a physical device, for plain commands and for agent mode, so a command that works in one context and not in another shows as a failed line.
+`scripts/verification/input-sweep.py` runs every input command against the Playground's Controls page and judges each by the app's own record of what it received (`Documents/state.json`), never by AXe's output. It is the same script on a simulator and on a physical device, for plain commands and for agent mode, so a command that works in one context and not in another shows as a failed line.
 
 ```sh
 python3 scripts/verification/input-sweep.py --udid <UDID> --mode plain --label sim-duo-right --axe .build/debug/axe --out <dir>
@@ -108,7 +108,7 @@ python3 scripts/verification/input-sweep.py --udid <UDID> --mode agent --pid --l
 python3 scripts/verification/input-sweep.py --udid <HARDWARE UDID> --device --mode agent --label duo-device --axe .build/debug/axe --out <dir>
 ```
 
-Open the Playground on its Duo Controls page first (`--launch-arg screen=duo-controls`) and arrange the layout to be checked: full screen, a half of split view, an iPad window. `--pid` names the Playground's process in every agent capture, which the right half of split view and an iPad's second window need. `--device` reads the record with `devicectl`; install the Playground on the device as `make e2e-devices` does. `--only a,b` runs the checks whose names contain one of those. On a device, whose tree has no scroll views, the scroll-inside checks use the gesture pad and the agent's swipe uses the app's one scroll area. Do not rebuild AXe while a device sweep runs: the device broker refuses a different build.
+Open the Playground on its Controls page first (`--launch-arg screen=controls`) and arrange the layout to be checked: full screen, a half of split view, an iPad window. `--pid` names the Playground's process in every agent capture, which the right half of split view and an iPad's second window need. `--device` reads the record with `devicectl`; install the Playground on the device as `make e2e-devices` does. `--only a,b` runs the checks whose names contain one of those. On a device, whose tree has no scroll views, the scroll-inside checks use the gesture pad and the agent's swipe uses the app's one scroll area. Do not rebuild AXe while a device sweep runs: the device broker refuses a different build.
 
 ## Physical devices
 
@@ -282,7 +282,7 @@ The direct Duo-only path validates an explicit available Duo UUID before simulat
 
 ### Physical tap timing and release
 
-Use `scripts/verify-physical-taps.py` for the repeatable physical-tap check. First build the normal Playground from the tracked XcodeGen setup and install it on the existing warm target. The installed app must include the `duo-controls` page and its version-6 Documents readback. Supply the complete matched AXe runtime, including its frameworks and resources. This script does not build, install or boot a simulator.
+Use `scripts/verify-physical-taps.py` for the repeatable physical-tap check. First build the normal Playground from the tracked XcodeGen setup and install it on the existing warm target. The installed app must include the `controls` page and its version-6 Documents readback. Supply the complete matched AXe runtime, including its frameworks and resources. This script does not build, install or boot a simulator.
 
 Run one device at a time, with no other UI job on that device:
 
@@ -294,7 +294,7 @@ DEVELOPER_DIR=/absolute/path/to/Xcode.app/Contents/Developer \
   --output /absolute/path/to/NEW_PHYSICAL_TAP_RESULT
 ```
 
-Keep the normal Playground running on its Duo Controls page before each run. The launch command reuses that warm app process; it does not terminate it. An app on another page fails the existing target checks without test input. Navigate to Duo Controls through the normal UI before starting a new run.
+Keep the normal Playground running on its Controls page before each run. The launch command reuses that warm app process; it does not terminate it. An app on another page fails the existing target checks without test input. Navigate to Controls through the normal UI before starting a new run.
 
 Then run the same command with the warm Duo UUID and a different new result directory. The script can use the normal Show pad button once if the controls are clipped. It does not fold or rotate the device, change app data or replay failed input.
 

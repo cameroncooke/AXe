@@ -223,7 +223,7 @@ class Target:
         done = self.axe('describe-ui', timeout=60)
         return json.loads(done.stdout) if done.returncode == 0 else []
 
-    def launch(self, screen='duo-controls'):
+    def launch(self, screen='controls'):
         if self.device:
             must(['xcrun', 'devicectl', 'device', 'process', 'launch', '--terminate-existing', '--device', self.udid,
                   BUNDLE, '--launch-arg', f'screen={screen}'], 90)
@@ -236,7 +236,7 @@ class Target:
                 time.sleep(.5)
                 return
             time.sleep(.5)
-        raise Fail('the Playground did not show its Duo Controls page')
+        raise Fail('the Playground did not show its Controls page')
 
     def sweep(self, layout, pid=False, modes=('plain', 'agent')):
         """The input sweep, plain then agent mode: tap, touch, gestures, swipe, drag, draw, slider, switches,

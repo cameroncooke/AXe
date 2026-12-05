@@ -17,8 +17,8 @@ final class AgentExamplesController: UIViewController, UITextFieldDelegate, UISc
     private let list = UIScrollView()
     private let tapCounter = UIButton(type: .system)
     private let summary = UILabel()
-    private let observer = DuoControlsTouchObserver()
-    private var contacts: [DuoControlsContact] = []
+    private let observer = ControlsTouchObserver()
+    private var contacts: [ControlsContact] = []
     private var contactsDropped = 0
     private var taps = 0
     private var textChanges = 0
@@ -225,5 +225,5 @@ private struct AgentExamplesDocument: Encodable {
     let photosStatus: Int
     let activeWindowTouches: Int
     let windowTraceDropped: Int
-    let windowTouchTrace: [DuoControlsContact]
+    let windowTouchTrace: [ControlsContact]
 }

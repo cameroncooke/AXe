@@ -15,9 +15,9 @@ struct TapCoverTests {
             [ { "type": "Application", "pid": 7, "AXLabel": "AxePlayground",
                 "frame": { "x": 0, "y": 0, "width": 402, "height": 874 },
                 "children": [
-                  { "type": "Group", "pid": 7, "AXUniqueId": "Duo Controls", "frame": { "x": 0, "y": 62, "width": 402, "height": 54 },
+                  { "type": "Group", "pid": 7, "AXUniqueId": "Controls", "frame": { "x": 0, "y": 62, "width": 402, "height": 54 },
                     "children": [
-                      { "type": "Heading", "pid": 7, "AXLabel": "Duo Controls",
+                      { "type": "Heading", "pid": 7, "AXLabel": "Controls",
                         "frame": { "x": 149, "y": 73.67, "width": 104, "height": 20.67 } } ] },
                   { "type": "ScrollArea", "pid": 7, "AXUniqueId": "feature.mainScroll",
                     "frame": { "x": 0, "y": 0, "width": 402, "height": 874 },
@@ -44,7 +44,7 @@ struct TapCoverTests {
     func scrolledUnderTheBar() throws {
         let heading = try #require(roots[0].children?[0].children?.first)
         #expect(!AccessibilityTargetResolver.owns(try element("feature.tap"), hit: [heading]))
-        #expect(AccessibilityTargetResolver.describe(heading) == "Heading 'Duo Controls'")
+        #expect(AccessibilityTargetResolver.describe(heading) == "Heading 'Controls'")
     }
 
     @Test("A lookup that finds the target, one of its parts or a container holding it reaches it")
@@ -91,9 +91,9 @@ struct TapCoverTests {
     func resolutionAndMessage() throws {
         let resolution = try AccessibilityTargetResolver.resolveTap(roots: roots, query: .id("feature.tap"))
         #expect(resolution.element?.normalizedUniqueId == "feature.tap")
-        let named = CLIErrorMapping.failure(for: ElementResolutionError.covered(by: "Heading 'Duo Controls'"))
+        let named = CLIErrorMapping.failure(for: ElementResolutionError.covered(by: "Heading 'Controls'"))
         #expect(named.code == "elementNotHittable")
-        #expect(named.message.hasPrefix("Another element, Heading 'Duo Controls', is at the matched element's tap point"))
+        #expect(named.message.hasPrefix("Another element, Heading 'Controls', is at the matched element's tap point"))
         #expect(named.message.contains("no input was sent"))
         let nothing = CLIErrorMapping.failure(for: ElementResolutionError.covered(by: nil))
         #expect(nothing.code == "elementNotHittable")

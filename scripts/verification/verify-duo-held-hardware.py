@@ -31,7 +31,7 @@ if args.public:
     # A per-proof worker is started with this flag, then stopped after safe cleanup.
     os.environ['FBSIMULATORCONTROL_LOG_HID_DETAILS'] = '1'
 args.case = ('public-held-' if args.public else 'library-held-') + args.button + '-' + args.mode
-spec = importlib.util.spec_from_file_location('duo_controls', Path(__file__).with_name('verify-duo-controls.py'))
+spec = importlib.util.spec_from_file_location('controls', Path(__file__).with_name('verify-controls.py'))
 controls = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(controls)
 check = controls.Check(args)

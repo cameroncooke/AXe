@@ -138,11 +138,11 @@ struct PlaygroundDuoSplitViewTests {
     /// The inner screen is 951 points wide in landscape; the bar between the halves is at its middle.
     private static let middle = 475.5
 
-    @Test("gesture swipe-from-bottom-edge is the home gesture on each screen", arguments: [DuoControlsPosition.outer0, .inner90])
-    func homeGesture(position: DuoControlsPosition) async throws {
+    @Test("gesture swipe-from-bottom-edge is the home gesture on each screen", arguments: [DuoPosition.outer0, .inner90])
+    func homeGesture(position: DuoPosition) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let session = try SplitViewSession()
-            _ = try await session.app.open("duo-controls", readyID: "feature.tap")
+            _ = try await session.app.open("controls", readyID: "feature.tap")
             if position.pose == .open { try await session.leaveSplitView() }
             #expect(try await session.roots().first?.label == SplitViewSession.playground)
             _ = try await session.app.run(["gesture", "swipe-from-bottom-edge"])
@@ -161,7 +161,7 @@ struct PlaygroundDuoSplitViewTests {
     func commands() async throws {
         try await withDuoPlaygroundScreen(pose: .open, rotation: 90) {
             let session = try SplitViewSession()
-            _ = try await session.app.open("duo-controls", readyID: "feature.tap")
+            _ = try await session.app.open("controls", readyID: "feature.tap")
             try await session.leaveSplitView()
             #expect(try await session.refusal(["swap"]) == "splitViewUnavailable")
 
@@ -194,7 +194,7 @@ struct PlaygroundDuoSplitViewTests {
     func readsBothApps() async throws {
         try await withDuoPlaygroundScreen(pose: .open, rotation: 90) {
             let session = try SplitViewSession()
-            _ = try await session.app.open("duo-controls", readyID: "feature.tap")
+            _ = try await session.app.open("controls", readyID: "feature.tap")
             try await session.leaveSplitView()
             _ = try await session.splitView(["left"])
             try await session.launch("com.apple.Preferences")
@@ -231,7 +231,7 @@ struct PlaygroundDuoSplitViewTests {
     func input(side: String) async throws {
         try await withDuoPlaygroundScreen(pose: .open, rotation: 90) {
             let session = try SplitViewSession()
-            let pid = try await session.app.open("duo-controls", readyID: "feature.tap")
+            let pid = try await session.app.open("controls", readyID: "feature.tap")
             try await session.leaveSplitView()
             let entered = try await session.splitView([side])
             #expect(side == "left" ? entered.left == SplitViewSession.playground : entered.right == SplitViewSession.playground)
@@ -300,7 +300,7 @@ struct PlaygroundDuoSplitViewTests {
     func agent(side: String) async throws {
         try await withDuoPlaygroundScreen(pose: .open, rotation: 90) {
             let session = try SplitViewSession()
-            let pid = try await session.app.open("duo-controls", readyID: "feature.tap")
+            let pid = try await session.app.open("controls", readyID: "feature.tap")
             try await session.leaveSplitView()
             _ = try await session.splitView([side])
 

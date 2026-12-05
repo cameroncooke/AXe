@@ -48,8 +48,8 @@ struct PlaygroundDuoSelectedSwitchTests {
         }
     }
 
-    @Test("Inactive screen and stale process refuse switch input", arguments: [DuoControlsPosition.outer0, .inner90], [false, true])
-    func rejectedSwitch(position: DuoControlsPosition, stalePID: Bool) async throws {
+    @Test("Inactive screen and stale process refuse switch input", arguments: [DuoPosition.outer0, .inner90], [false, true])
+    func rejectedSwitch(position: DuoPosition, stalePID: Bool) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let app = try await PlaygroundControlsSession()
             if position == .outer90 { try await app.show("feature.showText") }
@@ -75,8 +75,8 @@ struct PlaygroundDuoSelectedSwitchTests {
 @Suite("Playground Duo Tap Styles", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoTapStyleTests {
     @Test("Each selected tap style supports exact ID and coordinates standalone and in one-step batch",
-        arguments: [DuoControlsPosition.outer0, .inner90], ["physical", "simulator", "automatic"])
-    func style(position: DuoControlsPosition, style: String) async throws {
+        arguments: [DuoPosition.outer0, .inner90], ["physical", "simulator", "automatic"])
+    func style(position: DuoPosition, style: String) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let app = try await PlaygroundControlsSession()
             for batch in [false, true] {

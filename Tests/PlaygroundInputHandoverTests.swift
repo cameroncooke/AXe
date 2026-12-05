@@ -153,7 +153,7 @@ struct PlaygroundInputHandoverTests {
     }
 
     private static func open(_ name: String) async throws -> PlaygroundAgentFeatureSession {
-        let position: DuoControlsPosition = isDuoPlaygroundE2EEnabled ? .inner90 : .outer0
+        let position: DuoPosition = isDuoPlaygroundE2EEnabled ? .inner90 : .outer0
         let session = try await PlaygroundAgentFeatureSession.open(caseName: "handover-" + name, position: position)
         try await session.show("feature.showPad")
         try session.document.read().requireClear()

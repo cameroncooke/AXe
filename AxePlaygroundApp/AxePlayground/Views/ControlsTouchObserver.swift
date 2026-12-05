@@ -1,8 +1,8 @@
 import UIKit
 
 /// A public, non-recognizing observer for real contacts inside this normal page.
-final class DuoControlsTouchObserver: UIGestureRecognizer {
-    var onContact: ((DuoControlsContact) -> Void)?
+final class ControlsTouchObserver: UIGestureRecognizer {
+    var onContact: ((ControlsContact) -> Void)?
     private var contacts: [ObjectIdentifier: Int] = [:]
     private var nextID = 0
     var activeCount: Int { contacts.count }
@@ -42,12 +42,12 @@ final class DuoControlsTouchObserver: UIGestureRecognizer {
         guard let identity = contactID ?? contacts[ObjectIdentifier(touch)] else { return }
         let point = touch.location(in: view?.window)
         let hit = touch.view.map { $0.accessibilityIdentifier ?? String(describing: type(of: $0)) } ?? "(none)"
-        onContact?(DuoControlsContact(contactID: identity, phase: phase, x: Double(point.x), y: Double(point.y),
+        onContact?(ControlsContact(contactID: identity, phase: phase, x: Double(point.x), y: Double(point.y),
             timestamp: touch.timestamp, activeTouches: contacts.count, hitView: hit))
     }
 }
 
-final class DuoControlsPad: UIView {
+final class ControlsPad: UIView {
     var onTouches: ((String, Set<UITouch>) -> Void)?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {

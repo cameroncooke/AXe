@@ -19,7 +19,7 @@ enum PlaygroundAgentInterruptedAction: String, CaseIterable, Sendable {
     var typing: Bool { self == .typeOpening || self == .typeRotate }
     var slider: Bool { self == .referenceSliderFold || self == .referenceSliderRotate }
     var contacts: Int { typing || self == .batchFold ? 0 : self == .referencePinchFold || self == .referencePinchRotate || self == .independentPairFold ? 2 : 1 }
-    var position: DuoControlsPosition {
+    var position: DuoPosition {
         if self == .typeOpening { return .outer0 }
         if self == .coordinateSwipeRotate { return .outer90 }
         if self == .independentPairFold || self == .referenceHoldFold || self == .referenceDragFold { return .inner270 }

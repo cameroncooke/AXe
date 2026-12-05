@@ -29,7 +29,7 @@
     "PlaygroundDuoAdditionalInterruptionTests.swift",
     "PlaygroundDuoAgentInterruptionTests.swift",
     "PlaygroundDuoBatchCoverageTests.swift",
-    "PlaygroundDuoControlsSupport.swift",
+    "PlaygroundControlsSupport.swift",
     "PlaygroundDuoCoreTests.swift",
     "PlaygroundDuoGestureCoverageTests.swift",
     "PlaygroundDuoHardwareInterruptionTests.swift",
@@ -248,7 +248,7 @@
     },
     {
       "environment": "AXE_VERIFY_DUO_CONTROLS_PATH",
-      "source": "scripts/verification/verify-duo-controls.py"
+      "source": "scripts/verification/verify-controls.py"
     },
     {
       "environment": "AXE_VERIFY_DUO_HELD_KEY_PATH",

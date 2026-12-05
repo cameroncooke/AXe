@@ -28,7 +28,7 @@ struct PlaygroundPadWindowTests {
     @Test("Tile two windows, read and tap each where it is, swap them and fill the screen again")
     func tileReadSwapAndFill() async throws {
         let session = try SplitViewSession()
-        let pid = try await session.app.open("duo-controls", readyID: "feature.tap")
+        let pid = try await session.app.open("controls", readyID: "feature.tap")
         let documents = try await PlaygroundDocumentReader<PlaygroundControlsDocument>(
             udid: session.app.udid, pid: pid, fileName: "state.json")
         let none = SplitViewReceipt(split: false, pinned: false, left: nil, right: nil)
@@ -76,7 +76,7 @@ struct PlaygroundPadWindowTests {
     @Test("In landscape the same reads, taps and tiling work, and the iPad is left upright")
     func landscape() async throws {
         let session = try SplitViewSession()
-        let pid = try await session.app.open("duo-controls", readyID: "feature.tap")
+        let pid = try await session.app.open("controls", readyID: "feature.tap")
         let documents = try await PlaygroundDocumentReader<PlaygroundControlsDocument>(
             udid: session.app.udid, pid: pid, fileName: "state.json")
         let none = SplitViewReceipt(split: false, pinned: false, left: nil, right: nil)

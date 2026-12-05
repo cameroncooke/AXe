@@ -4,8 +4,8 @@ import Testing
 
 @Suite("Playground Duo Retained Single Input", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoRetainedInputTests {
-    @Test("Raw down, move and up keep one real finger", arguments: [DuoControlsPosition.outer0, .inner90])
-    func rawRetained(position: DuoControlsPosition) async throws {
+    @Test("Raw down, move and up keep one real finger", arguments: [DuoPosition.outer0, .inner90])
+    func rawRetained(position: DuoPosition) async throws {
         try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
             let app = try await PlaygroundControlsSession()
             let frame = try await app.frame("feature.pad")

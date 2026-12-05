@@ -4,7 +4,7 @@ import Testing
 enum PlaygroundDuoChange: String, CaseIterable { case fold, rotate, open }
 
 /// The case will change the layout itself, so it verifies the new target separately.
-func prepareDuoControls(_ position: DuoControlsPosition) async throws -> PlaygroundControlsSession {
+func prepareDuoControls(_ position: DuoPosition) async throws -> PlaygroundControlsSession {
     let simulator = try DuoPlaygroundSession()
     let original = try await simulator.catalogue()
     let current = try await simulator.position(position.pose, rotation: position.rotation, boot: original.bootIdentity)
