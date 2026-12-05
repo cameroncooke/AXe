@@ -251,6 +251,16 @@ struct SplitViewPadTests {
             == [Self.window("AxePlayground", 0, 0, 405, 1057), Self.window("Settings", 415, 0, 405, 1057)])
         #expect(Self.window("Settings", 415, 0, 405, 1057).controlPoints == [CGPoint(x: 456, y: 54), CGPoint(x: 456, y: 32)])
     }
+
+    @Test("A window set aside for the home screen is brought back by a tap on the strip still showing")
+    func slidAsidePoint() {
+        // Measured: the card of a window slid off the left side, 42 points of it on screen.
+        #expect(Self.window("AxePlayground", -261, 114, 303, 824).slidAsidePoint(on: Self.screen) == CGPoint(x: 21, y: 526))
+        #expect(Self.window("AxePlayground", 778, 114, 303, 824).slidAsidePoint(on: Self.screen) == CGPoint(x: 799, y: 526))
+        // A window on screen needs no tap, and one wholly off screen offers nowhere to tap.
+        #expect(Self.window("AxePlayground", 0, 0, 405, 1057).slidAsidePoint(on: Self.screen) == nil)
+        #expect(Self.window("AxePlayground", -400, 114, 303, 824).slidAsidePoint(on: Self.screen) == nil)
+    }
 }
 
 

@@ -156,6 +156,17 @@ struct PadWindow: Equatable, Sendable {
         [CGPoint(x: frame.minX + 41, y: frame.minY + 54), CGPoint(x: frame.minX + 41, y: frame.minY + 32)]
     }
 
+    /// Where to tap a tiled window that has slid aside for the home screen, which leaves a strip of it
+    /// at the screen's edge and its controls off screen: the middle of the strip. A tap there brings
+    /// the window back to its half, as a person would (iPad simulator, iPadOS 27.3: a card from x -261
+    /// to 42 came back as a window 405 points wide). Nil for a window that is on screen.
+    func slidAsidePoint(on screen: CGSize) -> CGPoint? {
+        guard frame.minX < -1 || frame.maxX > screen.width + 1 else { return nil }
+        let strip = frame.intersection(CGRect(origin: .zero, size: screen))
+        guard !strip.isNull, strip.width >= 4, strip.height >= 4 else { return nil }
+        return CGPoint(x: strip.midX, y: strip.midY)
+    }
+
     /// The frame of an element found at `point`, in the interface's coordinates. SpringBoard, which
     /// draws the window controls and menus, reports frames in the panel's own portrait orientation, so on
     /// a quarter-turned screen a frame that does not hold the point it was found at is turned.
@@ -503,6 +514,19 @@ struct SplitView: PhysicalDeviceCommand {
             throw CLIOutputFailure(code: "splitViewActionFailed",
                 message: "\(window.name)'s window controls were not found. Another window may cover them.")
         }
+        /// The window, brought back to its half first if it has slid aside for the home screen.
+        func onScreen(_ window: PadWindow) async throws -> PadWindow {
+            guard let point = window.slidAsidePoint(on: screen) else { return window }
+            try await touch([.init(point: point, time: 0), .init(point: point, time: 0.06)])
+            let deadline = ContinuousClock.now + .seconds(3)
+            repeat {
+                try await Task.sleep(for: .milliseconds(300))
+                if let back = try await windows().first(where: { $0.name == window.name }),
+                   back.slidAsidePoint(on: screen) == nil { return back }
+            } while ContinuousClock.now < deadline
+            throw CLIOutputFailure(code: "splitViewActionFailed",
+                message: "\(window.name)'s window, set aside for the home screen, did not come back.")
+        }
         /// Taps the window's controls, which then show Close, Minimise and Zoom, and taps Minimise.
         func minimise(_ window: PadWindow) async throws {
             let controls = try await controls(of: window, pullingCorner: false)
@@ -561,7 +585,7 @@ struct SplitView: PhysicalDeviceCommand {
                   let window = before.first(where: { $0.name == name }) else {
                 throw CLIOutputFailure(code: "splitViewUnavailable", message: "The \(side ?? "") half has no app window.")
             }
-            try await choose("Fill", for: window)
+            try await choose("Fill", for: try await onScreen(window))
             // The other window stays where it was, in front of the one that now fills the screen.
             // Where the filled window came to the front the other is covered, and there is nothing to do.
             try await Task.sleep(for: .milliseconds(900))
