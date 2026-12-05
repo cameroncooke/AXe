@@ -57,7 +57,9 @@ struct PlaygroundRawInputAdmissionTests {
     }
 
     private func concurrentInput(_ session: PlaygroundAgentFeatureSession, owner: HeldOwner, action: CompetingAction) async throws {
-        let seed = owner == .key ? String(repeating: "A", count: 256) : "AAAAAA"
+        // A 4-second Backspace hold deleted 37 characters on the iPhone (iOS key repeat); 128 leaves
+        // over three times that, so the field is never emptied, and types in half the time 256 took.
+        let seed = owner == .key ? String(repeating: "A", count: 128) : "AAAAAA"
         let initial = try await seededField(session, seed: seed)
         let coordinates = try await buttonCoordinates(session).arguments
         let heldArguments: [String]
