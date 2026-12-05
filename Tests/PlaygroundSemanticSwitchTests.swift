@@ -1,63 +1,52 @@
 import Foundation
 import Testing
 
+/// Native activation through AXPress, every check in one launch on the reference iPhone. AXPress sends
+/// no HID input and its target and outcome do not depend on the screen, so the Duo's inner and tabletop
+/// copies of the switch check added nothing; selected acquisition on the inner screen stays proved by
+/// the Duo suites that tap by ID there.
 @Suite("Playground Semantic Switch E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundSemanticSwitchTests {
-    @Test("Semantic switch activation reports and causes a real state change")
-    func switchValueChange() async throws { try await verifySemanticSwitch(position: .outer0, tabletop: false) }
-
-    @Test("An agent tap misses a row exposed as one Button; an agent press runs its action and returns the screen")
-    func agentPressOnMergedRow() async throws {
-        let session = try await PlaygroundAgentFeatureSession.open(caseName: "semantic-button-agent")
-        try await session.show("feature.showText")
-        let before = try session.document.read()
-        // The tap is a real touch at the row's centre, which is empty space beside the trailing button.
-        let tapped = try await session.command(["tap"] + (try session.contextArguments(try await session.capture(), identifier: "feature.mergedRow")))
-        try #require(tapped.exitCode == 0)
-        try await Task.sleep(nanoseconds: 700_000_000)
-        try #require(try session.document.read().count("mergedRowAction") == before.count("mergedRowAction"))
-        let pressed = try await session.command(["tap", "--semantic-press"]
-            + (try session.contextArguments(try await session.capture(), identifier: "feature.mergedRow")))
-        try #require(pressed.exitCode == 0)
-        let reply = try session.decodeAgent(pressed.output)
-        try #require(!reply.didError && reply.data.capture != nil)
-        try #require(pressed.output.contains("\"kind\":\"press\"") && pressed.output.contains("\"outcome\":\"buttonPressAccepted\""))
-        _ = try await session.document.waitFor("one merged row action") {
-            $0.count("mergedRowAction") == before.count("mergedRowAction") + 1
+    @Test("Semantic press changes the real switch and runs a merged row's action, which an agent tap misses")
+    func semanticPress() async throws {
+        let session = try await PlaygroundAgentFeatureSession.open(caseName: "semantic-press")
+        try await controlsCheck("semantic switch activation reports and causes a real state change") {
+            try await verifySemanticSwitch(session)
         }
-    }
-
-    @Test("Semantic press runs the action of a row exposed as one Button")
-    func mergedRowButtonPress() async throws {
-        let session = try await PlaygroundAgentFeatureSession.open(caseName: "semantic-button")
-        try await session.show("feature.showText")
-        let before = try session.document.read()
-        let result = try await session.command(["tap", "--semantic-press", "--id", "feature.mergedRow",
-            "--expected-pid", String(session.pid)] + session.selectedFlags)
-        try #require(result.exitCode == 0)
-        let value = try SemanticSwitchReceipt.decode(result.output)
-        try #require(value.outcome == "buttonPressAccepted" && value.ax.press.targetRole == "Button")
-        _ = try await session.document.waitFor("one merged row action") {
-            $0.count("mergedRowAction") == before.count("mergedRowAction") + 1
+        try await controlsCheck("an agent tap misses a row exposed as one Button; an agent press runs its action and returns the screen") {
+            try await session.show("feature.showText")
+            let before = try session.document.read()
+            // The tap is a real touch at the row's centre, which is empty space beside the trailing button.
+            let tapped = try await session.command(["tap"] + (try session.contextArguments(try await session.capture(), identifier: "feature.mergedRow")))
+            try #require(tapped.exitCode == 0)
+            try await Task.sleep(nanoseconds: 700_000_000)
+            try #require(try session.document.read().count("mergedRowAction") == before.count("mergedRowAction"))
+            let pressed = try await session.command(["tap", "--semantic-press"]
+                + (try session.contextArguments(try await session.capture(), identifier: "feature.mergedRow")))
+            try #require(pressed.exitCode == 0)
+            let reply = try session.decodeAgent(pressed.output)
+            try #require(!reply.didError && reply.data.capture != nil)
+            try #require(pressed.output.contains("\"kind\":\"press\"") && pressed.output.contains("\"outcome\":\"buttonPressAccepted\""))
+            _ = try await session.document.waitFor("one merged row action") {
+                $0.count("mergedRowAction") == before.count("mergedRowAction") + 1
+            }
+        }
+        try await controlsCheck("selected semantic press runs the action of a row exposed as one Button") {
+            try await session.show("feature.showText")
+            let before = try session.document.read()
+            let result = try await session.command(["tap", "--semantic-press", "--id", "feature.mergedRow",
+                "--expected-pid", String(session.pid)] + session.selectedFlags)
+            try #require(result.exitCode == 0)
+            let value = try SemanticSwitchReceipt.decode(result.output)
+            try #require(value.outcome == "buttonPressAccepted" && value.ax.press.targetRole == "Button")
+            _ = try await session.document.waitFor("one merged row action") {
+                $0.count("mergedRowAction") == before.count("mergedRowAction") + 1
+            }
         }
     }
 }
 
-@Suite("Playground Duo Semantic Switch E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
-struct PlaygroundDuoSemanticSwitchTests {
-    @Test("The open inner landscape switch changes through native activation")
-    func innerSwitchValueChange() async throws { try await verifySemanticSwitch(position: .inner90, tabletop: false) }
-    @Test("The tabletop inner landscape switch changes through native activation")
-    func tabletopSwitchValueChange() async throws { try await verifySemanticSwitch(position: .inner90, tabletop: true) }
-}
-
-private func verifySemanticSwitch(position: DuoPosition, tabletop: Bool) async throws {
-    let session = try await PlaygroundAgentFeatureSession.open(caseName: "semantic-" + position.rawValue + (tabletop ? "-tabletop" : ""), position: position)
-    if tabletop {
-        let device = try DuoPlaygroundSession()
-        let current = try await device.catalogue()
-        _ = try await device.setPose(.tabletop, boot: current.bootIdentity)
-    }
+private func verifySemanticSwitch(_ session: PlaygroundAgentFeatureSession) async throws {
     try await session.show("feature.showText")
     let before = try session.document.read()
     try #require(!before.switchOn)
