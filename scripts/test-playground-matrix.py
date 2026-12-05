@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 import xml.etree.ElementTree as ET
@@ -130,12 +131,17 @@ def require_input_clear(identifier):
 
 class ResourceSamples:
     def __init__(self, probe, output):
+        self.lock = threading.Lock()
         self.probe, self.output = probe, output
         self.previous, self.measured_at = {}, None
         self.started = self.next_sample = time.monotonic()
         self.count, self.last = 0, None
 
     def sample(self, force=False):
+        with self.lock:
+            self._sample(force)
+
+    def _sample(self, force):
         if not force and time.monotonic() < self.next_sample:
             return
         try:
@@ -181,9 +187,13 @@ class OwnedCommands:
         self.children = []
         self.interrupted_by = self.interrupted_at = self.shutdown_child = None
         self.resources = None
+        # Simulators can run side by side (--parallel), each on its own thread.
+        self.lock = threading.RLock()
 
     def save(self):
-        (self.output / 'result.json').write_text(json.dumps(self.report, indent=2) + '\n')
+        with self.lock:
+            text = json.dumps(self.report, indent=2) + '\n'
+            (self.output / 'result.json').write_text(text)
 
     def interrupt(self, number, _frame):
         if self.interrupted_by is None:
@@ -199,8 +209,9 @@ class OwnedCommands:
             self.check_interruption()
         entry = dict(name=name, argv=[str(value) for value in command], startedAt=time.time(),
                      startedMonotonic=time.monotonic(), signals=[], cleanupOnly=cleanup_only)
-        self.report['commands'].append(entry)
-        self.save()
+        with self.lock:
+            self.report['commands'].append(entry)
+            self.save()
         with (self.output / (name + '.log')).open('xb') as log:
             if not cleanup_only:
                 self.check_interruption()
@@ -318,6 +329,7 @@ def main():
     parser.add_argument('--developer-dir', default=os.environ.get('DEVELOPER_DIR'))
     parser.add_argument('--group', action='append', default=[], help='Run only this test group of the selected suite (repeatable) while fixing a failure.')
     parser.add_argument('--output', type=Path, required=True, help='New result directory; existing results are never replaced.')
+    parser.add_argument('--parallel', action='store_true', help='Run the simulators side by side, one thread each.')
     args = parser.parse_args()
     for wiped in ('build_products', 'build_derived_data'):
         if (ROOT / wiped) in [args.output.resolve(), *args.output.resolve().parents]:
@@ -350,7 +362,7 @@ def main():
     report = dict(status='RUNNING', requestedSuite=args.suite, requestedGroups=args.group, requestedDevices=args.only or 'iphone,duo,ipad',
                   cli=str(args.axe), cliSHA256=digest(args.axe), payloadBefore=payload_manifest(args.axe.parent),
                   sourceHashes={}, runnerSHA256=digest(Path(__file__)), commands=[], devices=[], startedAt=time.time())
-    owned = None
+    owned = set()
     commands = OwnedCommands(args.output, env, report)
     run, save = commands.run, commands.save
     signal.signal(signal.SIGINT, commands.interrupt)
@@ -550,27 +562,36 @@ let package = Package(name: "PlaygroundChecks", platforms: [.macOS(.v14)],
         hub = Path(developer).parent / 'Applications/DeviceHub.app'
         if hub.is_dir():
             run('start-device-hub', ['open', '-g', str(hub)])
-        for kind, identifier in requested:
+        fresh_boot_minutes = config.get('freshBootAfterMinutes', {})
+
+        def run_device(kind, identifier):
             device = devices[identifier]
             case = dict(kind=kind, udid=identifier, runtime=device['runtime'], name=device['name'], initialState=device['state'], status='RUNNING')
-            report['devices'].append(case)
-            owned = identifier if device['state'] == 'Shutdown' else None
+            with commands.lock:
+                report['devices'].append(case)
+            if device['state'] == 'Shutdown':
+                owned.add(identifier)
             try:
                 require_input_clear(identifier)
                 if device['state'] == 'Shutdown':
                     run(kind + '-boot', ['xcrun', 'simctl', 'boot', identifier])
                 run(kind + '-boot-ready', ['xcrun', 'simctl', 'bootstatus', identifier, '-b'], timeout=BOOT_READY_SECONDS)
+                booted_at = time.monotonic() if device['state'] == 'Shutdown' else None
                 case['bootObserved'] = True
                 case['displayReadAttempts'] = wait_for_displays(run, kind, args.axe, identifier)
                 run(kind + '-install', ['xcrun', 'simctl', 'install', identifier, str(app)])
                 suites = planned_suites(kind, args, config)
                 case['suites'] = []
-                for index, suite in enumerate(suites):
+                for suite in suites:
                     require_input_clear(identifier)
                     fresh_boot = None
-                    # The first group also starts fresh unless this run booted the device itself.
-                    if kind in config.get('freshBootPerGroup', []) and (index > 0 or device['state'] != 'Shutdown'):
+                    # A device that slows after long input (the Duo: hinge reads time out, guest barriers go
+                    # unanswered) starts fresh, and boots again once it has been up for the configured time.
+                    # Its first suite starts fresh unless this run booted it.
+                    limit = fresh_boot_minutes.get(kind)
+                    if limit is not None and (booted_at is None or time.monotonic() - booted_at > limit * 60):
                         fresh_boot = reboot(run, kind + '-' + suite, args.axe, identifier)
+                        booted_at = time.monotonic()
                     expected = expected_counts[suite]
                     xml = args.output / (kind + '-' + suite + '.xml')
                     events = args.output / (kind + '-' + suite + '-events.jsonl')
@@ -596,27 +617,45 @@ let package = Package(name: "PlaygroundChecks", platforms: [.macOS(.v14)],
                     result['artifactDirectory'] = str(args.output / (kind + '-' + suite + '-artifacts'))
                     if fresh_boot:
                         result['freshBoot'] = fresh_boot
-                    case['suites'].append(result)
+                    with commands.lock:
+                        case['suites'].append(result)
                     save()
                     if result['status'] != 'PASS':
                         print(f'{kind}/{suite}: ' + result.get('error', failure or 'Failed'), file=sys.stderr)
                 case['status'] = 'PASS' if all(item['status'] == 'PASS' for item in case['suites']) else 'FAIL'
-            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired, ET.ParseError) as error:
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired, ET.ParseError, RunInterrupted) as error:
                 case.update(status='FAIL', error=str(error))
                 print(str(error), file=sys.stderr)
             finally:
                 if commands.interrupted_by is None:
-                    final_inventory = json.loads(run(kind + '-final-state', ['xcrun', 'simctl', 'list', 'devices', '-j']))
-                    final_rows = [row for rows in final_inventory['devices'].values() for row in rows
-                                  if row['udid'] == identifier]
-                    case['leftBooted'] = len(final_rows) == 1 and final_rows[0]['state'] == 'Booted'
-                    lifecycle_passed = any(item['name'] in config['runLast'] and item['status'] == 'PASS' for item in case.get('suites', []))
-                    expected_state = 'Shutdown' if lifecycle_passed else 'Booted' if case.get('bootObserved') else case['initialState']
-                    case['expectedFinalState'] = expected_state
-                    if len(final_rows) != 1 or final_rows[0]['state'] != expected_state:
-                        case.update(status='FAIL', finalStateError='Unexpected simulator state; expected ' + expected_state)
-                    owned = None
+                    try:
+                        final_inventory = json.loads(run(kind + '-final-state', ['xcrun', 'simctl', 'list', 'devices', '-j']))
+                    except (RuntimeError, ValueError, subprocess.TimeoutExpired, RunInterrupted) as error:
+                        case.update(status='FAIL', finalStateError='Could not read the final state: ' + str(error))
+                    else:
+                        final_rows = [row for rows in final_inventory['devices'].values() for row in rows
+                                      if row['udid'] == identifier]
+                        case['leftBooted'] = len(final_rows) == 1 and final_rows[0]['state'] == 'Booted'
+                        lifecycle_passed = any(item['name'] in config['runLast'] and item['status'] == 'PASS' for item in case.get('suites', []))
+                        expected_state = 'Shutdown' if lifecycle_passed else 'Booted' if case.get('bootObserved') else case['initialState']
+                        case['expectedFinalState'] = expected_state
+                        if len(final_rows) != 1 or final_rows[0]['state'] != expected_state:
+                            case.update(status='FAIL', finalStateError='Unexpected simulator state; expected ' + expected_state)
+                        owned.discard(identifier)
                 save()
+
+        if args.parallel:
+            # Each simulator on its own thread; a suite's own steps stay in order.
+            threads = [threading.Thread(target=run_device, args=device, name=device[0]) for device in requested]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                while thread.is_alive():
+                    thread.join(0.2)
+        else:
+            for kind, identifier in requested:
+                run_device(kind, identifier)
+        commands.check_interruption()
         report['status'] = 'PASS' if all(item['status'] == 'PASS' for item in report['devices']) else 'FAIL'
     except (RunInterrupted, KeyboardInterrupt) as error:
         report.update(status='INTERRUPTED', error=str(error))
@@ -626,8 +665,8 @@ let package = Package(name: "PlaygroundChecks", platforms: [.macOS(.v14)],
     finally:
         try:
             if commands.interrupted_by is None:
-                if owned:
-                    run('cleanup-shutdown', ['xcrun', 'simctl', 'shutdown', owned], timeout=45, shutdown=True)
+                for identifier in sorted(owned):
+                    run('cleanup-shutdown-' + identifier, ['xcrun', 'simctl', 'shutdown', identifier], timeout=45, shutdown=True)
                 commands.stop_groups(commands.children)
                 report['allOwnedGroupsStopped'] = not commands.remaining(commands.children)
         except RunInterrupted:
@@ -636,7 +675,8 @@ let package = Package(name: "PlaygroundChecks", platforms: [.macOS(.v14)],
             report.update(status='FAIL', cleanupError=str(error))
         finally:
             if commands.interrupted_by is not None:
-                commands.cancel_cleanup(['xcrun', 'simctl', 'shutdown', owned] if owned else None)
+                commands.cancel_cleanup(['/bin/sh', '-c', '; '.join('xcrun simctl shutdown ' + identifier for identifier in sorted(owned))]
+                                        if owned else None)
         try:
             suites = [suite for device in report['devices'] for suite in device.get('suites', [])]
             report['checks'] = {key: sum(suite.get(key, 0) for suite in suites)

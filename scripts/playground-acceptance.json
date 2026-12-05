@@ -211,9 +211,9 @@
   "runLast": [
     "PlaygroundSimulatorLifecycleTests"
   ],
-  "freshBootPerGroup": [
-    "duo"
-  ],
+  "freshBootAfterMinutes": {
+    "duo": 25
+  },
   "pendingManifests": [],
   "nativeTools": [
     {
@@ -562,7 +562,7 @@
   "profileNotes": {
     "ipad": "Existing baseline core, keyboard, agent, ordinary regression and real window checks only. The new generic agent cases retain the prior iPhone and Duo scope.",
     "lifecycle": "Run last, after local package checks. This case leaves Duo shut down.",
-    "freshBootPerGroup": "Each listed device reboots before every group, except a first group that follows the run's own boot. After about an hour of input the Duo simulator's hinge reads time out and guest barriers go unanswered until a reboot."
+    "freshBootAfterMinutes": "Each listed device starts its first suite fresh unless the run booted it, then boots again before a suite once it has been up for that many minutes. After about an hour of input the Duo simulator's hinge reads time out and guest barriers go unanswered until a reboot; rebooting before every suite cost about 11 minutes a run."
   },
   "suiteSources": {
     "PlaygroundCoreTests": "PlaygroundCoreTests.swift",
