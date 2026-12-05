@@ -72,76 +72,84 @@ struct PlaygroundOrdinaryTextTests {
     }
 }
 
-/// Plain hardware buttons on an ordinary iPhone. Each case returns the same Playground process
-/// to the front, so later cases start from the app.
+/// Plain hardware buttons on an ordinary iPhone, on one Playground process: each check returns that
+/// process to the front, so the next one starts from the app.
 @Suite("Playground Ordinary Button E2E", .serialized, .enabled(if: isOrdinaryPlaygroundE2EEnabled))
 struct PlaygroundOrdinaryButtonTests {
-    @Test("Home sends the Playground to the background")
-    func home() async throws {
+    @Test("Home backgrounds the app; lock, wake and unlock; Apple Pay's double press reaches SpringBoard; a timed Siri press activates Siri")
+    func buttons() async throws {
         let app = try OrdinaryPlaygroundSession()
         let pid = try await app.launchApp()
+        try await home(app, pid: pid)
+        try await lockAndWake(app, pid: pid)
+        try await applePay(app, pid: pid)
+        try await siri(app, pid: pid)
+    }
+
+    /// Home sends the Playground to the background.
+    private func home(_ app: OrdinaryPlaygroundSession, pid: Int32) async throws {
         try await app.run(["button", "home"])
         try await app.waitForPlaygroundInBackground()
         try await app.resume(pid)
     }
 
-    @Test("Lock blanks and locks the screen, the side button wakes it and a swipe unlocks it")
-    func lockAndWake() async throws {
-        let app = try OrdinaryPlaygroundSession()
-        let pid = try await app.launchApp()
+    /// Lock blanks and locks the screen, the side button wakes it and a swipe unlocks it.
+    private func lockAndWake(_ app: OrdinaryPlaygroundSession, pid: Int32) async throws {
         try await app.waitForSpringBoard("lockstate", 0)
         try await app.run(["button", "lock"])
         try await app.waitForSpringBoard("lockstate", 1)
         try await app.waitForSpringBoard("hasBlankedScreen", 1)
-        try await app.run(["button", "side-button"])
-        try await app.waitForSpringBoard("hasBlankedScreen", 0)
-        try await app.waitForSpringBoard("lockstate", 1)
-        let roots = try await app.systemRoots()
-        let root = try #require(roots.first { $0.type == "Application" })
-        let frame = try app.core.frame(of: root)
-        let x = Int(frame.x + frame.width / 2)
-        try await app.run(["swipe", "--start-x", String(x), "--start-y", String(Int(frame.y + frame.height - 2)),
-            "--end-x", String(x), "--end-y", String(Int(frame.y + frame.height * 0.25)), "--duration", "0.5"])
-        try await app.waitForSpringBoard("lockstate", 0)
+        try await app.wakeAndUnlock()
         try await app.resume(pid)
     }
 
-    @Test("A timed Siri press opens Siri; Home closes it")
-    func siri() async throws {
-        let app = try OrdinaryPlaygroundSession()
-        let pid = try await app.launchApp()
-        // The simulator's Siri looks for nearby devices each time it opens, finds none and asks
-        // to be dismissed. That request usually lands before Siri is shown; when it lands just
-        // after, Siri closes within a few milliseconds of opening. A press that SpringBoard logged
-        // as received may therefore be repeated; a press it never received fails the test.
-        var opened = false
-        for _ in 1...3 where !opened {
-            let pressed = Date()
-            try await app.run(["button", "siri", "--duration", "0.2"])
-            opened = (try? await app.waitForSystem("the Siri window", timeout: 6) { roots in
-                UIStateParser.findElement(in: roots, withIdentifier: "siri-interface-window") != nil
-            }) != nil
-            if !opened {
-                try #require(try await app.siriReceivedPress(since: pressed), "Siri did not receive the button press.")
-            }
-        }
-        try #require(opened, "Siri received three presses and stayed closed each time.")
-        try await app.run(["button", "home"])
-        _ = try await app.waitForSystem("Siri to close") { roots in
-            UIStateParser.findElement(in: roots, withIdentifier: "siri-interface-window") == nil
-        }
-        try await app.resume(pid)
-    }
-
-    @Test("The Apple Pay button is delivered and the same app returns")
-    func applePay() async throws {
-        let app = try OrdinaryPlaygroundSession()
-        let pid = try await app.launchApp()
+    /// Apple Pay is a double press of the side button. SpringBoard logs each press of that button it
+    /// receives, so the check is two presses, both released. What SpringBoard then does depends on the
+    /// device: with no card set up an iPad simulator locks, and payment UI may cover the app.
+    private func applePay(_ app: OrdinaryPlaygroundSession, pid: Int32) async throws {
+        let pressed = Date()
         try await app.run(["button", "apple-pay"])
-        let roots = try await app.systemRoots()
-        if UIStateParser.findElement(in: roots, withIdentifier: "tap-test-screen") == nil {
+        let lines = try await app.waitForSpringBoardLog(since: pressed, containing: ["Lock button down: state="],
+            description: "two released side-button presses") { lines in
+            lines.filter { $0.text.contains("state=3") }.count >= 2
+        }
+        let downs = lines.filter { $0.text.contains("Lock button down: state=1") }
+        let ups = lines.filter { $0.text.contains("Lock button down: state=3") }
+        try #require(downs.count == 2 && ups.count == 2, "SpringBoard logged \(downs.count) presses and \(ups.count) releases: \(lines)")
+        if try await app.springBoardState("lockstate") == 1 {
+            try await app.wakeAndUnlock()
+        } else if UIStateParser.findElement(in: try await app.systemRoots(), withIdentifier: "tap-test-screen") == nil {
             try await app.run(["button", "home"])
         }
+        try await app.resume(pid)
+    }
+
+    /// One timed Siri press. SpringBoard logs the press and its release (0.2 s apart) and activates
+    /// Siri's presentation. The simulator's Siri then looks for nearby devices, finds none and usually
+    /// dismisses itself within a tenth of a second ("dismissal reason LostMyriadElection"); otherwise its
+    /// window shows and Home closes it. Either outcome follows a press Siri received; the press is not
+    /// repeated.
+    private func siri(_ app: OrdinaryPlaygroundSession, pid: Int32) async throws {
+        let isWindow = { (roots: [UIElement]) in UIStateParser.findElement(in: roots, withIdentifier: "siri-interface-window") != nil }
+        let pressed = Date()
+        try await app.run(["button", "siri", "--duration", "0.2"])
+        let shown = (try? await app.waitForSystem("the Siri window", timeout: 6, matches: isWindow)) != nil
+        let down = "#activation buttonDownFromButtonIdentifier:SiriButtonIdentifierLongPressVoiceCommandButton"
+        let up = "Siri VoiceCommand button up"
+        let activated = "SiriPresentationSpringBoardMainScreenIdentifier: transitioning from SASRequestStateOff to SASRequestStateStarting"
+        let lostElection = "dismissal reason LostMyriadElection"
+        let lines = try await app.waitForSpringBoardLog(since: pressed, containing: [down, up, activated, lostElection],
+            description: "the Siri press, its release and Siri's activation") { lines in
+            [down, up, activated].allSatisfy { text in lines.contains { $0.text.contains(text) } }
+                && (shown || lines.contains { $0.text.contains(lostElection) })
+        }
+        let downTime = try #require(lines.first { $0.text.contains(down) }?.time)
+        let upTime = try #require(lines.first { $0.text.contains(up) }?.time)
+        let held = upTime.timeIntervalSince(downTime)
+        try #require((0.15...0.6).contains(held), "SpringBoard saw the 0.2-second Siri press held for \(held) seconds.")
+        print("Siri was activated and \(shown ? "showed its window" : "dismissed itself after losing the nearby-device election").")
+        try await app.run(["button", "home"])
+        _ = try await app.waitForSystem("Siri to close") { !isWindow($0) }
         try await app.resume(pid)
     }
 }
@@ -178,6 +186,20 @@ extension OrdinaryPlaygroundSession {
         }
     }
 
+    /// Wakes a locked, blanked screen with the side button and unlocks it with a swipe up from the bottom edge.
+    func wakeAndUnlock() async throws {
+        try await run(["button", "side-button"])
+        try await waitForSpringBoard("hasBlankedScreen", 0)
+        try await waitForSpringBoard("lockstate", 1)
+        let roots = try await systemRoots()
+        let root = try #require(roots.first { $0.type == "Application" })
+        let frame = try core.frame(of: root)
+        let x = Int(frame.x + frame.width / 2)
+        try await run(["swipe", "--start-x", String(x), "--start-y", String(Int(frame.y + frame.height - 2)),
+            "--end-x", String(x), "--end-y", String(Int(frame.y + frame.height * 0.25)), "--duration", "0.5"])
+        try await waitForSpringBoard("lockstate", 0)
+    }
+
     func systemRoots() async throws -> [UIElement] {
         try UIStateParser.parseDescribeUIRoots(try await run(["describe-ui"]))
     }
@@ -206,32 +228,53 @@ extension OrdinaryPlaygroundSession {
         }
     }
 
-    /// Whether SpringBoard logged a Siri button press at or after this time.
-    func siriReceivedPress(since start: Date) async throws -> Bool {
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        let received = "#activation buttonDownFromButtonIdentifier:SiriButtonIdentifierLongPressVoiceCommandButton"
+    /// SpringBoard's log lines, logged at or after `start`, that contain any of `texts`, read until
+    /// `matches` accepts them. The log reaches `log show` a moment after the event.
+    func waitForSpringBoardLog(since start: Date, containing texts: [String], description: String,
+                               timeout: TimeInterval = 15,
+                               matches: ([(time: Date, text: String)]) -> Bool) async throws -> [(time: Date, text: String)] {
+        let second = DateFormatter(), millisecond = DateFormatter()
+        for format in [second, millisecond] { format.locale = Locale(identifier: "en_US_POSIX") }
+        second.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        millisecond.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        let predicate = "process == \"SpringBoard\" AND ("
+            + texts.map { "eventMessage CONTAINS \"\($0)\"" }.joined(separator: " OR ") + ")"
         let command = ["xcrun", "simctl", "spawn", udid, "log", "show", "--style", "compact",
-                       "--start", format.string(from: start.addingTimeInterval(-1)),
-                       "--predicate", "process == \"SpringBoard\" AND eventMessage CONTAINS \"\(received)\""]
-        let output = try await CommandRunner.run(command.map(shellQuote).joined(separator: " "), timeout: 60).output
-        return output.contains("SpringBoard[") && output.contains(received)
+                       "--start", second.string(from: start.addingTimeInterval(-1)), "--predicate", predicate]
+        let deadline = Date().addingTimeInterval(timeout)
+        var lines: [(time: Date, text: String)] = []
+        repeat {
+            let output = try await CommandRunner.run(command.map(shellQuote).joined(separator: " "), timeout: 60).output
+            lines = output.split(separator: "\n").compactMap { line in
+                guard line.count > 23, let time = millisecond.date(from: String(line.prefix(23))), time >= start,
+                      line.contains("SpringBoard[") else { return nil }
+                return (time, String(line))
+            }
+            if matches(lines) { return lines }
+            try await Task.sleep(nanoseconds: 500_000_000)
+        } while Date() < deadline
+        throw TestError.unexpectedState("SpringBoard did not log \(description). Lines since the press:\n"
+            + lines.map(\.text).joined(separator: "\n"))
     }
 
-    /// SpringBoard's own lock and screen-blank state, read through notifyutil in the simulator.
+    /// SpringBoard's own state value, read through notifyutil in the simulator.
+    func springBoardState(_ name: String) async throws -> Int? {
+        let command = ["xcrun", "simctl", "spawn", udid, "notifyutil", "-g", "com.apple.springboard." + name]
+        let output = try await CommandRunner.run(command.map(shellQuote).joined(separator: " "), timeout: 15).output
+        return output.split(whereSeparator: \.isWhitespace).last.flatMap { Int($0) }
+    }
+
+    /// SpringBoard's lock and screen-blank state, read through notifyutil in the simulator.
     /// `axe displays` cannot read a locked ordinary simulator's screen, so it is not used here.
     func waitForSpringBoard(_ name: String, _ expected: Int) async throws {
-        let command = ["xcrun", "simctl", "spawn", udid, "notifyutil", "-g", "com.apple.springboard." + name]
         let deadline = Date().addingTimeInterval(15)
-        var last = "No SpringBoard state was read."
+        var last: Int?
         repeat {
-            let output = try await CommandRunner.run(command.map(shellQuote).joined(separator: " "), timeout: 15).output
-            last = output
-            if output.split(whereSeparator: \.isWhitespace).last.flatMap({ Int($0) }) == expected { return }
+            last = try await springBoardState(name)
+            if last == expected { return }
             try await Task.sleep(nanoseconds: 200_000_000)
         } while Date() < deadline
-        throw TestError.unexpectedState("SpringBoard \(name) did not become \(expected). Last read: \(last)")
+        throw TestError.unexpectedState("SpringBoard \(name) did not become \(expected). Last read: \(String(describing: last))")
     }
 
     private static func launchedPID(_ output: String) -> Int32? {
