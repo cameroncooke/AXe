@@ -26,7 +26,7 @@
   "PlaygroundNavigationTests": 3,
   "PlaygroundDuoTapWaitTests": 7,
   "PlaygroundTapWaitTests": 1,
-  "PlaygroundDuoBatchCoverageTests": 19,
+  "PlaygroundBatchCoverageTests": 1,
   "PlaygroundDuoLegacyBatchInterruptionTests": 2,
   "PlaygroundDuoSameAppFoldTests": 1,
   "PlaygroundHorizontalPresetTests": 1,
