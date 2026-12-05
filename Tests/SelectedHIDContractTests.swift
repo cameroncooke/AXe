@@ -93,3 +93,26 @@ struct SelectedHIDContractTests {
         #expect(SelectedHIDContract.checked(clean, for: button).errorCode == "inputFailed")
     }
 }
+
+/// What a plain or selected command prints when the input service refuses a covered target.
+@Suite("Selected input refusal text")
+struct SelectedInputRefusalTextTests {
+    private func response(failure: SelectedAXFailure?, count: Int = 0) -> SelectedHIDResponse {
+        var ax = SelectedAXResult(kind: .tap)
+        ax.failure = failure
+        return SelectedHIDResponse(version: SelectedHIDRequest.version, requestID: UUID(), brokerID: UUID(),
+            outcome: count == 0 ? "failedBeforeInput" : "failedNoReplay", token: nil, enqueuedEventCount: count,
+            cleanup: "notNeeded", error: "The operation couldn’t be completed. (FBSimulatorControl.FBSimulatorHIDSessionError error 2.)",
+            context: nil, ax: ax, quarantine: nil)
+    }
+
+    @Test("A covered target says what stopped it, not only that the input was refused")
+    func coveredTarget() {
+        let failure = SelectedInputOutput.failure(response(failure: .targetRejected))
+        #expect(failure.code == "targetRejected")
+        #expect(failure.message.hasPrefix("Something else was at the target's tap point, so it was not tapped."))
+        #expect(failure.message.hasSuffix("No input was sent."))
+        // Other refusals keep their wording.
+        #expect(SelectedInputOutput.failure(response(failure: .acquisitionFailed)).message == "The input was refused. No input was sent.")
+    }
+}

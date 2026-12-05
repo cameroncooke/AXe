@@ -83,9 +83,18 @@ enum SelectedInputOutput {
         else if response.cleanup == "uncertain" { code = "cleanupUncertain" }
         else if response.enqueuedEventCount > 0 { code = "inputFailed" }
         else { code = "rejectedBeforeInput" }
-        let detail = outsideScreen(response) ?? CLIErrorMapping.readable(response.error)
+        let detail = outsideScreen(response) ?? covered(response) ?? CLIErrorMapping.readable(response.error)
             ?? (response.enqueuedEventCount == 0 ? "The input was refused." : "Input stopped.")
         return CLIOutputFailure(code: code, message: "\(detail) \(sent)")
+    }
+
+    /// A selector's target with something else at its tap point is refused before any input, so the
+    /// tap cannot land on whatever covers it. The reply's own error is the session's, which names no
+    /// reason, so say it. A target still moving, such as a field the keyboard is scrolling into view,
+    /// is refused the same way, and a read of the screen shows where it came to rest.
+    private static func covered(_ response: SelectedHIDResponse) -> String? {
+        guard response.ax?.failure == .targetRejected, response.enqueuedEventCount == 0 else { return nil }
+        return "Something else was at the target's tap point, so it was not tapped. If the screen was still moving, read it again before retrying."
     }
 
     /// The session refuses a touch off the screen it bound before it sends anything, and its reply
