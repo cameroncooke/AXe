@@ -1,12 +1,34 @@
+import CryptoKit
+import Darwin
 import Foundation
 import Testing
 
+/// Plain, selected and agent input taking turns on the Controls pad in one launch: a held contact of
+/// one kind refuses the other kinds until its own UP, and each kind takes input after the others.
 @Suite("Playground Input Handover E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundInputHandoverTests {
-    @Test("A complete raw touch hands input to selected, raw and agent commands")
-    func completeRawSelectedAgentHandover() async throws {
+    @Test("Plain, selected and agent input hand over and refuse each other's held contacts")
+    func inputHandover() async throws {
+        let session = try await Self.open("handover")
+        // The cold check stops the broker the launch started, so it runs first, before any plain input.
+        if !isDuoPlaygroundE2EEnabled {
+            try await controlsCheck("a cold broker refuses plain input while a selected contact is held") {
+                try await Self.coldSelectedRetainedContactBlocksRaw(session)
+            }
+        }
+        try await controlsCheck("a complete plain touch hands input to selected, plain and agent commands") {
+            try await Self.completeRawSelectedAgentHandover(session)
+        }
+        try await controlsCheck("plain DOWN and MOVE keep one contact and refuse selected input until UP") {
+            try await Self.rawRetainedContactBlocksSelected(session)
+        }
+        try await controlsCheck("a selected retained contact refuses plain input until its token UP") {
+            try await Self.selectedRetainedContactBlocksRaw(session)
+        }
+    }
+
+    private static func completeRawSelectedAgentHandover(_ session: PlaygroundAgentFeatureSession) async throws {
         let minimumRawHoldSeconds = 0.08
-        let session = try await Self.open("complete")
         do {
             let point = try await Self.point("feature.tap", in: session)
             let touch = ["touch", "--down", "--up"] + Self.coordinates(point)
@@ -39,9 +61,7 @@ struct PlaygroundInputHandoverTests {
         }
     }
 
-    @Test("Raw DOWN and MOVE keep one contact and refuse selected input until UP")
-    func rawRetainedContactBlocksSelected() async throws {
-        let session = try await Self.open("raw-retained")
+    private static func rawRetainedContactBlocksSelected(_ session: PlaygroundAgentFeatureSession) async throws {
         let start = try await Self.point("feature.pad", in: session)
         let end = (x: start.x + 20, y: start.y)
         let initial = try session.document.read()
@@ -93,10 +113,8 @@ struct PlaygroundInputHandoverTests {
         }
     }
 
-    @Test("A selected retained contact refuses raw input until its matching token UP")
-    func selectedRetainedContactBlocksRaw() async throws {
-        let session = try await Self.open("selected-retained")
-        // This case must not depend on a raw broker left by another test.
+    private static func selectedRetainedContactBlocksRaw(_ session: PlaygroundAgentFeatureSession) async throws {
+        // This check must not depend on a raw broker left by another check.
         let warmButton = try await Self.point("feature.tap", in: session)
         let beforeWarm = try session.document.read()
         _ = try await session.rawCommand(["touch", "--down", "--up"] + Self.coordinates(warmButton))
@@ -151,6 +169,198 @@ struct PlaygroundInputHandoverTests {
             throw error
         }
     }
+
+    // MARK: - Cold broker (formerly PlaygroundColdInputHandoverTests)
+
+    /// The selected DOWN starts a new broker, and the plain touch sent while it holds the contact is the
+    /// first plain request that broker receives. Any broker already running for this CLI and simulator
+    /// (started by this launch's agent reads, or left by an earlier test) is identified, proved idle and
+    /// stopped first, so the check does not depend on what ran before it.
+    private static func coldSelectedRetainedContactBlocksRaw(_ session: PlaygroundAgentFeatureSession) async throws {
+        let setupDeadline = ProcessInfo.processInfo.systemUptime + 75
+        let preparation = session.artifacts.appendingPathComponent("cold-preparation")
+        try FileManager.default.createDirectory(at: preparation, withIntermediateDirectories: true)
+        let udid = session.agent.udid
+        try session.document.read().requireClear()
+        // Every AXe read comes before the broker stops, so nothing but the DOWN can start the next one.
+        let state = try await session.core.state()
+        let frame = try session.core.frame(of: session.core.element("feature.pad", in: state))
+        let point = (x: frame.x + frame.width / 2, y: frame.y + frame.height / 2)
+        let coordinates = ["-x", String(point.x), "-y", String(point.y)]
+        // Read-only: no input is in flight or retained before any broker is stopped.
+        try await Self.prepareColdBroker(deadline: setupDeadline, directory: preparation, name: "before-stop")
+        let binary = try PlaygroundBroker.binary()
+        for (index, broker) in try await PlaygroundBroker.all(binary: binary, udid: udid).enumerated() {
+            try PlaygroundBroker.save(broker, in: preparation, name: "stopped-broker-\(index)")
+            try await PlaygroundBroker.stop(broker)
+        }
+        let remaining = try await PlaygroundBroker.all(binary: binary, udid: udid)
+        try #require(remaining.isEmpty, "A broker for this CLI and simulator is still running before the cold DOWN.")
+        try await Self.prepareColdBroker(deadline: setupDeadline, directory: preparation, name: "before-down")
+        let initial = try session.document.read()
+        try initial.requireClear()
+        try Self.requireSetupTime(setupDeadline)
+        try #require(try await PlaygroundBroker.all(binary: binary, udid: udid).isEmpty,
+            "A broker started before the cold DOWN.")
+        var token: UUID?
+        var upAttempted = false
+        var raw: PlaygroundTestProcess?
+        do {
+            let down = try await session.command(["touch", "--down"] + coordinates + session.selectedFlags, allowFailure: true)
+            let receipt = try session.rawReceipt(down.output)
+            token = receipt.token
+            try #require(down.exitCode == 0 && receipt.outcome == "retained" && receipt.enqueuedEventCount == 1
+                && receipt.cleanup == "notNeeded" && receipt.error == nil && receipt.quarantine == nil)
+            let owned = try #require(token)
+            let started = try await PlaygroundBroker.only(binary: binary, udid: udid)
+            try PlaygroundBroker.save(started, in: preparation, name: "broker-started-by-selected-down")
+            let held = try await session.document.waitFor("selected contact before the first raw broker request") {
+                $0.activeWindowTouches == 1 && $0.windowTouchTrace.count > initial.windowTouchTrace.count
+            }
+            let began = Array(held.windowTouchTrace.dropFirst(initial.windowTouchTrace.count))
+            try #require(began.count == 1 && began[0].phase == "windowTouchBegan" && began[0].hitView == "feature.pad")
+            let name = "cold-raw-refusal-" + UUID().uuidString
+            let argv = ["touch", "--down", "--up"] + coordinates + ["--udid", udid]
+            try JSONEncoder().encode(argv).write(to: session.artifacts.appendingPathComponent(name + "-argv.json"))
+            try Data(contentsOf: session.document.url).write(to: session.artifacts.appendingPathComponent(name + "-before.json"))
+            let process = try PlaygroundTestProcess(executable: TestHelpers.getAxePath(), arguments: argv,
+                directory: session.artifacts, name: name)
+            raw = process
+            try process.start()
+            do {
+                try await process.wait(timeout: 8)
+            } catch {
+                // Bound only this client. Do not let a startup wait reach the retained idle release.
+                await Self.stopOwnedClient(process)
+                let elapsed = ProcessInfo.processInfo.systemUptime - process.startedUptime
+                let exitCode: Int32? = process.isRunning ? nil : process.exitCode
+                try? JSONEncoder().encode(ColdRawRefusalRecord(exitCode: exitCode, elapsedSeconds: elapsed, timedOut: true))
+                    .write(to: session.artifacts.appendingPathComponent(name + "-result.json"))
+                try? Data(contentsOf: session.document.url).write(to: session.artifacts.appendingPathComponent(name + "-after-stop.json"))
+                throw error
+            }
+            let elapsed = ProcessInfo.processInfo.systemUptime - process.startedUptime
+            let stdout = try process.output()
+            let diagnostics = try process.diagnostics()
+            try JSONEncoder().encode(ColdRawRefusalRecord(exitCode: process.exitCode, elapsedSeconds: elapsed, timedOut: false))
+                .write(to: session.artifacts.appendingPathComponent(name + "-result.json"))
+            try Data(contentsOf: session.document.url).write(to: session.artifacts.appendingPathComponent(name + "-after.json"))
+            try #require(elapsed < 10 && process.exitCode != 0 && stdout.isEmpty
+                && !diagnostics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            await process.finish()
+            let stillHeld = try session.document.read()
+            try #require(stillHeld.activeWindowTouches == 1 && stillHeld.windowTouchTrace == held.windowTouchTrace)
+            try #require(stillHeld.pid == initial.pid && stillHeld.generation == initial.generation)
+            try #require(try await PlaygroundBroker.only(binary: binary, udid: udid) == started,
+                "The refused plain touch started or replaced a broker.")
+
+            upAttempted = true
+            let up = try await session.command(["touch", "--up", "--contact-token", owned.uuidString]
+                + coordinates + session.selectedFlags)
+            let ended = try session.rawReceipt(up.output)
+            try #require(up.exitCode == 0 && ended.outcome == "endedAndDrained" && ended.enqueuedEventCount == 2
+                && ended.cleanup == "notNeeded" && ended.error == nil && ended.quarantine == nil)
+            let released = try await session.document.waitFor("matching selected UP after cold raw refusal") { $0.activeWindowTouches == 0 }
+            let groups = try controlsContactGroups(released, before: initial, expected: 1)
+            let rows = try #require(groups.first)
+            try #require(rows.first?.contactID == began[0].contactID && rows.last?.contactID == began[0].contactID)
+            let current = try await session.core.state()
+            let button = try session.core.frame(of: session.core.element("feature.tap", in: current))
+            let beforeTap = try session.document.read()
+            _ = try await session.rawCommand(["touch", "--down", "--up", "-x", String(button.x + button.width / 2),
+                "-y", String(button.y + button.height / 2)])
+            try await session.requireButtonTap(after: beforeTap)
+        } catch {
+            if let raw { await Self.stopOwnedClient(raw) }
+            if let token, !upAttempted {
+                do {
+                    _ = try await session.command(["touch", "--up", "--contact-token", token.uuidString]
+                        + coordinates + session.selectedFlags)
+                    _ = try await session.document.waitFor("matching selected UP during cold-proof cleanup") { $0.activeWindowTouches == 0 }
+                } catch { Issue.record("Cold-proof matching UP cleanup failed: \(error)") }
+            } else if upAttempted {
+                do { _ = try await session.document.waitFor("release after the one selected UP attempt") { $0.activeWindowTouches == 0 } }
+                catch { Issue.record("The selected UP attempt did not prove release: \(error)") }
+            } else {
+                Issue.record("Selected DOWN supplied no usable token; matching UP is unavailable.")
+            }
+            throw error
+        }
+    }
+
+    private static func stopOwnedClient(_ process: PlaygroundTestProcess) async {
+        if process.isRunning {
+            do { try process.signal(SIGTERM); try await process.wait(timeout: 2) }
+            catch {
+                if process.isRunning {
+                    do { try process.signal(SIGKILL); try await process.wait(timeout: 2) }
+                    catch { Issue.record("The bounded cold-proof CLI did not stop: \(error)") }
+                }
+            }
+        }
+        await process.finish()
+    }
+
+    private static func requireSetupTime(_ deadline: TimeInterval) throws {
+        try #require(ProcessInfo.processInfo.systemUptime < deadline, "Cold-test setup exceeded its shared 75-second allowance before DOWN.")
+    }
+
+    /// Read-only: waits until no input lease, legacy broker or quarantine is present. It never starts,
+    /// stops or connects to a broker; the process check above proves the current broker is gone.
+    private static func prepareColdBroker(deadline: TimeInterval, directory: URL, name: String) async throws {
+        try requireSetupTime(deadline)
+        let driver = try #require(ProcessInfo.processInfo.environment["AXE_COLD_BROKER_PREFLIGHT_PATH"])
+        let developer = try #require(ProcessInfo.processInfo.environment["DEVELOPER_DIR"])
+        let receipt = directory.appendingPathComponent(name + ".json")
+        let remaining = deadline - ProcessInfo.processInfo.systemUptime
+        let process = try PlaygroundTestProcess(executable: "/usr/bin/python3", arguments: [driver,
+            "--cli", try TestHelpers.getAxePath(), "--udid", try TestHelpers.requireSimulatorUDID(),
+            "--developer-directory", developer, "--wait-seconds", String(remaining), "--out", receipt.path],
+            directory: directory, name: name)
+        try process.start()
+        do {
+            try await process.wait(timeout: remaining + 1)
+            let output = try process.output()
+            try #require(process.exitCode == 0, "Read-only cold preflight failed: \(output)")
+            await process.finish()
+        } catch {
+            await process.finish()
+            throw error
+        }
+        try requireSetupTime(deadline)
+        try requireColdPreflight(file: receipt.path)
+    }
+
+    private static func requireColdPreflight(file: String) throws {
+        let receipt = try JSONDecoder().decode(ColdBrokerPreflight.self, from: Data(contentsOf: URL(fileURLWithPath: file)))
+        let cli = URL(fileURLWithPath: try TestHelpers.getAxePath()).resolvingSymlinksInPath().path
+        let actualHash = SHA256.hash(data: try Data(contentsOf: URL(fileURLWithPath: cli))).map { String(format: "%02x", $0) }.joined()
+        let developer = try #require(ProcessInfo.processInfo.environment["DEVELOPER_DIR"])
+        let currentDeveloper = URL(fileURLWithPath: developer).resolvingSymlinksInPath().path
+        let currentTempRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("axe-hid-" + String(getuid())).path
+        let recordedTempRoot = URL(fileURLWithPath: receipt.tempRoot).resolvingSymlinksInPath().path
+        let age = Date().timeIntervalSince1970 - receipt.checkedUnixSeconds
+        try #require(receipt.schemaVersion == 1, "Cold preflight schema differs: \(receipt.schemaVersion).")
+        try #require(receipt.status == "COLD_BROKER_ABSENT" && !receipt.brokerAlive,
+            "Cold preflight did not prove broker absence: \(receipt.status).")
+        try #require(!receipt.legacyBrokerAlive && !receipt.commonLeaseHeld, "Cold preflight input ownership is not clear.")
+        try #require(receipt.protocolVersion == 3, "Cold broker protocol differs: \(receipt.protocolVersion).")
+        try #require(receipt.cliPath == cli, "Cold CLI path differs: recorded=\(receipt.cliPath), current=\(cli).")
+        try #require(receipt.cliSHA256 == actualHash,
+            "Cold CLI hash differs: recorded=\(receipt.cliSHA256), current=\(actualHash).")
+        try #require(receipt.developerDirectory == currentDeveloper,
+            "Cold developer directory differs: recorded=\(receipt.developerDirectory), current=\(currentDeveloper).")
+        try #require(recordedTempRoot == currentTempRoot,
+            "Cold temp root differs: recorded=\(receipt.tempRoot), normalized=\(recordedTempRoot), current=\(currentTempRoot).")
+        let currentUDID = try TestHelpers.requireSimulatorUDID()
+        try #require(receipt.udid == currentUDID, "Cold simulator differs: recorded=\(receipt.udid), current=\(currentUDID).")
+        try #require(age >= 0 && age < 30, "Cold preflight age is outside 0..<30 seconds: \(age).")
+        try #require(!receipt.inputSent && !receipt.brokerConnected && !receipt.processStopped,
+            "Cold preflight changed a process or connected to input.")
+    }
+
+    // MARK: - Helpers
 
     private static func open(_ name: String) async throws -> PlaygroundAgentFeatureSession {
         let position: DuoPosition = isDuoPlaygroundE2EEnabled ? .inner90 : .outer0
@@ -250,4 +460,28 @@ struct PlaygroundInputHandoverTests {
 private struct InputHandoverRawRefusalRecord: Encodable {
     let exitCode: Int32
     let elapsedSeconds: Double
+}
+
+private struct ColdBrokerPreflight: Decodable {
+    let schemaVersion: Int
+    let status: String
+    let cliPath: String
+    let cliSHA256: String
+    let udid: String
+    let developerDirectory: String
+    let tempRoot: String
+    let protocolVersion: Int
+    let brokerAlive: Bool
+    let legacyBrokerAlive: Bool
+    let commonLeaseHeld: Bool
+    let checkedUnixSeconds: Double
+    let inputSent: Bool
+    let brokerConnected: Bool
+    let processStopped: Bool
+}
+
+private struct ColdRawRefusalRecord: Encodable {
+    let exitCode: Int32?
+    let elapsedSeconds: Double
+    let timedOut: Bool
 }

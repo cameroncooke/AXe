@@ -24,7 +24,6 @@
     "PlaygroundAgentWebTests.swift",
     "PlaygroundDuoAgentFocusAndTypeTests.swift",
     "PlaygroundClipboardTests.swift",
-    "PlaygroundColdInputHandoverTests.swift",
     "PlaygroundCoreTests.swift",
     "PlaygroundDrawingTests.swift",
     "PlaygroundDuoAdditionalInterruptionTests.swift",
@@ -101,7 +100,6 @@
       "PlaygroundOrdinaryInputTests",
       "PlaygroundOrdinaryBatchTests",
       "PlaygroundInputHandoverTests",
-      "PlaygroundColdInputHandoverTests",
       "PlaygroundTapWaitTests",
       "PlaygroundSelectedSwitchTests",
       "PlaygroundTapStyleTests",
@@ -337,9 +335,6 @@
       "AXE_MEDIA_PROCESS_OBSERVER_PATH",
       "AXE_E2E_RESOURCE_PROBE_PATH"
     ],
-    "PlaygroundColdInputHandoverTests": [
-      "AXE_COLD_BROKER_PREFLIGHT_PATH"
-    ],
     "PlaygroundAgentSystemOwnerTests": [
       "AXE_MEDIA_PROCESS_OBSERVER_PATH"
     ],
@@ -348,7 +343,10 @@
     ],
     "PlaygroundAgentFocusAndTypeTests": [],
     "PlaygroundDuoAgentFocusAndTypeTests": [],
-    "PlaygroundAgentWebTests": []
+    "PlaygroundAgentWebTests": [],
+    "PlaygroundInputHandoverTests": [
+      "AXE_COLD_BROKER_PREFLIGHT_PATH"
+    ]
   },
   "agentProfiles": {
     "iphone": [
@@ -418,7 +416,6 @@
         "PlaygroundOrdinaryInputTests",
         "PlaygroundOrdinaryBatchTests",
         "PlaygroundInputHandoverTests",
-        "PlaygroundColdInputHandoverTests",
         "PlaygroundTapWaitTests",
         "PlaygroundSelectedSwitchTests",
         "PlaygroundTapStyleTests",
@@ -642,7 +639,6 @@
     "PlaygroundKeyboardDelayTests": "PlaygroundKeyboardDelayTests.swift",
     "PlaygroundSelectedClientExitTests": "PlaygroundSelectedClientExitTests.swift",
     "PlaygroundInputHandoverTests": "PlaygroundInputHandoverTests.swift",
-    "PlaygroundColdInputHandoverTests": "PlaygroundColdInputHandoverTests.swift",
     "PhotosButtonLeafE2ETests": "PhotosButtonLeafE2ETests.swift",
     "PlaygroundAgentTransportTests": "PlaygroundAgentTransportTests.swift",
     "PlaygroundRawLongTextTests": "PlaygroundRawLongTextTests.swift",
