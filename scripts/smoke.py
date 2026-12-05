@@ -11,7 +11,8 @@ Targets, by default all of them:
   iphone        "AXe E2E iPhone iOS <newest>"        input sweep, every other command, shutdown last
   ipad          "AXe E2E iPad iOS <newest>"          input sweep full screen and in split view
   duo           "AXe E2E Duo iOS <newest>"           input sweep on the outer screen, the inner screen
-                                                     and the right half of split view; hinge, split-view
+                                                     and both halves of split view; hinge, split-view
+  commands      the newest iPhone without its sweep: every command that is not input, shutdown last
   iphone-<v>    "AXe E2E iPhone iOS <v>" on the newest older iOS runtime, created if missing
   mirror        scripts/e2e-mirror.py: pairing, streaming, taps through the AXe Mirror app, remote builds
 Physical devices run only when named, because the devices to hand are personal ones:
@@ -21,6 +22,7 @@ Usage:
   scripts/smoke.py                                  build AXe and the Playground, then run every target
   scripts/smoke.py --only iphone,duo                some targets
   scripts/smoke.py --only older,mirror              the older runtime and Mirror, which make e2e adds to its matrix
+  scripts/smoke.py --only commands --no-mirror      the commands the matrix never calls, which make e2e runs last
   scripts/smoke.py --device 00008160-001844641E280036
   scripts/smoke.py --axe e2e-results/<run>/payload/axe --no-mirror
 
@@ -468,9 +470,10 @@ class Target:
             self.results.add(self.name, self.stage, 'target set-up', 'describe-ui', False, 0, str(failure) or type(failure).__name__)
         self.say(f'done in {time.time() - started:.0f} s')
 
-    def run_iphone(self, stub_url):
+    def run_iphone(self, stub_url, sweep=True):
         self.upright()
-        self.sweep('full')
+        if sweep:
+            self.sweep('full')
         self.stage = 'commands'
         self.launch()  # back to the top of the page, where the sweep's scrolling left the counter clipped
         self.readers()
@@ -492,6 +495,11 @@ class Target:
         # Booted again, so the next run starts at once.
         run(['xcrun', 'simctl', 'boot', self.udid])
         run(['xcrun', 'simctl', 'bootstatus', self.udid, '-b'], 300)
+
+    def run_commands(self, stub_url):
+        # The matrix checks every input in depth but never calls settings, serve, agent, device-port or
+        # shutdown; make e2e runs this after it so that one run proves every command.
+        self.run_iphone(stub_url, sweep=False)
 
     def run_older(self, stub_url):
         self.upright()
@@ -858,7 +866,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--axe', help='the axe to test (default: build the SwiftPM debug build here)')
     parser.add_argument('--device', action='append', default=[], help='also check this physical device (repeatable)')
-    parser.add_argument('--only', default='', help='comma-separated targets: iphone, ipad, duo, iphone-<version> (or older), mirror, device')
+    parser.add_argument('--only', default='', help='comma-separated targets: iphone, ipad, duo, iphone-<version> (or older), commands, mirror, device')
     parser.add_argument('--no-mirror', action='store_true', help='skip the AXe Mirror e2e (it needs the internet)')
     parser.add_argument('--out', help='results folder (default: e2e-results/smoke-<time>)')
     args = parser.parse_args()
@@ -866,7 +874,14 @@ def main():
 
     def picked(name):
         return not wanted or any(name == w or (w == 'device' and name.startswith('device-'))
-                                 or (w == 'older' and name.startswith('iphone-')) for w in wanted)
+                                 or (w == 'older' and name.startswith('iphone-'))
+                                 or (w == 'commands' and name == 'iphone') for w in wanted)
+
+    def kind(name):
+        if name.startswith('iphone-'):
+            return 'older'
+        # The newest iPhone skips its sweep when only its commands were asked for.
+        return 'commands' if name == 'iphone' and 'commands' in wanted and 'iphone' not in wanted else name
 
     CACHE.mkdir(parents=True, exist_ok=True)
     out = Path(args.out or ROOT / 'e2e-results' / time.strftime('smoke-%Y%m%dT%H%M%S'))
@@ -892,7 +907,7 @@ def main():
     stub_url = f'http://127.0.0.1:{stub.server_address[1]}'
 
     chosen = {name: udid for name, udid in simulators(args).items() if udid and picked(name)}
-    targets = [Target(results, axe, name, udid, 'older' if name.startswith('iphone-') else name) for name, udid in chosen.items()]
+    targets = [Target(results, axe, name, udid, kind(name)) for name, udid in chosen.items()]
     targets += [Target(results, axe, 'device-' + udid[:8], udid, 'device', device=True)
                 for udid in args.device if picked('device-' + udid[:8])]
     print(f'AXe {must([axe, "--version"]).strip()}  Xcode {os.environ["DEVELOPER_DIR"]}', flush=True)
