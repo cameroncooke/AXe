@@ -3,20 +3,30 @@ import Testing
 
 @Suite("Playground Duo Legacy Batch Interruption", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoLegacyBatchInterruptionTests {
-    @Test("Raw batch stops later steps after fold or rotation", arguments: [PlaygroundDuoChange.fold, .rotate])
-    func stopsLaterInput(change: PlaygroundDuoChange) async throws {
-        let app = try await prepareDuoControls(.inner90)
+    /// One launch: the rotation first, then the fold from the orientation the rotation left.
+    @Test("Raw batch stops later steps after rotation, then after fold")
+    func stopsLaterInput() async throws {
+        var app = try await prepareDuoControls(.inner90)
+        for change in [PlaygroundDuoChange.rotate, .fold] {
+            try await controlsCheck("raw batch stopped by " + change.rawValue) {
+                app = PlaygroundControlsSession(copying: app, catalogue: try await stopsLaterInput(app, change: change))
+            }
+        }
+    }
+
+    /// Returns the measured display after the change.
+    private func stopsLaterInput(_ app: PlaygroundControlsSession, change: PlaygroundDuoChange) async throws -> DuoCatalogue {
         let frame = try await app.frame("feature.pad")
         let point = (frame.x + frame.width / 2, frame.y + frame.height / 2)
         let before = try app.documents.read()
         let process = try PlaygroundTestProcess(executable: TestHelpers.getAxePath(), arguments: batchArguments([
             "touch -x \(point.0) -y \(point.1) --down --up --delay 8", "tap --id feature.tap"])
-            + ["--verbose", "--udid", app.app.udid], directory: app.artifacts, name: "legacy-batch")
+            + ["--verbose", "--udid", app.app.udid], directory: app.artifacts, name: "legacy-batch-" + change.rawValue)
         do {
             try process.start()
             _ = try await app.documents.waitFor("real held batch contact before layout change") { $0.activeWindowTouches == 1 }
             try #require(process.isRunning)
-            _ = try await changeDuoControls(app, change: change)
+            let changed = try await changeDuoControls(app, change: change)
             try await process.wait(timeout: 15)
             try #require(process.exitCode != 0)
             let output = try process.diagnostics()
@@ -36,8 +46,9 @@ struct PlaygroundDuoLegacyBatchInterruptionTests {
             let settled = try app.documents.read()
             try #require(settled.windowTouchTrace.count == released.windowTouchTrace.count && settled.count("tap") == before.count("tap"))
             try await app.freshTap()
+            await process.finish()
+            return changed
         } catch { await process.finish(); throw error }
-        await process.finish()
     }
 }
 
@@ -69,6 +80,9 @@ struct PlaygroundDuoSameAppFoldTests {
                 && response.enqueuedEventCount == 1 && response.cleanup == "releaseEnqueuedAndDrained" && response.quarantine == nil)
             let released = try await app.documents.waitFor("the original inner contact released") { $0.activeWindowTouches == 0 }
             try requireReleasedContacts(released, before: sameApp, count: 1)
+            try await Task.sleep(nanoseconds: 500_000_000)
+            try #require(try app.documents.read().windowTouchTrace.count == released.windowTouchTrace.count,
+                "Input continued after the owned release.")
             let outer = PlaygroundControlsSession(copying: app, catalogue: folded)
             _ = try await outer.frame("feature.tap")
             let tapped = try await outer.selected(["tap", "--id", "feature.tap", "--element-type", "Button", "--tap-style", "physical", "--expected-pid", String(app.pid)])

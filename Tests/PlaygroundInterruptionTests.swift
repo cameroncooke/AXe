@@ -2,25 +2,24 @@ import Foundation
 import Testing
 
 /// Each case observes real UIKit contacts before changing the device, then checks release and fresh input.
+/// The rotations run first, each from the inner orientation the one before it left, and the folds last, so
+/// no case turns the panel back. A held touch stopped by a fold is in `PlaygroundDuoSameAppFoldTests`.
 @Suite("Playground Duo Interruption E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoInterruptionTests {
-    @Test("Folding stops a long hold, releases its contact and permits a fresh button tap")
-    func holdDuringFold() async throws { try await verify(.hold, change: .fold) }
-
     @Test("Rotating stops a long hold, releases its contact and permits a fresh button tap")
     func holdDuringRotation() async throws { try await verify(.hold, change: .rotate) }
-
-    @Test("Folding stops a moving drag before its old endpoint and permits a fresh button tap")
-    func dragDuringFold() async throws { try await verify(.drag, change: .fold) }
 
     @Test("Rotating stops a moving drag before its old endpoint and permits a fresh button tap")
     func dragDuringRotation() async throws { try await verify(.drag, change: .rotate) }
 
-    @Test("Folding stops a moving pinch, releases both contacts and permits a fresh button tap")
-    func pinchDuringFold() async throws { try await verify(.pinch, change: .fold) }
-
     @Test("Rotating stops a moving pinch, releases both contacts and permits a fresh button tap")
     func pinchDuringRotation() async throws { try await verify(.pinch, change: .rotate) }
+
+    @Test("Folding stops a moving drag before its old endpoint and permits a fresh button tap")
+    func dragDuringFold() async throws { try await verify(.drag, change: .fold) }
+
+    @Test("Folding stops a moving pinch, releases both contacts and permits a fresh button tap")
+    func pinchDuringFold() async throws { try await verify(.pinch, change: .fold) }
 
     private func verify(_ gesture: InterruptedGesture, change: InterruptedLayoutChange) async throws {
         let session = try PlaygroundInterruptionSession(gesture: gesture, change: change)
@@ -100,8 +99,8 @@ private struct PlaygroundInterruptionSession {
     func run() async throws {
         let app = try DuoPlaygroundSession()
         let original = try await app.catalogue()
-        var before = try await app.position(.open, rotation: 90, boot: original.bootIdentity)
-        try #require(try before.activePanel.rotationDegrees() == 90)
+        // Any inner orientation will do; keeping the one the last case left saves turning the panel back.
+        var before = try await app.setPose(.open, boot: original.bootIdentity)
         let pid = try await app.launch(screen: "touch-monitor")
         before = try await app.catalogue(boot: original.bootIdentity)
         let fresh = try await snapshot(catalogue: before, pid: pid)
