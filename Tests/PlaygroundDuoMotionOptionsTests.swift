@@ -74,36 +74,3 @@ struct PlaygroundDuoMotionOptionsTests {
     }
 
 }
-
-@Suite("Playground Duo Edge Navigation", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
-struct PlaygroundDuoNavigationTests {
-    @Test("Default outer edge gesture returns from the visible controls page")
-    func outerDefault() async throws { try await navigate(position: .outer0, explicitPath: false, inset: nil) }
-    @Test("Explicit inner edge inset returns from the visible controls page")
-    func innerInset() async throws { try await navigate(position: .inner90, explicitPath: false, inset: 1) }
-    @Test("Explicit inner x1 path returns from the visible controls page")
-    func innerCoordinates() async throws { try await navigate(position: .inner90, explicitPath: true, inset: nil) }
-
-    private func navigate(position: DuoPosition, explicitPath: Bool, inset: Int?) async throws {
-        try await withDuoPlaygroundScreen(pose: position.pose, rotation: position.rotation) {
-            let app = try await PlaygroundControlsSession()
-            let panel = app.catalogue.activePanel
-            let arguments: [String]
-            if explicitPath {
-                let logicalWidth = panel.nativePixelHeight / Double(panel.pointScale)
-                let logicalHeight = panel.nativePixelWidth / Double(panel.pointScale)
-                arguments = ["swipe", "--start-x", "1", "--start-y", String(logicalHeight / 2),
-                    "--end-x", String(logicalWidth - 20), "--end-y", String(logicalHeight / 2), "--duration", "0.3", "--delta", "50"]
-            } else {
-                arguments = ["gesture", "swipe-from-left-edge"] + (inset.map { ["--edge-inset", String($0), "--duration", "1"] } ?? [])
-            }
-            _ = try await app.selected(arguments)
-            _ = try await app.app.waitFor("real navigation returned to Playground menu") { state in
-                UIStateParser.findElement(in: state, withIdentifier: "feature.screen") == nil
-                    && UIStateParser.findElementByLabel(in: state, label: "AXe Playground") != nil
-            }
-            let final = try app.documents.read()
-            try final.requireClear()
-        }
-    }
-}

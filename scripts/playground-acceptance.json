@@ -82,7 +82,8 @@
     "PlaygroundDuoSplitViewTests.swift",
     "PlaygroundPadWindowTests.swift",
     "PlaygroundSharedLaunchSupport.swift",
-    "PlaygroundTapWaitTests.swift"
+    "PlaygroundTapWaitTests.swift",
+    "PlaygroundSelectedGesturePresetTests.swift"
   ],
   "profiles": {
     "iphone": [
@@ -101,6 +102,8 @@
       "PlaygroundTapStyleTests",
       "PlaygroundSelectedTargetTests",
       "PlaygroundSelectedSliderTests",
+      "PlaygroundNavigationTests",
+      "PlaygroundHorizontalPresetTests",
       "PlaygroundAgentTests",
       "PlaygroundAgentSelectorTests",
       "PlaygroundAgentObservationTests",
@@ -162,12 +165,10 @@
       "PlaygroundDuoRetainedPairTests",
       "PlaygroundDuoAdditionalInterruptionTests",
       "PlaygroundDuoMotionOptionsTests",
-      "PlaygroundDuoNavigationTests",
       "PlaygroundDuoTapWaitTests",
       "PlaygroundDuoBatchCoverageTests",
       "PlaygroundDuoLegacyBatchInterruptionTests",
       "PlaygroundDuoSameAppFoldTests",
-      "PlaygroundDuoHorizontalPresetTests",
       "PlaygroundDuoSplitViewTests",
       "PlaygroundDuoManualBoundaryTests",
       "PlaygroundSelectedClientExitTests",
@@ -418,7 +419,9 @@
         "PlaygroundSelectedSwitchTests",
         "PlaygroundTapStyleTests",
         "PlaygroundSelectedTargetTests",
-        "PlaygroundSelectedSliderTests"
+        "PlaygroundSelectedSliderTests",
+        "PlaygroundNavigationTests",
+        "PlaygroundHorizontalPresetTests"
       ],
       "ipad": [
         "PlaygroundCoreTests",
@@ -447,12 +450,10 @@
         "PlaygroundDuoRetainedPairTests",
         "PlaygroundDuoAdditionalInterruptionTests",
         "PlaygroundDuoMotionOptionsTests",
-        "PlaygroundDuoNavigationTests",
         "PlaygroundDuoTapWaitTests",
         "PlaygroundDuoBatchCoverageTests",
         "PlaygroundDuoLegacyBatchInterruptionTests",
         "PlaygroundDuoSameAppFoldTests",
-        "PlaygroundDuoHorizontalPresetTests",
         "PlaygroundDuoSplitViewTests",
         "PlaygroundDuoManualBoundaryTests",
         "PlaygroundSelectedClientExitTests"
@@ -611,13 +612,13 @@
     "PlaygroundDuoRetainedPairTests": "PlaygroundDuoRetainedPairTests.swift",
     "PlaygroundDuoAdditionalInterruptionTests": "PlaygroundDuoAdditionalInterruptionTests.swift",
     "PlaygroundDuoMotionOptionsTests": "PlaygroundDuoMotionOptionsTests.swift",
-    "PlaygroundDuoNavigationTests": "PlaygroundDuoMotionOptionsTests.swift",
+    "PlaygroundNavigationTests": "PlaygroundSelectedGesturePresetTests.swift",
     "PlaygroundDuoTapWaitTests": "PlaygroundDuoTapWaitTests.swift",
     "PlaygroundTapWaitTests": "PlaygroundTapWaitTests.swift",
     "PlaygroundDuoBatchCoverageTests": "PlaygroundDuoBatchCoverageTests.swift",
     "PlaygroundDuoLegacyBatchInterruptionTests": "PlaygroundDuoLegacyBatchInterruptionTests.swift",
     "PlaygroundDuoSameAppFoldTests": "PlaygroundDuoLegacyBatchInterruptionTests.swift",
-    "PlaygroundDuoHorizontalPresetTests": "PlaygroundDuoLegacyBatchInterruptionTests.swift",
+    "PlaygroundHorizontalPresetTests": "PlaygroundSelectedGesturePresetTests.swift",
     "PlaygroundDuoManualBoundaryTests": "PlaygroundDuoManualBoundaryTests.swift",
     "PlaygroundDuoSemanticSwitchTests": "PlaygroundSemanticSwitchTests.swift",
     "PlaygroundDuoInteriorSliderTests": "PlaygroundSemanticSwitchTests.swift",

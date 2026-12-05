@@ -91,27 +91,3 @@ extension PlaygroundControlsSession {
         artifacts = original.artifacts
     }
 }
-
-@Suite("Playground Duo Default Horizontal Presets", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
-struct PlaygroundDuoHorizontalPresetTests {
-    @Test("Default horizontal presets traverse200points in each direction")
-    func defaultHorizontal() async throws {
-        try await withDuoPlaygroundScreen(pose: .open, rotation: 90) {
-            let app = try await PlaygroundControlsSession()
-            let frame = try await app.frame("feature.pad")
-            let x = app.catalogue.activePanel.nativePixelHeight / Double(app.catalogue.activePanel.pointScale) / 2
-            let y = app.catalogue.activePanel.nativePixelWidth / Double(app.catalogue.activePanel.pointScale) / 2
-            try #require(x - 100 > frame.x && x + 100 < frame.x + frame.width && y > frame.y && y < frame.y + frame.height,
-                "The normal visible pad does not contain the default preset path.")
-            for (name, direction) in [("scroll-left", -1.0), ("scroll-right", 1.0)] {
-                let before = try app.documents.read()
-                let start = (x - direction * 100, y)
-                let end = (x + direction * 100, y)
-                _ = try await app.selected(["gesture", name])
-                let after = try await app.documents.waitFor("one real default horizontal pan and release") { $0.count("pan") == before.count("pan") + 1 && $0.activeWindowTouches == 0 }
-                try app.requireContact(after, since: before, start: start, end: end)
-                try #require(after.panX * direction > 160 && abs(after.panY) <= 2)
-            }
-        }
-    }
-}
