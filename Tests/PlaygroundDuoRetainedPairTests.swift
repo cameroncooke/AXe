@@ -3,12 +3,24 @@ import Testing
 
 enum PlaygroundRetainedPairMode: String, CaseIterable { case normal, open, rotate }
 
+/// One launch: the plain pair at outer0, then a pair the opening invalidates, then a pair a turn of the
+/// inner panel invalidates, each from the display the change before it left.
 @Suite("Playground Duo Retained Native Pair", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoRetainedPairTests {
-    @Test("Retained library pair preserves identity and rejects old input after layout change", arguments: PlaygroundRetainedPairMode.allCases)
-    func retainedPair(mode: PlaygroundRetainedPairMode) async throws {
-        if mode == .open { try await withDuoPlaygroundScreen(pose: .open, rotation: 90) {} }
-        let app = try await prepareDuoControls(mode == .rotate ? .inner90 : .outer0)
+    @Test("Retained library pair preserves identity and rejects old input after opening and after a turn")
+    func retainedPair() async throws {
+        var app = try await prepareDuoControls(.outer0)
+        for mode in PlaygroundRetainedPairMode.allCases {
+            try await controlsCheck("retained pair, " + mode.rawValue) { app = try await retainedPair(app, mode: mode) }
+        }
+    }
+
+    /// Returns the session bound to the display the check ends on.
+    private func retainedPair(_ app: PlaygroundControlsSession, mode: PlaygroundRetainedPairMode) async throws -> PlaygroundControlsSession {
+        var next = app
+        // Each probe gets its own hand-off folder: the ready files of an earlier probe must not release a later one.
+        let coordination = app.artifacts.appendingPathComponent("pair-handoff-" + mode.rawValue)
+        try FileManager.default.createDirectory(at: coordination, withIntermediateDirectories: false)
         let executable = try #require(ProcessInfo.processInfo.environment["AXE_DUO_RETAINED_PAIR_PATH"])
         try #require(FileManager.default.isExecutableFile(atPath: executable))
         let frame = try await app.frame("feature.pad")
@@ -21,10 +33,10 @@ struct PlaygroundDuoRetainedPairTests {
             first: .init(x: x - 25, y: y), second: .init(x: x + 25, y: y),
             movedFirst: .init(x: x - 15, y: y), movedSecond: .init(x: x + 35, y: y),
             staleFirst: .init(x: x - 10, y: y), staleSecond: .init(x: x + 40, y: y),
-            coordinationDirectory: app.artifacts.path, mode: mode == .open ? "fold" : mode.rawValue, hingeDegrees: 180)
-        let file = app.artifacts.appendingPathComponent("pair-configuration.json")
+            coordinationDirectory: coordination.path, mode: mode == .open ? "fold" : mode.rawValue, hingeDegrees: 180)
+        let file = app.artifacts.appendingPathComponent("pair-configuration-" + mode.rawValue + ".json")
         try JSONEncoder().encode(configuration).write(to: file)
-        let probe = try PlaygroundTestProcess(executable: executable, arguments: ["pair", file.path], directory: app.artifacts, name: "pair")
+        let probe = try PlaygroundTestProcess(executable: executable, arguments: ["pair", file.path], directory: app.artifacts, name: "pair-" + mode.rawValue)
         do {
             try probe.start()
             let began = try await pairStage(probe, name: "began")
@@ -33,7 +45,7 @@ struct PlaygroundDuoRetainedPairTests {
             let initial = Array(held.windowTouchTrace.dropFirst(before.windowTouchTrace.count))
             let identities = Set(initial.map(\.contactID))
             try #require(identities.count == 2)
-            try Data("continue\n".utf8).write(to: app.artifacts.appendingPathComponent("move.ready"))
+            try Data("continue\n".utf8).write(to: coordination.appendingPathComponent("move.ready"))
             let moved = try await pairStage(probe, name: "moved")
             try #require(moved.operation?.outcome == "moved" && moved.operation?.normalEventDelta == 1 && moved.operation?.sameOriginalToken == true)
             _ = try await app.documents.waitFor("both original retained fingers moved") { state in
@@ -44,11 +56,11 @@ struct PlaygroundDuoRetainedPairTests {
                     && last.contains { abs($0.x - (x + 35)) <= 2 && abs($0.y - y) <= 2 }
             }
             if mode != .normal {
+                // changeDuoControls requires the inner screen after opening, and the same panel turned once.
                 let changed = try await changeDuoControls(app, change: mode == .open ? .open : .rotate)
-                let degrees = try changed.activePanel.rotationDegrees()
-                try #require(degrees == (mode == .open ? 90 : 180))
+                next = PlaygroundControlsSession(copying: app, catalogue: changed)
             }
-            try Data("continue\n".utf8).write(to: app.artifacts.appendingPathComponent("finish.ready"))
+            try Data("continue\n".utf8).write(to: coordination.appendingPathComponent("finish.ready"))
             if mode == .normal {
                 let ended = try await pairStage(probe, name: "ended")
                 try #require(ended.operation?.outcome == "endedAndDrained" && ended.operation?.normalEventDelta == 1 && ended.operation?.tokenReturned == false)
@@ -67,10 +79,10 @@ struct PlaygroundDuoRetainedPairTests {
                 let releaseOK = detailed ? cleanup.releases.first?.primitive.hasPrefix("TwoFingerTouch up at ") == true
                     : cleanup.releases.first?.primitive == "TwoFingerTouch <hidden>"
                 try #require(cleanup.releases.count == 1 && releaseOK && cleanup.releases[0].returnedSuccessfully)
-                try Data("continue\n".utf8).write(to: app.artifacts.appendingPathComponent("stale-move.ready"))
+                try Data("continue\n".utf8).write(to: coordination.appendingPathComponent("stale-move.ready"))
                 let first = try await pairStage(probe, name: "oldMove1")
                 try #require(first.operation?.normalEventDelta == 0 && first.operation?.error != nil && first.cleanupEvidence == cleanup)
-                try Data("continue\n".utf8).write(to: app.artifacts.appendingPathComponent("second-stale.ready"))
+                try Data("continue\n".utf8).write(to: coordination.appendingPathComponent("second-stale.ready"))
                 let second = try await pairStage(probe, name: "oldMove2")
                 let end = try await pairStage(probe, name: "oldEnd")
                 try #require(second.operation?.normalEventDelta == 0 && second.operation?.error != nil && second.cleanupEvidence == cleanup)
@@ -86,11 +98,12 @@ struct PlaygroundDuoRetainedPairTests {
             try requireReleasedContacts(after, before: before, count: 2)
             try await app.freshTap()
         } catch {
-            try? Data("abort\n".utf8).write(to: app.artifacts.appendingPathComponent("abort.ready"))
+            try? Data("abort\n".utf8).write(to: coordination.appendingPathComponent("abort.ready"))
             await probe.finish()
             throw error
         }
         await probe.finish()
+        return next
     }
 }
 

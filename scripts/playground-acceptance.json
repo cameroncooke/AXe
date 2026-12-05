@@ -38,7 +38,6 @@
     "PlaygroundRawLongTextTests.swift",
     "PlaygroundDuoLegacyBatchInterruptionTests.swift",
     "PlaygroundDuoLifetimeSupport.swift",
-    "PlaygroundDuoManualBoundaryTests.swift",
     "PlaygroundDuoMediaSafetyTests.swift",
     "PlaygroundDuoMediaTests.swift",
     "PlaygroundDuoMotionOptionsTests.swift",
@@ -168,7 +167,6 @@
       "PlaygroundDuoLegacyBatchInterruptionTests",
       "PlaygroundDuoSameAppFoldTests",
       "PlaygroundDuoSplitViewTests",
-      "PlaygroundDuoManualBoundaryTests",
       "PlaygroundDuoAgentInterruptionTests",
       "PlaygroundDuoKeyboardInterruptionTests",
       "PlaygroundDuoSelectedKeyInterruptionTests",
@@ -295,10 +293,6 @@
       "AXE_DUO_HELD_MODIFIER_PROBE_PATH",
       "AXE_DUO_STATE_CHANGE_PATH"
     ],
-    "PlaygroundDuoManualBoundaryTests": [
-      "AXE_DUO_RETAINED_PAIR_PATH",
-      "AXE_DUO_STATE_CHANGE_PATH"
-    ],
     "PlaygroundDuoAgentInterruptionTests": [
       "AXE_DUO_STATE_CHANGE_PATH"
     ],
@@ -397,7 +391,6 @@
         "PlaygroundDuoLegacyBatchInterruptionTests",
         "PlaygroundDuoSameAppFoldTests",
         "PlaygroundDuoSplitViewTests",
-        "PlaygroundDuoManualBoundaryTests",
         "PlaygroundHorizontalPresetTests",
         "PlaygroundNavigationTests"
       ]
@@ -536,7 +529,6 @@
     "PlaygroundDuoLegacyBatchInterruptionTests": "PlaygroundDuoLegacyBatchInterruptionTests.swift",
     "PlaygroundDuoSameAppFoldTests": "PlaygroundDuoLegacyBatchInterruptionTests.swift",
     "PlaygroundHorizontalPresetTests": "PlaygroundSelectedGesturePresetTests.swift",
-    "PlaygroundDuoManualBoundaryTests": "PlaygroundDuoManualBoundaryTests.swift",
     "PlaygroundDuoAgentInterruptionTests": "PlaygroundDuoAgentInterruptionTests.swift",
     "PlaygroundDuoKeyboardInterruptionTests": "PlaygroundDuoKeyboardInterruptionTests.swift",
     "PlaygroundKeyboardSourcesTests": "PlaygroundKeyboardSourcesTests.swift",
