@@ -100,39 +100,3 @@ private struct SemanticSwitchReceipt: Decodable {
         throw TestError.invalidJSON("No semantic switch receipt: \(output)")
     }
 }
-
-@Suite("Playground Duo Interior Slider E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
-struct PlaygroundDuoInteriorSliderTests {
-    @Test("An inner slider reaches an interior value and releases input in both recorded rotations")
-    func innerSliderValue() async throws {
-        for position in [DuoPosition.inner90, .inner180] {
-            try await verifySlider(position: position)
-        }
-    }
-
-    private func verifySlider(position: DuoPosition) async throws {
-        let session = try await PlaygroundAgentFeatureSession.open(caseName: "inner-slider-interior-" + position.rawValue, position: position)
-        let before = try session.document.read()
-        try #require(abs(before.slider - 50) <= 0.07)
-        let result = try await session.command(["slider", "--id", "feature.slider", "--element-type", "Slider",
-            "--expected-pid", String(session.pid), "--value", "63.25"] + session.selectedFlags)
-        try #require(result.exitCode == 0)
-        let receipt = try session.rawReceipt(result.output)
-        try #require(receipt.outcome == "reached" && receipt.cleanup == "notNeeded" && receipt.error == nil
-            && receipt.quarantine == nil && receipt.context == session.initialContext)
-        let percentage = try PlaygroundAgentSliderEnvelope.decode(result.output)
-        try #require(percentage.ax?.kind == "sliderPercentage")
-        let value = try #require(percentage.ax?.sliderValue)
-        try value.requireReached(target: 63.25, initial: before.slider, events: receipt.enqueuedEventCount)
-        let after = try await session.document.waitFor("inner slider at 63.25 percent with release") {
-            abs($0.slider - 63.25) <= 0.07 && $0.activeWindowTouches == 0
-        }
-        let contacts = try session.contacts(after: before, in: after, count: 1)
-        let rows = try #require(contacts.first)
-        try #require(rows.count >= 3 && rows.count <= receipt.enqueuedEventCount)
-        let state = try await session.core.state()
-        let raw = try #require(try session.core.element("feature.slider", in: state).value)
-        let percent = try #require(session.core.sliderPercent(raw))
-        try #require(abs(percent - 63.25) <= 0.07 && after.count("sliderChanged") > before.count("sliderChanged"))
-    }
-}

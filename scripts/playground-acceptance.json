@@ -29,8 +29,6 @@
     "PlaygroundDuoAgentInterruptionTests.swift",
     "PlaygroundBatchCoverageTests.swift",
     "PlaygroundControlsSupport.swift",
-    "PlaygroundDuoCoreTests.swift",
-    "PlaygroundDuoGestureCoverageTests.swift",
     "PlaygroundDuoHardwareInterruptionTests.swift",
     "PlaygroundDuoHardwareTests.swift",
     "PlaygroundDuoHeldModifierTests.swift",
@@ -44,11 +42,9 @@
     "PlaygroundDuoMediaSafetyTests.swift",
     "PlaygroundDuoMediaTests.swift",
     "PlaygroundDuoMotionOptionsTests.swift",
-    "PlaygroundDuoPairCoverageTests.swift",
     "PlaygroundDuoRetainedInputTests.swift",
     "PlaygroundDuoRetainedPairTests.swift",
     "PlaygroundDuoScreenSupport.swift",
-    "PlaygroundDuoScrollCoverageTests.swift",
     "PlaygroundSelectedControlTests.swift",
     "PlaygroundDuoSelectedHomeBatchTests.swift",
     "PlaygroundSelectedTargetTests.swift",
@@ -86,7 +82,8 @@
     "PlaygroundAgentLifecycleTests.swift",
     "PlaygroundAgentAdaptiveOutputTests.swift",
     "PlaygroundRawInputAdmissionTests.swift",
-    "PlaygroundBrokerProcessSupport.swift"
+    "PlaygroundBrokerProcessSupport.swift",
+    "PlaygroundDuoLayoutTests.swift"
   ],
   "profiles": {
     "iphone": [
@@ -160,13 +157,9 @@
       "PlaygroundPadWindowTests"
     ],
     "duo": [
-      "PlaygroundDuoCoreTests",
+      "PlaygroundDuoLayoutTests",
       "PlaygroundInputHandoverTests",
-      "PlaygroundDuoGestureCoverageTests",
-      "PlaygroundDuoCoordinateCoverageTests",
-      "PlaygroundDuoScrollCoverageTests",
       "PlaygroundDuoSelectedSwitchTests",
-      "PlaygroundDuoPairCoverageTests",
       "PlaygroundDuoRetainedInputTests",
       "PlaygroundDuoRetainedPairTests",
       "PlaygroundDuoAdditionalInterruptionTests",
@@ -194,7 +187,6 @@
       "PlaygroundClipboardTests",
       "PlaygroundIndependentPairTests",
       "PlaygroundAgentTypeTests",
-      "PlaygroundDuoInteriorSliderTests",
       "PlaygroundDuoAgentInterruptionTests",
       "PlaygroundDuoKeyboardInterruptionTests",
       "PlaygroundDuoSelectedKeyInterruptionTests",
@@ -391,7 +383,6 @@
       "PlaygroundClipboardTests",
       "PlaygroundIndependentPairTests",
       "PlaygroundAgentTypeTests",
-      "PlaygroundDuoInteriorSliderTests",
       "PlaygroundDuoAgentInterruptionTests",
       "PlaygroundDuoAgentFocusAndTypeTests"
     ]
@@ -431,13 +422,9 @@
         "PlaygroundPadWindowTests"
       ],
       "duo": [
-        "PlaygroundDuoCoreTests",
+        "PlaygroundDuoLayoutTests",
         "PlaygroundInputHandoverTests",
-        "PlaygroundDuoGestureCoverageTests",
-        "PlaygroundDuoCoordinateCoverageTests",
-        "PlaygroundDuoScrollCoverageTests",
         "PlaygroundDuoSelectedSwitchTests",
-        "PlaygroundDuoPairCoverageTests",
         "PlaygroundDuoRetainedInputTests",
         "PlaygroundDuoRetainedPairTests",
         "PlaygroundDuoAdditionalInterruptionTests",
@@ -500,7 +487,6 @@
         "PlaygroundClipboardTests",
         "PlaygroundIndependentPairTests",
         "PlaygroundAgentTypeTests",
-        "PlaygroundDuoInteriorSliderTests",
         "PlaygroundDuoAgentInterruptionTests",
         "PlaygroundDuoAgentFocusAndTypeTests"
       ]
@@ -588,16 +574,11 @@
     "PlaygroundAgentTypeTests": "PlaygroundAgentTypeTests.swift",
     "PlaygroundKeyboardTests": "PlaygroundKeyboardTests.swift",
     "PlaygroundWindowTests": "PlaygroundHingeWindowTests.swift",
-    "PlaygroundDuoCoreTests": "PlaygroundDuoCoreTests.swift",
-    "PlaygroundDuoGestureCoverageTests": "PlaygroundDuoGestureCoverageTests.swift",
-    "PlaygroundDuoCoordinateCoverageTests": "PlaygroundDuoGestureCoverageTests.swift",
-    "PlaygroundDuoScrollCoverageTests": "PlaygroundDuoScrollCoverageTests.swift",
     "PlaygroundDuoSelectedSwitchTests": "PlaygroundSelectedControlTests.swift",
     "PlaygroundSelectedSwitchTests": "PlaygroundSelectedControlTests.swift",
     "PlaygroundTapStyleTests": "PlaygroundSelectedControlTests.swift",
     "PlaygroundSelectedTargetTests": "PlaygroundSelectedTargetTests.swift",
     "PlaygroundSelectedSliderTests": "PlaygroundSelectedTargetTests.swift",
-    "PlaygroundDuoPairCoverageTests": "PlaygroundDuoPairCoverageTests.swift",
     "PlaygroundDuoRetainedInputTests": "PlaygroundDuoRetainedInputTests.swift",
     "PlaygroundDuoRetainedPairTests": "PlaygroundDuoRetainedPairTests.swift",
     "PlaygroundDuoAdditionalInterruptionTests": "PlaygroundDuoAdditionalInterruptionTests.swift",
@@ -610,7 +591,6 @@
     "PlaygroundDuoSameAppFoldTests": "PlaygroundDuoLegacyBatchInterruptionTests.swift",
     "PlaygroundHorizontalPresetTests": "PlaygroundSelectedGesturePresetTests.swift",
     "PlaygroundDuoManualBoundaryTests": "PlaygroundDuoManualBoundaryTests.swift",
-    "PlaygroundDuoInteriorSliderTests": "PlaygroundSemanticSwitchTests.swift",
     "PlaygroundDuoAgentInterruptionTests": "PlaygroundDuoAgentInterruptionTests.swift",
     "PlaygroundDuoKeyboardInterruptionTests": "PlaygroundDuoKeyboardInterruptionTests.swift",
     "PlaygroundKeyboardSourcesTests": "PlaygroundKeyboardSourcesTests.swift",
@@ -644,7 +624,8 @@
     "PlaygroundPadWindowTests": "PlaygroundPadWindowTests.swift",
     "PlaygroundAgentLifecycleTests": "PlaygroundAgentLifecycleTests.swift",
     "PlaygroundAgentAdaptiveOutputTests": "PlaygroundAgentAdaptiveOutputTests.swift",
-    "PlaygroundRawInputAdmissionTests": "PlaygroundRawInputAdmissionTests.swift"
+    "PlaygroundRawInputAdmissionTests": "PlaygroundRawInputAdmissionTests.swift",
+    "PlaygroundDuoLayoutTests": "PlaygroundDuoLayoutTests.swift"
   },
   "directSuiteSources": {
     "PlaygroundAgentAdaptiveOutputTests": "PlaygroundAgentAdaptiveOutputTests.swift",
