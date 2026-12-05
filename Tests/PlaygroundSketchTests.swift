@@ -7,9 +7,23 @@ import Testing
 /// The matrix runs these on the iPhone, the iPad and the Duo.
 @Suite("Playground Sketch E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundSketchTests {
-    @Test("A drawn triangle becomes one ink stroke with the selected tool's ink")
-    func strokeLeavesInk() async throws {
+    /// One Sketch launch for every check but the picture. Clear empties the canvas between checks, so
+    /// each one counts its strokes from 1 again; the tool picker keeps its tools, weights and opacities
+    /// across launches anyway, so each check reads the selected tool first as before.
+    @Test("A drawn triangle leaves the selected tool's ink; Clear removes every stroke; the tool picker chooses the ink and a heavier weight draws a wider line; slider sets a tool's opacity")
+    func toolsAndInk() async throws {
         let sketch = try await SketchCanvas.open()
+        try await strokeLeavesInk(sketch)
+        try await clear(sketch, strokes: 1)
+        try await toolPickerChoosesTheInk(sketch)
+        try await clear(sketch, strokes: 3)
+        try await weightChangesTheLine(sketch)
+        try await clear(sketch, strokes: 2)
+        try await sliderSetsOpacity(sketch)
+    }
+
+    /// A drawn triangle becomes one ink stroke with the selected tool's ink.
+    private func strokeLeavesInk(_ sketch: SketchCanvas) async throws {
         let ink = try await sketch.selectedInk()
         let bounds = try await sketch.draw([(0.5, 0.15), (0.8, 0.55), (0.2, 0.55)], close: true, expectedStrokes: 1)
         let state = try await sketch.app.state()
@@ -19,9 +33,15 @@ struct PlaygroundSketchTests {
         #expect(zip(bounds, expected).allSatisfy { abs($0 - $1) <= 20 }, "bounds \(bounds) vs \(expected)")
     }
 
-    @Test("A tool chosen in the tool picker is the ink of the next stroke")
-    func toolPickerChoosesTheInk() async throws {
-        let sketch = try await SketchCanvas.open()
+    /// Clear removes every stroke.
+    private func clear(_ sketch: SketchCanvas, strokes: Int) async throws {
+        try #require(sketch.app.value("sketch.strokeCount", in: try await sketch.app.state()) == String(strokes))
+        try await sketch.app.run(["tap", "--id", "sketch.clear"])
+        try await sketch.app.waitForValue("sketch.strokeCount", equals: "0")
+    }
+
+    /// A tool chosen in the tool picker is the ink of the next stroke.
+    private func toolPickerChoosesTheInk(_ sketch: SketchCanvas) async throws {
         let current = try await sketch.selectedTool()
         // A tap on the selected tool opens its options, so the selected tool goes last.
         let tools = ["Marker", "Monoline", "Pen"].filter { $0 != current.label } + [current.label]
@@ -35,9 +55,8 @@ struct PlaygroundSketchTests {
         }
     }
 
-    @Test("A heavier line weight chosen in the tool's options draws a wider line")
-    func weightChangesTheLine() async throws {
-        let sketch = try await SketchCanvas.open()
+    /// A heavier line weight chosen in the tool's options draws a wider line.
+    private func weightChangesTheLine(_ sketch: SketchCanvas) async throws {
         // Monoline keeps one width at any speed, so the drawn height depends on the weight alone.
         if (try await sketch.selectedTool()).label != "Monoline" { try await sketch.select("Monoline") }
         var heights: [Double] = [], widths: [Double] = []
@@ -55,9 +74,7 @@ struct PlaygroundSketchTests {
     /// as "80%", a range of 0 to 0 and no scrubber geometry, so `slider` drags it along its frame and
     /// reads the value back. The proof is the tool's own button in the picker, which names the opacity
     /// the tool now has ("Color, amber 65, Opacity, 80%").
-    @Test("slider sets a tool's opacity in the tool picker, whose slider gives no native range")
-    func sliderSetsOpacity() async throws {
-        let sketch = try await SketchCanvas.open()
+    private func sliderSetsOpacity(_ sketch: SketchCanvas) async throws {
         if (try await sketch.selectedTool()).label != "Marker" { try await sketch.select("Marker") }
         let isOpacity = { (element: UIElement) in element.type == "Slider" && element.AXUniqueId == "Opacity" }
         try await sketch.app.run(["tap", "--label", "Marker", "--element-type", "Button"])
@@ -115,15 +132,6 @@ struct PlaygroundSketchTests {
         #expect(inks.count >= 20 && inks.contains("monoline #B01717") && inks.contains("watercolor #1B1D20")
             && inks.contains("crayon #555B62"), "inks: \(inks)")
         #expect(FileManager.default.fileExists(atPath: output))
-    }
-
-    @Test("Clear removes every stroke")
-    func clear() async throws {
-        let sketch = try await SketchCanvas.open()
-        _ = try await sketch.draw([(0.2, 0.2), (0.8, 0.2)], expectedStrokes: 1)
-        _ = try await sketch.draw([(0.2, 0.4), (0.8, 0.4), (0.5, 0.55)], expectedStrokes: 2)
-        try await sketch.app.run(["tap", "--id", "sketch.clear"])
-        try await sketch.app.waitForValue("sketch.strokeCount", equals: "0")
     }
 }
 
