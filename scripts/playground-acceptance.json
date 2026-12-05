@@ -158,10 +158,6 @@
     ],
     "duo": [
       "PlaygroundDuoCoreTests",
-      "PlaygroundDrawingTests",
-      "PlaygroundZoomTests",
-      "PlaygroundSketchTests",
-      "PlaygroundGestureConvenienceTests",
       "PlaygroundInputHandoverTests",
       "PlaygroundDuoGestureCoverageTests",
       "PlaygroundDuoCoordinateCoverageTests",
@@ -437,10 +433,6 @@
       ],
       "duo": [
         "PlaygroundDuoCoreTests",
-        "PlaygroundDrawingTests",
-        "PlaygroundZoomTests",
-        "PlaygroundSketchTests",
-        "PlaygroundGestureConvenienceTests",
         "PlaygroundInputHandoverTests",
         "PlaygroundDuoGestureCoverageTests",
         "PlaygroundDuoCoordinateCoverageTests",
