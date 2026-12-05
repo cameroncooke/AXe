@@ -5,30 +5,50 @@ enum PlaygroundAgentBatchVariant: String, Sendable { case invalidJSON, wrongPID,
 
 @Suite("Playground Agent Batch E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundAgentBatchTests {
-    @Test("Agent batches preserve order and completed work without replay", arguments: [
-        PlaygroundAgentBatchVariant.invalidJSON, .wrongPID, .normal, .stopAtMissing, .rawCompatibility, .selectedCompatibility,
-        .focusReferences,
-    ])
-    func batch(_ variant: PlaygroundAgentBatchVariant) async throws {
+    /// One launch. The two refusals send nothing and the focus-step batch needs the launch page's
+    /// empty, unfocused field; Reset gives the normal batch the same start, and the next two batches
+    /// start from the text the batch before them left (AB, AB).
+    @Test("Agent batches preserve order and completed work without replay")
+    func batch() async throws {
         let session = try await PlaygroundAgentExamplesSession.open()
-        let seed: String
-        switch variant {
-        case .rawCompatibility, .stopAtMissing: seed = "AB"
-        case .selectedCompatibility: seed = "ABc"
-        default: seed = ""
+        for variant in [PlaygroundAgentBatchVariant.invalidJSON, .wrongPID, .focusReferences] {
+            try await agentCheck(variant.rawValue) { try await verify(variant, session, start: "", focused: false) }
         }
-        if !seed.isEmpty {
-            try await session.tap("agent-examples.text")
-            let field = try await session.capture()
-            let seeded = try await session.run(["type", seed] + (try session.arguments(field, id: "agent-examples.text")))
-            let value = try session.decode(seeded.output)
-            let action = try #require(value.data.action)
-            try #require(!value.didError && action.kind == "typeText" && action.outcome == "enqueuedAndDrained"
-                && action.enqueuedEventCount > 0 && action.cleanup == "notNeeded" && !action.replayed)
-            _ = try await session.document.waitFor("exact pre-batch text") { $0.text == seed && $0.activeWindowTouches == 0 }
-        }
+        try await agentCheck("reset the examples page") { _ = try await session.resetExamples() }
+        try await agentCheck("normal") { try await verify(.normal, session, start: "", focused: false) }
+        try await agentCheck("stopAtMissing") { try await verify(.stopAtMissing, session, start: "AB", focused: true) }
+        try await agentCheck("rawCompatibility") { try await verify(.rawCompatibility, session, start: "AB", focused: true) }
+    }
+
+    /// Its own launch: the batch's first step is a physical tap at the focused field's caret. Early in
+    /// a process that leaves the caret, but after a few such taps at the same point UIKit selects the
+    /// whole text (iOS 27.3, seen with plain taps too; Reset does not clear it), so "type d" would
+    /// replace the text. In the shared session that happened every time.
+    @Test("A selected plain batch types into the focused field in order")
+    func selectedBatch() async throws {
+        let session = try await PlaygroundAgentExamplesSession.open()
+        try await seed("ABc", session)
+        try await agentCheck("selectedCompatibility") { try await verify(.selectedCompatibility, session, start: "ABc", focused: true) }
+    }
+
+    /// The old per-case seed: an agent tap focuses the field and an agent type by ref fills it.
+    private func seed(_ text: String, _ session: PlaygroundAgentExamplesSession) async throws {
+        try await session.tap("agent-examples.text")
+        let field = try await session.capture()
+        let seeded = try await session.run(["type", text] + (try session.arguments(field, id: "agent-examples.text")))
+        let value = try session.decode(seeded.output)
+        let action = try #require(value.data.action)
+        try #require(!value.didError && action.kind == "typeText" && action.outcome == "enqueuedAndDrained"
+            && action.enqueuedEventCount > 0 && action.cleanup == "notNeeded" && !action.replayed)
+        _ = try await session.document.waitFor("exact pre-batch text") { $0.text == text && $0.activeWindowTouches == 0 }
+    }
+
+    private func verify(_ variant: PlaygroundAgentBatchVariant, _ session: PlaygroundAgentExamplesSession,
+                        start: String, focused: Bool) async throws {
+        let initial = try session.document.read()
+        try #require(initial.text == start && initial.focused == focused && initial.activeWindowTouches == 0)
         let old = try await session.capture()
-        let file = session.artifacts.appendingPathComponent("steps.json")
+        let file = session.artifacts.appendingPathComponent("steps-\(variant.rawValue).json")
         let normal = AgentExampleBatchDocument(steps: [
             .init(action: "tap", id: "agent-examples.text", text: nil),
             .init(action: "type", id: "agent-examples.text", text: "AB"),

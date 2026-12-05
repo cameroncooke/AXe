@@ -3,39 +3,28 @@ import Testing
 
 @Suite("Playground Agent Native State E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundAgentNativeStateTests {
-    @Test("Anonymous controls have tap references; discovery leaves state unchanged and hides hidden text")
-    func unavailableRows() async throws {
-        let session = try await PlaygroundAgentExamplesSession.open()
-        let before = try session.document.read()
-        let capture = try await anonymousCapture(session)
-        let targets = capture.rows
-        let duplicate = targets.filter { $0.label == "Same" && $0.identifier.isEmpty
-            && capture.buttonRefs.contains($0.ref) }
-        try #require(duplicate.count == 2 && Set(duplicate.map(\.ref)).count == 2
-            && duplicate.allSatisfy { $0.action == "tap" })
-        let unnamed = targets.filter { $0.label.isEmpty && $0.identifier.isEmpty && $0.action == "tap"
-            && capture.buttonRefs.contains($0.ref) }
-        try #require(unnamed.count == 1)
-        // Anonymous tap is granted only when the native snapshot has complete, unique object metadata.
-        // Public ID reads remain empty; private object keys must not become IDs.
-        for row in duplicate + unnamed {
-            let detail = try await anonymousDetail(session, capture: capture, row: row, field: "id")
-            try #require(detail.text.isEmpty && detail.totalLength == 0)
-        }
-        let field = try #require(targets.first { $0.identifier == "agent-examples.text" })
-        try #require(field.action == "tap")
-        try #require(!capture.rows.contains { $0.label.contains("Hidden note") })
-        let after = try session.document.read()
-        try #require(after == before)
-    }
-
-    @Test("Fresh references tap both anonymous Same buttons and the unnamed button")
+    @Test("Anonymous controls have distinct tap references that physical taps reach; discovery sends nothing and hides hidden text")
     func anonymousPhysicalReferences() async throws {
         let session = try await PlaygroundAgentExamplesSession.open(
             position: isDuoPlaygroundE2EEnabled ? .inner90 : .outer0)
         let before = try session.document.read()
         let initial = try await anonymousCapture(session)
-        let firstPair = try await anonymousButtons(session, in: initial, label: "Same", count: 2)
+        var firstPair: [AnonymousButton] = []
+        try await agentCheck("unavailableRows: paged discovery lists distinct anonymous tap refs with empty public IDs") {
+            // Anonymous tap is granted only when the native snapshot has complete, unique object metadata.
+            // Public ID reads remain empty; private object keys must not become IDs (anonymousButtons reads them).
+            let duplicate = initial.rows.filter { $0.label == "Same" && $0.identifier.isEmpty
+                && initial.buttonRefs.contains($0.ref) }
+            try #require(duplicate.count == 2 && Set(duplicate.map(\.ref)).count == 2
+                && duplicate.allSatisfy { $0.action == "tap" })
+            firstPair = try await anonymousButtons(session, in: initial, label: "Same", count: 2)
+            _ = try await anonymousButtons(session, in: initial, label: "", count: 1)
+            let field = try #require(initial.rows.first { $0.identifier == "agent-examples.text" })
+            try #require(field.action == "tap")
+            try #require(!initial.rows.contains { $0.label.contains("Hidden note") })
+            let after = try session.document.read()
+            try #require(after == before)
+        }
         try #require(firstPair[0].frame != firstPair[1].frame)
         // Both callbacks update one shared counter. This checks control identity, not different business actions.
         let firstFrame = firstPair[0].frame
@@ -236,17 +225,40 @@ struct PlaygroundAgentNativeStateTests {
         return after
     }
 
-    @Test("A native change to ordinary text keeps a reference and types once without a retry")
-    func exactNativeWhitespace() async throws {
+    /// One launch at the launch layout: nested scrolling, two delayed native whitespace changes (the
+    /// app's timer adds one trailing space 8 s after each request) and the covered control.
+    @Test("Ordinary text changes keep or refresh references, a parent scroll target cannot move its nested list, and a covered control fails small")
+    func examplesSession() async throws {
         let session = try await PlaygroundAgentExamplesSession.open()
-        try await session.tap("agent-examples.text")
-        _ = try await session.run(["type", "q7", "--agent", "--expected-pid", String(session.pid),
-            "--focus-id", "agent-examples.text"])
-        _ = try await session.document.waitFor("seeded focused field") { $0.text == "q7" && $0.focused }
+        try await agentCheck("nestedScrollOwnership: the parent scroll target cannot move its nested list; the child target can") {
+            try await nestedScrollOwnership(session)
+        }
+        try await agentCheck("exactNativeWhitespace: a native change to ordinary text keeps a reference and types once without a retry") {
+            try await exactNativeWhitespace(session)
+        }
+        try await agentCheck("nativeWhitespaceChangesHashAndRefreshesReferences: a trailing space changes the hash and replaces cached references") {
+            try await nativeWhitespaceChangesHashAndRefreshesReferences(session)
+        }
+        try await agentCheck("reset the examples page") { _ = try await session.resetExamples() }
+        try await agentCheck("boundedFailureReceipt: a covered control rejects input beside large content with a bounded public failure") {
+            try await boundedFailureReceipt(session)
+        }
+    }
+
+    /// Taps "Add space in 8s" with a simulator-style coordinate tap; the field keeps its focus.
+    private func scheduleTrailingSpace(_ session: PlaygroundAgentExamplesSession) async throws {
         let current = try await session.core.state()
         let space = try session.core.frame(of: session.core.element("agent-examples.space", in: current))
         _ = try await session.run(["tap", "-x", String(space.x + space.width / 2),
             "-y", String(space.y + space.height / 2), "--tap-style", "simulator"])
+    }
+
+    private func exactNativeWhitespace(_ session: PlaygroundAgentExamplesSession) async throws {
+        try await session.tap("agent-examples.text")
+        _ = try await session.run(["type", "q7", "--agent", "--expected-pid", String(session.pid),
+            "--focus-id", "agent-examples.text"])
+        _ = try await session.document.waitFor("seeded focused field") { $0.text == "q7" && $0.focused }
+        try await scheduleTrailingSpace(session)
         let old = try await session.capture()
         let initial = try session.document.read()
         try #require(initial.status == "a")
@@ -265,21 +277,16 @@ struct PlaygroundAgentNativeStateTests {
         try #require(after.textChanges == changed.textChanges + 1)
     }
 
-    @Test("A native trailing space changes the compact hash and replaces cached references")
-    func nativeWhitespaceChangesHashAndRefreshesReferences() async throws {
-        let session = try await PlaygroundAgentExamplesSession.open()
-        try await session.tap("agent-examples.text")
-        _ = try await session.run(["type", "q7", "--agent", "--expected-pid", String(session.pid),
-            "--focus-id", "agent-examples.text"])
-        _ = try await session.document.waitFor("seeded focused field") { $0.text == "q7" && $0.focused }
-        let current = try await session.core.state()
-        let space = try session.core.frame(of: session.core.element("agent-examples.space", in: current))
-        _ = try await session.run(["tap", "-x", String(space.x + space.width / 2),
-            "-y", String(space.y + space.height / 2), "--tap-style", "simulator"])
+    /// Follows exactNativeWhitespace: the field holds "q7z" and the status one trailing space.
+    private func nativeWhitespaceChangesHashAndRefreshesReferences(_ session: PlaygroundAgentExamplesSession) async throws {
+        let seeded = try await session.document.waitFor("focused field from the previous check") { $0.text == "q7z" && $0.focused }
+        try await scheduleTrailingSpace(session)
         let old = try await session.capture()
-        try #require(try session.document.read().status == "a")
-        let changed = try await session.document.waitFor("normal delayed native trailing space", timeout: 12) { $0.status == "a " }
-        try #require(changed.text == "q7" && changed.focused && changed.activeWindowTouches == 0)
+        try #require(try session.document.read().status == seeded.status)
+        let changed = try await session.document.waitFor("normal delayed native trailing space", timeout: 12) {
+            $0.status == seeded.status + " "
+        }
+        try #require(changed.text == "q7z" && changed.focused && changed.activeWindowTouches == 0)
 
         let started = ProcessInfo.processInfo.systemUptime
         let output = try await session.run(["describe-ui", "--agent", "--expected-pid", String(session.pid),
@@ -307,7 +314,7 @@ struct PlaygroundAgentNativeStateTests {
         try #require(typed.exitCode == 0 && !typedResult.didError && action.kind == "typeText"
             && action.outcome == "enqueuedAndDrained" && action.enqueuedEventCount == 2
             && action.cleanup == "notNeeded" && !action.replayed)
-        let after = try await session.document.waitFor("the refreshed reference typed once") { $0.text == "q7z" }
+        let after = try await session.document.waitFor("the refreshed reference typed once") { $0.text == "q7zz" }
         try #require(after.pid == changed.pid && after.generation == changed.generation)
         try #require(after.textChanges == changed.textChanges + 1 && after.focused && after.activeWindowTouches == 0)
         try #require(after.windowTouchTrace == changed.windowTouchTrace && after.taps == changed.taps)
@@ -316,9 +323,7 @@ struct PlaygroundAgentNativeStateTests {
         try fresh.requireUnexpired("after using the whitespace replacement capture")
     }
 
-    @Test("The parent scroll target cannot move its nested list; the child target can")
-    func nestedScrollOwnership() async throws {
-        let session = try await PlaygroundAgentExamplesSession.open()
+    private func nestedScrollOwnership(_ session: PlaygroundAgentExamplesSession) async throws {
         let capture = try await session.capture()
         let before = try session.document.read()
         let wrong = try await session.run(["swipe", "--direction", "up", "--distance", "1", "--duration", "0.7"]
@@ -343,9 +348,7 @@ struct PlaygroundAgentNativeStateTests {
         _ = try await session.document.waitFor("fresh button after nested scrolling") { $0.taps == before.taps + 1 }
     }
 
-    @Test("A covered control rejects input beside large content with a bounded public failure")
-    func boundedFailureReceipt() async throws {
-        let session = try await PlaygroundAgentExamplesSession.open()
+    private func boundedFailureReceipt(_ session: PlaygroundAgentExamplesSession) async throws {
         try await session.tap("agent-examples.long")
         _ = try await session.document.waitFor("visible long content") { $0.longVisible && $0.longLength == 900_000 }
         _ = try await session.capture()

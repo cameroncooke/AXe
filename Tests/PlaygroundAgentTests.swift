@@ -4,10 +4,23 @@ import Testing
 /// Run this suite alone; each case owns the simulator's foreground app.
 @Suite("Playground Optional Agent E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundAgentTests {
-    @Test("Fresh capture has compact RS/1 rows and raw describe-ui stays raw")
-    func compactCaptureAndRawCompatibility() async throws {
+    /// The first launch proves the capture and the saved reference tap; the relaunch it ends with
+    /// proves the old process's snapshot cannot reach the new one.
+    @Test("Fresh capture has compact RS/1 rows, raw describe-ui stays raw, and a relaunch rejects the old snapshot")
+    func compactCaptureAndRelaunch() async throws {
         let app = try AgentPlaygroundSession()
         let pid = try await app.open("slider-value-test", readyID: "slider-value-button")
+        try await agentCheck("compactCaptureAndRawCompatibility: a fresh capture has compact rows and raw output stays raw") {
+            try await compactCaptureAndRawCompatibility(app, pid: pid)
+        }
+        try await agentCheck("relaunchInvalidatesReference: a relaunch rejects the old snapshot without tapping the new app") {
+            try await relaunchInvalidatesReference(app, oldPID: pid)
+        }
+    }
+
+    private func compactCaptureAndRawCompatibility(_ app: AgentPlaygroundSession, pid: Int32) async throws {
+        // The saved reference tap at the end starts from the screen's untouched state.
+        try await app.waitForValue("slider-value-state", equals: "Initial")
         let result = try await app.capture(pid: pid)
         let capture = try #require(result.data.capture)
 
@@ -79,29 +92,8 @@ struct PlaygroundAgentTests {
         try await app.waitForValue("slider-value-state", equals: "Tapped")
     }
 
-    @Test("A saved snapshot reference taps the actual button")
-    func savedReferenceTap() async throws {
-        let app = try AgentPlaygroundSession()
-        let pid = try await app.open("slider-value-test", readyID: "slider-value-button")
-        try await app.waitForValue("slider-value-state", equals: "Initial")
-        let capture = try #require(try await app.capture(pid: pid).data.capture)
-        let button = try capture.target(id: "slider-value-button")
-
-        let result = try await app.tap(button.ref, snapshot: capture.snapshotID, pid: pid)
-        #expect(!result.didError)
-        let action = try #require(result.data.action)
-        #expect(action.kind == "tap")
-        #expect(action.outcome == "enqueuedAndDrained")
-        #expect(action.enqueuedEventCount > 0)
-        #expect(action.cleanup != "uncertain")
-        #expect(!action.replayed)
-        try await app.waitForValue("slider-value-state", equals: "Tapped")
-    }
-
-    @Test("Relaunch rejects the old snapshot without tapping the new app")
-    func relaunchInvalidatesReference() async throws {
-        let app = try AgentPlaygroundSession()
-        let oldPID = try await app.open("slider-value-test", readyID: "slider-value-button")
+    /// Follows the capture check, whose saved reference tap left the old app at Tapped.
+    private func relaunchInvalidatesReference(_ app: AgentPlaygroundSession, oldPID: Int32) async throws {
         let old = try await app.timedCapture(pid: oldPID)
         let oldButton = try old.capture.target(id: "slider-value-button")
         let newPID = try await app.open("slider-value-test", readyID: "slider-value-button")
