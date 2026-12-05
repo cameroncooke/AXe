@@ -4,29 +4,105 @@ import Testing
 
 @Suite("Playground Duo Media Safety E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoMediaSafetyTests {
+    /// The seven refusals share one launch: four are argument checks, and none needs a fresh process.
+    @Test("Recording rejects the seven audited option, output and initial-boot errors")
+    func followRecordingRefusals() async throws {
+        let session = try MediaPlaygroundSession(name: "follow-refusals")
+        let before = try await session.open(inner: false, rotation: 0)
+        for caseIndex in 0..<7 {
+            try await controlsCheck("recording refusal \(caseIndex)") {
+                try await followRecordingRefusal(session, before: before, caseIndex: caseIndex)
+            }
+        }
+    }
+
+    private func followRecordingRefusal(_ session: MediaPlaygroundSession, before: MediaPrepared, caseIndex: Int) async throws {
+        let name = "refusal-\(caseIndex)"
+        let file = session.directory.appendingPathComponent("refused-\(caseIndex).mp4")
+        let sentinel = Data("preserve the existing movie".utf8)
+        let panel = before.catalogue.activePanel.identity
+        let options: [String]
+        let expected: String
+        switch caseIndex {
+        case 0:
+            options = ["--follow-active-display", "--screen-id", String(panel.displayID)]
+            expected = "--follow-active-display cannot be combined with --screen-id or --screen-uuid."
+        case 1:
+            options = ["--follow-active-display", "--screen-uuid", panel.uniqueID.uuidString]
+            expected = "--follow-active-display cannot be combined with --screen-id or --screen-uuid."
+        case 2:
+            options = ["--screen-id", String(panel.displayID)]
+            expected = "Selected recording requires both --screen-id and --screen-uuid."
+        case 3:
+            options = ["--expected-boot", before.catalogue.bootIdentity]
+            expected = "--expected-boot requires selected or follow-active recording and a nonempty boot identity."
+        case 4:
+            options = ["--follow-active-display", "--expected-boot", before.catalogue.bootIdentity]
+            expected = "Selected recording will not replace an existing output"
+            try sentinel.write(to: file, options: .withoutOverwriting)
+        case 5:
+            options = session.selection(before.catalogue)
+            expected = "Selected recording will not replace an existing output"
+            try sentinel.write(to: file, options: .withoutOverwriting)
+        case 6:
+            options = ["--follow-active-display", "--expected-boot", "1:1:1"]
+            expected = "Follow-active recording stopped: simulator boot changed"
+        default:
+            throw TestError.unexpectedState("Unknown recording refusal case")
+        }
+        let process = try session.start(["record-video", "--output", file.path] + options, name: name)
+        do {
+            try await process.wait(timeout: 35)
+            let receipt = try PlaygroundMediaProcess.requireClean(directory: session.directory, name: name)
+            try #require(process.exitCode == (caseIndex < 4 ? 64 : 1) && receipt.cliExitCode == process.exitCode)
+            let stdout = try process.output()
+            let stderr = try session.stderr(name)
+            try #require(stdout.isEmpty && stderr.contains(expected))
+            try #require(!stderr.contains("accepted frames:"))
+            if caseIndex == 4 || caseIndex == 5 {
+                let retained = try Data(contentsOf: file)
+                try #require(retained == sentinel)
+            } else {
+                try #require(!FileManager.default.fileExists(atPath: file.path))
+            }
+            await process.finish()
+        } catch { await process.finish(); throw error }
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: session.directory.path)
+        try #require(!leftovers.contains { $0.hasPrefix(".axe-follow-video-") || $0.hasPrefix(".axe-selected-video-") })
+        try await session.requireUnchanged(before)
+    }
+
     // Display state is read in process, so the capture is the one owned child to interrupt.
-    @Test("PNG cancellation by SIGINT or SIGTERM awaits the real capture child", arguments: ["capture-int", "capture-term"])
-    func cancelledScreenshot(phase: String) async throws {
-        let session = try MediaPlaygroundSession(name: "png-" + phase)
+    @Test("PNG cancellation by SIGINT, then by SIGTERM, awaits the real capture child")
+    func cancelledScreenshots() async throws {
+        let session = try MediaPlaygroundSession(name: "png-cancel")
         let before = try await session.open(inner: true, rotation: 90)
-        let file = session.directory.appendingPathComponent("must-not-publish.png")
+        for phase in ["capture-int", "capture-term"] {
+            try await controlsCheck("PNG cancelled by " + phase) {
+                try await cancelledScreenshot(session, before: before, phase: phase)
+            }
+        }
+    }
+
+    private func cancelledScreenshot(_ session: MediaPlaygroundSession, before: MediaPrepared, phase: String) async throws {
+        let file = session.directory.appendingPathComponent("must-not-publish-\(phase).png")
         let process = try session.start(["screenshot", "--output", file.path] + session.selection(before.catalogue),
-                                        name: "cancel", phase: phase)
+                                        name: "cancel-" + phase, phase: phase)
         do {
             // The host observer signals only after it sees the actual owned child and its argv.
             try await process.wait(timeout: 35)
-            let ownership = try PlaygroundMediaProcess.requireClean(directory: session.directory, name: "cancel", phase: phase)
+            let ownership = try PlaygroundMediaProcess.requireClean(directory: session.directory, name: "cancel-" + phase, phase: phase)
             // A signal cancellation exits with 128 + the signal and prints nothing.
             let status: Int32 = phase == "capture-int" ? 128 + SIGINT : 128 + SIGTERM
             try #require(process.exitCode == status && ownership.cliExitCode == status)
             let stdout = try process.output()
-            let stderr = try session.stderr("cancel")
+            let stderr = try session.stderr("cancel-" + phase)
             try #require(stdout.isEmpty && !FileManager.default.fileExists(atPath: file.path))
             try #require(!stderr.contains("Error:"), "Cancellation printed an error: \(stderr)")
             await process.finish()
         } catch { await process.finish(); throw error }
         // A fresh public capture proves that the old invocation has released the shared input lease.
-        let fresh = session.directory.appendingPathComponent("fresh.png")
+        let fresh = session.directory.appendingPathComponent("fresh-\(phase).png")
         try await session.command(["screenshot", "--output", fresh.path] + session.selection(before.catalogue))
         _ = try PlaygroundMediaAssertions.image(Data(contentsOf: fresh), type: "public.png")
         try await session.requireUnchanged(before)
@@ -35,7 +111,8 @@ struct PlaygroundDuoMediaSafetyTests {
     @Test("A retained touch refuses PNG until the matching release, then PNG and fresh input work")
     func screenshotDuringRetainedContact() async throws {
         let session = try MediaPlaygroundSession(name: "png-retained")
-        let controls = try await PlaygroundControlsSession()
+        // Pinned to the layout the PNG cancellation leaves, not to wherever an earlier suite left the phone.
+        let controls = try await prepareDuoControls(.inner90)
         try await controls.show("feature.showPad")
         let initial = try controls.documents.read()
         try initial.requireClear()
@@ -99,64 +176,6 @@ struct PlaygroundDuoMediaSafetyTests {
         try #require(after.activePanel == controls.catalogue.activePanel)
         // A new AX lookup followed by a real callback proves input is available on the same app page.
         try await controls.freshTap()
-    }
-
-    @Test("Recording rejects the seven audited option, output and initial-boot errors", arguments: [0, 1, 2, 3, 4, 5, 6])
-    func followRecordingRefusal(caseIndex: Int) async throws {
-        let session = try MediaPlaygroundSession(name: "follow-refusal-\(caseIndex)")
-        let before = try await session.open(inner: false, rotation: 0)
-        let file = session.directory.appendingPathComponent("refused.mp4")
-        let sentinel = Data("preserve the existing movie".utf8)
-        let panel = before.catalogue.activePanel.identity
-        let options: [String]
-        let expected: String
-        switch caseIndex {
-        case 0:
-            options = ["--follow-active-display", "--screen-id", String(panel.displayID)]
-            expected = "--follow-active-display cannot be combined with --screen-id or --screen-uuid."
-        case 1:
-            options = ["--follow-active-display", "--screen-uuid", panel.uniqueID.uuidString]
-            expected = "--follow-active-display cannot be combined with --screen-id or --screen-uuid."
-        case 2:
-            options = ["--screen-id", String(panel.displayID)]
-            expected = "Selected recording requires both --screen-id and --screen-uuid."
-        case 3:
-            options = ["--expected-boot", before.catalogue.bootIdentity]
-            expected = "--expected-boot requires selected or follow-active recording and a nonempty boot identity."
-        case 4:
-            options = ["--follow-active-display", "--expected-boot", before.catalogue.bootIdentity]
-            expected = "Selected recording will not replace an existing output"
-            try sentinel.write(to: file, options: .withoutOverwriting)
-        case 5:
-            options = session.selection(before.catalogue)
-            expected = "Selected recording will not replace an existing output"
-            try sentinel.write(to: file, options: .withoutOverwriting)
-        case 6:
-            options = ["--follow-active-display", "--expected-boot", "1:1:1"]
-            expected = "Follow-active recording stopped: simulator boot changed"
-        default:
-            throw TestError.unexpectedState("Unknown recording refusal case")
-        }
-        let process = try session.start(["record-video", "--output", file.path] + options, name: "refusal")
-        do {
-            try await process.wait(timeout: 35)
-            let receipt = try PlaygroundMediaProcess.requireClean(directory: session.directory, name: "refusal")
-            try #require(process.exitCode == (caseIndex < 4 ? 64 : 1) && receipt.cliExitCode == process.exitCode)
-            let stdout = try process.output()
-            let stderr = try session.stderr("refusal")
-            try #require(stdout.isEmpty && stderr.contains(expected))
-            try #require(!stderr.contains("accepted frames:"))
-            if caseIndex == 4 || caseIndex == 5 {
-                let retained = try Data(contentsOf: file)
-                try #require(retained == sentinel)
-            } else {
-                try #require(!FileManager.default.fileExists(atPath: file.path))
-            }
-            await process.finish()
-        } catch { await process.finish(); throw error }
-        let leftovers = try FileManager.default.contentsOfDirectory(atPath: session.directory.path)
-        try #require(!leftovers.contains { $0.hasPrefix(".axe-follow-video-") || $0.hasPrefix(".axe-selected-video-") })
-        try await session.requireUnchanged(before)
     }
 
     private func validateControlsPNG(_ file: URL, receipt: ReleasedPNGReceipt, catalogue: DuoCatalogue) throws {

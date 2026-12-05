@@ -4,37 +4,104 @@ import Darwin
 import Foundation
 import Testing
 
+/// The checks that share a display share one media-pattern launch at it; every check still compares the
+/// display and the app process with the launch's own reads. The layout changes run in one more launch,
+/// each from the display the change before it left.
+enum PlaygroundMediaPosition: String, CaseIterable {
+    case outer90, outer270, inner270, inner90
+    var inner: Bool { rawValue.hasPrefix("inner") }
+    var rotation: Int { rawValue.hasSuffix("270") ? 270 : 90 }
+}
+
 @Suite("Playground Duo Media E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoMediaTests {
-    @Test("Selected PNG has upright visible content on either display", arguments: [false, true])
-    func screenshot(inner: Bool) async throws {
-        let session = try MediaPlaygroundSession(name: "png")
-        let before = try await session.open(inner: inner, rotation: inner ? 90 : 270)
-        let url = session.directory.appendingPathComponent("selected.png")
-        try await session.command(["screenshot", "--output", url.path] + session.selection(before.catalogue))
-        let image = try PlaygroundMediaAssertions.image(Data(contentsOf: url), type: "public.png")
-        try #require(image.width > 100 && image.height > 100)
-        try await session.requireUnchanged(before)
+    @Test("Screenshots, streams and recordings at one display, with their refusals", arguments: PlaygroundMediaPosition.allCases)
+    func mediaAtDisplay(_ position: PlaygroundMediaPosition) async throws {
+        let session = try MediaPlaygroundSession(name: "media-" + position.rawValue)
+        let before = try await session.open(inner: position.inner, rotation: position.rotation)
+        switch position {
+        case .outer90:
+            for format in ["raw", "mjpeg", "ffmpeg", "bgra"] {
+                try await controlsCheck("selected \(format) stream stopped by SIGINT") {
+                    try await selectedStream(session, before: before, format: format, signal: SIGINT)
+                }
+            }
+            try await controlsCheck("stream refusals") { try await streamRefusals(session, before: before) }
+            try await controlsCheck("fixed-display recording stopped by SIGTERM") {
+                try await fixedRecording(session, before: before, signal: SIGTERM)
+            }
+            try await controlsCheck("plain recording") { try await plainRecording(session, before: before) }
+        case .outer270:
+            try await controlsCheck("plain and selected PNG") { try await plainScreenshot(session, before: before) }
+        case .inner270:
+            for format in ["raw", "mjpeg", "ffmpeg", "bgra"] {
+                try await controlsCheck("selected \(format) stream stopped by SIGTERM") {
+                    try await selectedStream(session, before: before, format: format, signal: SIGTERM)
+                }
+            }
+        case .inner90:
+            try await controlsCheck("plain and selected PNG") { try await plainScreenshot(session, before: before) }
+            try await controlsCheck("PNG refusals") { try await screenshotRefusals(session, before: before) }
+            try await controlsCheck("fixed-display recording stopped by SIGINT") {
+                try await fixedRecording(session, before: before, signal: SIGINT)
+            }
+            try await controlsCheck("plain recording") { try await plainRecording(session, before: before) }
+        }
     }
 
-    @Test("A plain PNG is the active display, like the selected one", arguments: [false, true])
-    func plainScreenshot(inner: Bool) async throws {
-        let session = try MediaPlaygroundSession(name: "png-plain")
-        let before = try await session.open(inner: inner, rotation: inner ? 90 : 270)
-        let selectedURL = session.directory.appendingPathComponent("selected.png")
-        let plainURL = session.directory.appendingPathComponent("plain.png")
+    /// One launch at inner90: a fixed recording stopped by a turn, then one stopped by a fold, then a
+    /// follow-active recording across an opening and two turns, then one across a fold.
+    @Test("Fixed recordings stop on layout changes; follow-active recordings follow them")
+    func layoutChanges() async throws {
+        let session = try MediaPlaygroundSession(name: "media-layout-changes")
+        let launched = try await session.open(inner: true, rotation: 90)
+        var before = launched
+        for change in ["rotate", "fold"] {
+            try await controlsCheck("fixed recording stopped by " + change) {
+                before = MediaPrepared(catalogue: try await fixedRecordingTransition(session, before: before, change: change),
+                    pid: launched.pid)
+            }
+        }
+        // The opening case starts from outer portrait; the fold may have left the outer panel turned.
+        var outer = before.catalogue
+        for _ in 0..<3 {
+            if try outer.activePanel.rotationDegrees() == 0 { break }
+            outer = try await session.device.rotateRight(catalogue: outer)
+        }
+        try #require(try outer.activePanel.rotationDegrees() == 0)
+        before = MediaPrepared(catalogue: outer, pid: launched.pid)
+        try await controlsCheck("follow-active recording across an opening and two turns") {
+            before = MediaPrepared(catalogue: try await followActive(session, before: before, opening: true), pid: launched.pid)
+        }
+        // The closing case starts at inner90, as it did alone: folding from there brings up the outer panel
+        // upright, a different shape from the canvas, so the movie must show black bars. Folding from
+        // inner270 brings up outer270, the canvas's own shape, and no bars at all.
+        var inner = before.catalogue
+        for _ in 0..<3 {
+            if try inner.activePanel.rotationDegrees() == 90 { break }
+            inner = try await session.device.rotateRight(catalogue: inner)
+        }
+        try #require(try inner.activePanel.rotationDegrees() == 90)
+        before = MediaPrepared(catalogue: inner, pid: launched.pid)
+        try await controlsCheck("follow-active recording across a fold") {
+            _ = try await followActive(session, before: before, opening: false)
+        }
+    }
+
+    /// The selected PNG and the plain one, each with all four upright markers, are the same size.
+    private func plainScreenshot(_ session: MediaPlaygroundSession, before: MediaPrepared) async throws {
+        let selectedURL = session.directory.appendingPathComponent("selected-\(UUID().uuidString).png")
+        let plainURL = session.directory.appendingPathComponent("plain-\(UUID().uuidString).png")
         try await session.command(["screenshot", "--output", selectedURL.path] + session.selection(before.catalogue))
         try await session.command(["screenshot", "--output", plainURL.path])
         let selected = try PlaygroundMediaAssertions.image(Data(contentsOf: selectedURL), type: "public.png")
         let plain = try PlaygroundMediaAssertions.image(Data(contentsOf: plainURL), type: "public.png")
+        try #require(selected.width > 100 && selected.height > 100)
         try #require(plain.width == selected.width && plain.height == selected.height)
         try await session.requireUnchanged(before)
     }
 
-    @Test("Malformed, inactive, wrong-boot and existing PNG outputs are refused")
-    func screenshotRefusals() async throws {
-        let session = try MediaPlaygroundSession(name: "png-refusals")
-        let before = try await session.open(inner: true, rotation: 90)
+    private func screenshotRefusals(_ session: MediaPlaygroundSession, before: MediaPrepared) async throws {
         let inactive = try #require(before.catalogue.panels.first { $0.identity != before.catalogue.activePanel.identity })
         let invalid = [
             ["--screen-id", String(before.catalogue.activePanel.identity.displayID)],
@@ -56,23 +123,20 @@ struct PlaygroundDuoMediaTests {
         try await session.requireUnchanged(before)
     }
 
-    @Test("Four stream formats deliver two upright frames and stop cleanly", arguments: [0, 1, 2, 3, 4, 5, 6, 7])
-    func selectedStream(caseIndex: Int) async throws {
-        let formats = ["raw", "mjpeg", "ffmpeg", "bgra"]
-        let format = formats[caseIndex % 4]
-        let inner = caseIndex >= 4
-        let session = try MediaPlaygroundSession(name: "stream-" + format)
-        let before = try await session.open(inner: inner, rotation: inner ? 270 : 90)
+    /// Two upright frames in the format, then a clean stop on the signal.
+    private func selectedStream(_ session: MediaPlaygroundSession, before: MediaPrepared, format: String,
+                                signal: Int32) async throws {
+        let name = "stream-" + format
         let process = try session.start(["stream-video", "--format", format, "--fps", "2", "--quality", "90", "--scale", "0.25"]
-            + session.selection(before.catalogue), name: "stream")
+            + session.selection(before.catalogue), name: name)
         do {
-            try await session.waitForFrames(process, name: "stream", prefix: "Selected stream completed frames: ", minimum: 2)
-            try process.signal(inner ? SIGTERM : SIGINT)
+            try await session.waitForFrames(process, name: name, prefix: "Selected stream completed frames: ", minimum: 2)
+            try process.signal(signal)
             try await process.wait(timeout: 15)
-            _ = try PlaygroundMediaProcess.requireClean(directory: session.directory, name: "stream")
-            let stopDiagnostics = try session.stderr("stream")
+            _ = try PlaygroundMediaProcess.requireClean(directory: session.directory, name: name)
+            let stopDiagnostics = try session.stderr(name)
             try #require(process.exitCode == 0, "Stream stop failed: \(stopDiagnostics)")
-            let text = try session.stderr("stream")
+            let text = try session.stderr(name)
             let records = text.split(separator: "\n").compactMap { line -> StreamRecord? in
                 try? JSONDecoder().decode(StreamRecord.self, from: Data(line.utf8))
             }
@@ -80,7 +144,7 @@ struct PlaygroundDuoMediaTests {
             let summary = try #require(records.first { $0.event == "selectedStreamComplete" })
             let width = try #require(metadata.width), height = try #require(metadata.height)
             try #require(metadata.format == format && summary.format == format && summary.stopReason == "signal")
-            let data = try Data(contentsOf: session.directory.appendingPathComponent("stream.stdout"))
+            let data = try Data(contentsOf: session.directory.appendingPathComponent(name + ".stdout"))
             let frames = try PlaygroundMediaAssertions.streamFrames(data, format: format, width: width, height: height, complete: true)
             try #require(frames.count >= 2 && summary.completedFrames == frames.count)
             for frame in frames {
@@ -97,10 +161,7 @@ struct PlaygroundDuoMediaTests {
         await process.finish()
     }
 
-    @Test("Streaming rejects malformed selection, bad options and wrong boot before media")
-    func streamRefusals() async throws {
-        let session = try MediaPlaygroundSession(name: "stream-refusals")
-        let before = try await session.open(inner: false, rotation: 90)
+    private func streamRefusals(_ session: MediaPlaygroundSession, before: MediaPrepared) async throws {
         let options = [
             ["--screen-id", "1"], Array(session.selection(before.catalogue).dropLast(2)) + ["--expected-boot", "1:1:1"],
             session.selection(before.catalogue) + ["--fps", "0"],
@@ -108,7 +169,7 @@ struct PlaygroundDuoMediaTests {
             session.selection(before.catalogue) + ["--quality", "101"],
         ]
         for (index, flags) in options.enumerated() {
-            let name = "refusal-\(index)"
+            let name = "stream-refusal-\(index)"
             let process = try session.start(["stream-video"] + flags, name: name)
             do {
                 try await process.wait(timeout: 15)
@@ -122,19 +183,17 @@ struct PlaygroundDuoMediaTests {
         try await session.requireUnchanged(before)
     }
 
-    @Test("Fixed-display recording decodes every upright frame", arguments: [false, true])
-    func fixedRecording(inner: Bool) async throws {
-        let session = try MediaPlaygroundSession(name: "fixed-movie")
-        let before = try await session.open(inner: inner, rotation: 90)
+    private func fixedRecording(_ session: MediaPlaygroundSession, before: MediaPrepared, signal: Int32) async throws {
+        let name = "fixed-record"
         let file = session.directory.appendingPathComponent("fixed.mp4")
         let process = try session.start(["record-video", "--verbose", "--output", file.path, "--fps", "2", "--scale", "0.25"]
-            + session.selection(before.catalogue), name: "record")
+            + session.selection(before.catalogue), name: name)
         do {
-            try await session.waitForFrames(process, name: "record", prefix: "Selected recording accepted frames: ", minimum: 2)
-            try process.signal(inner ? SIGINT : SIGTERM)
+            try await session.waitForFrames(process, name: name, prefix: "Selected recording accepted frames: ", minimum: 2)
+            try process.signal(signal)
             try await process.wait(timeout: 20)
-            _ = try PlaygroundMediaProcess.requireClean(directory: session.directory, name: "record")
-            let stopDiagnostics = try session.stderr("record")
+            _ = try PlaygroundMediaProcess.requireClean(directory: session.directory, name: name)
+            let stopDiagnostics = try session.stderr(name)
             try #require(process.exitCode == 0, "Recording stop failed: \(stopDiagnostics)")
             let receipt: MovieReceipt = try process.receipt(MovieReceipt.self)
             try #require(receipt.output == file.path && receipt.acceptedFrames >= 2)
@@ -144,27 +203,27 @@ struct PlaygroundDuoMediaTests {
         await process.finish()
     }
 
-    @Test("A plain recording is the lit screen, upright, and input goes through meanwhile", arguments: [false, true])
-    func plainRecording(inner: Bool) async throws {
-        let session = try MediaPlaygroundSession(name: "plain-movie")
-        let before = try await session.open(inner: inner, rotation: 90)
+    /// A plain recording is the lit screen, upright, and input goes through meanwhile.
+    private func plainRecording(_ session: MediaPlaygroundSession, before: MediaPrepared) async throws {
+        let name = "plain-record"
+        let inner = before.catalogue.activePanel.identity.displayID == 3
         let file = session.directory.appendingPathComponent("plain.mp4")
-        let process = try session.start(["record-video", "--output", file.path, "--fps", "10", "--scale", "0.25"], name: "record")
+        let process = try session.start(["record-video", "--output", file.path, "--fps", "10", "--scale", "0.25"], name: name)
         do {
             // Plain progress: "Captured 10 frames (9.8 FPS actual)".
             let deadline = ProcessInfo.processInfo.systemUptime + 30
-            var progress = try session.stderr("record")
+            var progress = try session.stderr(name)
             while !progress.contains("Captured ") {
                 try #require(process.isRunning, "Recording ended early: \(progress)")
                 try #require(ProcessInfo.processInfo.systemUptime < deadline, "No recorded frames: \(progress)")
                 try await Task.sleep(nanoseconds: 50_000_000)
-                progress = try session.stderr("record")
+                progress = try session.stderr(name)
             }
             // The recording holds no input lease: a key that changes nothing on this page is accepted.
             try await session.command(["key", "225"])
             try process.signal(SIGINT)
             try await process.wait(timeout: 20)
-            let stopDiagnostics = try session.stderr("record")
+            let stopDiagnostics = try session.stderr(name)
             try #require(process.exitCode == 0, "Recording stop failed: \(stopDiagnostics)")
 
             // The movie is the active screen's shape, a quarter of its size, with every frame upright.
@@ -188,68 +247,65 @@ struct PlaygroundDuoMediaTests {
         await process.finish()
     }
 
-    @Test("Fixed recording stops on layout change and a fresh PNG works", arguments: ["fold", "rotate"])
-    func fixedRecordingTransition(change: String) async throws {
-        let session = try MediaPlaygroundSession(name: "fixed-" + change)
-        let before = try await session.open(inner: true, rotation: 90)
-        let file = session.directory.appendingPathComponent("must-not-publish.mp4")
+    /// Returns the display after the change.
+    private func fixedRecordingTransition(_ session: MediaPlaygroundSession, before: MediaPrepared,
+                                          change: String) async throws -> DuoCatalogue {
+        let name = "fixed-record-" + change
+        let file = session.directory.appendingPathComponent("must-not-publish-\(change).mp4")
         let process = try session.start(["record-video", "--output", file.path, "--fps", "2", "--scale", "0.25"]
-            + session.selection(before.catalogue), name: "record")
+            + session.selection(before.catalogue), name: name)
         do {
-            try await session.waitForFrames(process, name: "record", prefix: "Selected recording accepted frames: ", minimum: 1)
+            try await session.waitForFrames(process, name: name, prefix: "Selected recording accepted frames: ", minimum: 1)
             try await session.external(change, before: before.catalogue)
             try await process.wait(timeout: 20)
-            _ = try PlaygroundMediaProcess.requireClean(directory: session.directory, name: "record")
+            _ = try PlaygroundMediaProcess.requireClean(directory: session.directory, name: name)
             try #require(process.exitCode != 0 && !FileManager.default.fileExists(atPath: file.path))
             let after = try await session.device.catalogue(boot: before.catalogue.bootIdentity)
-            let fresh = session.directory.appendingPathComponent("fresh.png")
+            let fresh = session.directory.appendingPathComponent("fresh-\(change).png")
             try await session.command(["screenshot", "--output", fresh.path] + session.selection(after))
             _ = try PlaygroundMediaAssertions.image(Data(contentsOf: fresh), type: "public.png")
             try await session.requireSameApp(before.pid)
+            await process.finish()
+            return after
         } catch { await process.finish(); throw error }
-        await process.finish()
     }
 
-    @Test("Recording follows opening and two rotations on one fixed canvas")
-    func followOpeningAndRotation() async throws { try await followActive(opening: true) }
-
-    @Test("Recording follows closing onto the outer display")
-    func followClosing() async throws { try await followActive(opening: false) }
-
-    private func followActive(opening: Bool) async throws {
-        let session = try MediaPlaygroundSession(name: opening ? "follow-open" : "follow-close")
-        let before = try await session.open(inner: !opening, rotation: opening ? 0 : 90)
+    /// Returns the display the recording ends on.
+    private func followActive(_ session: MediaPlaygroundSession, before: MediaPrepared,
+                              opening: Bool) async throws -> DuoCatalogue {
+        let name = opening ? "follow-open" : "follow-close"
         var layouts = [try await session.markerLayout(catalogue: before.catalogue, pid: before.pid)]
-        let file = session.directory.appendingPathComponent("follow.mp4")
+        let file = session.directory.appendingPathComponent(name + ".mp4")
         let process = try session.start(["record-video", "--verbose", "--follow-active-display", "--expected-boot", before.catalogue.bootIdentity,
-            "--output", file.path, "--fps", "2", "--scale", "0.25"], name: "record")
+            "--output", file.path, "--fps", "2", "--scale", "0.25"], name: name)
         do {
-            try await session.waitForFrames(process, name: "record", prefix: "Follow-active recording accepted frames: ", minimum: 2)
+            try await session.waitForFrames(process, name: name, prefix: "Follow-active recording accepted frames: ", minimum: 2)
             try await session.external(opening ? "open" : "fold", before: before.catalogue)
             var after = try await session.device.catalogue(boot: before.catalogue.bootIdentity)
             layouts.append(try await session.markerLayout(catalogue: after, pid: before.pid))
-            try await session.waitForFrames(process, name: "record", prefix: "Follow-active recording accepted frames: ", minimum: 4)
+            try await session.waitForFrames(process, name: name, prefix: "Follow-active recording accepted frames: ", minimum: 4)
             if opening {
                 for _ in 0..<2 {
                     try await session.external("rotate", before: after)
                     after = try await session.device.catalogue(boot: before.catalogue.bootIdentity)
                     layouts.append(try await session.markerLayout(catalogue: after, pid: before.pid))
-                    let count = try session.acceptedFrames("record", prefix: "Follow-active recording accepted frames: ")
-                    try await session.waitForFrames(process, name: "record", prefix: "Follow-active recording accepted frames: ", minimum: count + 1)
+                    let count = try session.acceptedFrames(name, prefix: "Follow-active recording accepted frames: ")
+                    try await session.waitForFrames(process, name: name, prefix: "Follow-active recording accepted frames: ", minimum: count + 1)
                 }
             }
             try process.signal(SIGINT)
             try await process.wait(timeout: 20)
-            _ = try PlaygroundMediaProcess.requireClean(directory: session.directory, name: "record")
-            let stopDiagnostics = try session.stderr("record")
+            _ = try PlaygroundMediaProcess.requireClean(directory: session.directory, name: name)
+            let stopDiagnostics = try session.stderr(name)
             try #require(process.exitCode == 0, "Recording stop failed: \(stopDiagnostics)")
             let receipt: MovieReceipt = try process.receipt(MovieReceipt.self)
             try #require((receipt.observedContextChanges ?? 0) > 0)
             try await PlaygroundMediaAssertions.movie(file, width: receipt.width, height: receipt.height,
                 expectedFrames: receipt.acceptedFrames, layouts: layouts)
             try await session.requireSameApp(before.pid)
+            await process.finish()
+            return after
         } catch { await process.finish(); throw error }
-        await process.finish()
     }
 }
 
