@@ -1,12 +1,12 @@
 import Foundation
 import Testing
 
-@Suite("Playground Duo Raw Long Text E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
-struct PlaygroundDuoRawLongTextTests {
+/// The exact 300-byte text crosses the 256-byte boundary; nothing in it needs a Duo layout.
+@Suite("Playground Raw Long Text E2E", .serialized, .enabled(if: isE2EEnabled))
+struct PlaygroundRawLongTextTests {
     @Test("Raw text above 256 bytes preserves all characters and releases modifiers")
     func exactLongText() async throws {
-        let session = try await PlaygroundAgentFeatureSession.open(
-            caseName: "duo-raw-long-text", position: .inner270)
+        let session = try await PlaygroundAgentFeatureSession.open(caseName: "raw-long-text")
         try await session.focusField()
         let before = try session.document.read()
         try #require(before.text.isEmpty && before.textFocused && before.activeWindowTouches == 0)

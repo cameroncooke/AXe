@@ -1,11 +1,12 @@
 import Foundation
 import Testing
 
-@Suite("Playground Duo Keyboard Delay", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
-struct PlaygroundDuoKeyboardDelayTests {
+/// The real ten-second delay is the point of this check; the screen is not, so it runs on the reference iPhone.
+@Suite("Playground Keyboard Delay", .serialized, .enabled(if: isE2EEnabled))
+struct PlaygroundKeyboardDelayTests {
     @Test("A valid ten-second sequence checks focus for all keys and releases before fresh input")
     func explicitDelayDoesNotConsumeInputAllowance() async throws {
-        let controls = try await prepareDuoControls(.inner90)
+        let controls = try await prepareControls()
         try await controls.show("feature.showText")
         _ = try await controls.app.run(["tap", "--id", "feature.text", "--element-type", "TextField"])
         let before = try await controls.documents.waitFor("real focused field before delayed input") {
