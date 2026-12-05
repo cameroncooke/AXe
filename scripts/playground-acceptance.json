@@ -105,6 +105,7 @@
       "PlaygroundNavigationTests",
       "PlaygroundHorizontalPresetTests",
       "PlaygroundBatchCoverageTests",
+      "PlaygroundSelectedClientExitTests",
       "PlaygroundAgentTests",
       "PlaygroundAgentSelectorTests",
       "PlaygroundAgentObservationTests",
@@ -175,7 +176,6 @@
       "PlaygroundDuoSameAppFoldTests",
       "PlaygroundDuoSplitViewTests",
       "PlaygroundDuoManualBoundaryTests",
-      "PlaygroundSelectedClientExitTests",
       "PlaygroundAgentTests",
       "PlaygroundAgentSelectorTests",
       "PlaygroundAgentObservationTests",
@@ -422,7 +422,8 @@
         "PlaygroundSelectedSliderTests",
         "PlaygroundNavigationTests",
         "PlaygroundHorizontalPresetTests",
-        "PlaygroundBatchCoverageTests"
+        "PlaygroundBatchCoverageTests",
+        "PlaygroundSelectedClientExitTests"
       ],
       "ipad": [
         "PlaygroundCoreTests",
@@ -455,8 +456,7 @@
         "PlaygroundDuoLegacyBatchInterruptionTests",
         "PlaygroundDuoSameAppFoldTests",
         "PlaygroundDuoSplitViewTests",
-        "PlaygroundDuoManualBoundaryTests",
-        "PlaygroundSelectedClientExitTests"
+        "PlaygroundDuoManualBoundaryTests"
       ]
     },
     "agent-controls": {

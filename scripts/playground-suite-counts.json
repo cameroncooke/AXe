@@ -66,7 +66,7 @@
   "PlaygroundDuoMediaSafetyTests": 10,
   "PlaygroundDuoSelectedHomeBatchTests": 1,
   "PlaygroundKeyboardDelayTests": 1,
-  "PlaygroundSelectedClientExitTests": 8,
+  "PlaygroundSelectedClientExitTests": 1,
   "PlaygroundInputHandoverTests": 3,
   "PlaygroundColdInputHandoverTests": 1,
   "PhotosButtonLeafE2ETests": 2,

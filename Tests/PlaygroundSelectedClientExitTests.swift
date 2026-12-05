@@ -13,46 +13,24 @@ enum PlaygroundSelectedClientSignal: String, CaseIterable, Sendable {
     var number: Int32 { self == .interrupt ? SIGINT : SIGTERM }
 }
 
-@Suite("Playground Selected Client Exit E2E", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
+/// Every selected input kind, stopped by each signal, in one launch on the reference iPhone. The page
+/// is reset between combinations; each one still proves cleanup, no late input and fresh input.
+@Suite("Playground Selected Client Exit E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundSelectedClientExitTests {
-    @Test("Held Space stops when its CLI receives SIGINT")
-    func heldSpaceInterrupt() async throws {
-        try await SelectedClientExitProof(input: .heldSpace, signal: .interrupt).run()
-    }
-
-    @Test("Held Space stops when its CLI receives SIGTERM")
-    func heldSpaceTerminate() async throws {
-        try await SelectedClientExitProof(input: .heldSpace, signal: .terminate).run()
-    }
-
-    @Test("The key sequence stops when its CLI receives SIGINT")
-    func keySequenceInterrupt() async throws {
-        try await SelectedClientExitProof(input: .keySequence, signal: .interrupt).run()
-    }
-
-    @Test("The key sequence stops when its CLI receives SIGTERM")
-    func keySequenceTerminate() async throws {
-        try await SelectedClientExitProof(input: .keySequence, signal: .terminate).run()
-    }
-
-    @Test("The held touch releases when its CLI receives SIGINT")
-    func heldTouchInterrupt() async throws {
-        try await SelectedClientExitProof(input: .heldTouch, signal: .interrupt).run()
-    }
-
-    @Test("The held touch releases when its CLI receives SIGTERM")
-    func heldTouchTerminate() async throws {
-        try await SelectedClientExitProof(input: .heldTouch, signal: .terminate).run()
-    }
-
-    @Test("Both moving pinch touches release when their CLI receives SIGINT")
-    func movingPinchInterrupt() async throws {
-        try await SelectedClientExitProof(input: .movingPinch, signal: .interrupt).run()
-    }
-
-    @Test("Both moving pinch touches release when their CLI receives SIGTERM")
-    func movingPinchTerminate() async throws {
-        try await SelectedClientExitProof(input: .movingPinch, signal: .terminate).run()
+    @Test("Held Space, a key sequence, a held touch and a moving pinch each stop when their CLI receives SIGINT or SIGTERM")
+    func clientExit() async throws {
+        let session = try await PlaygroundAgentFeatureSession.open(caseName: "selected-client-exit")
+        var index = 0
+        for input in PlaygroundSelectedClientInput.allCases {
+            for signal in PlaygroundSelectedClientSignal.allCases {
+                let first = index == 0
+                try await controlsCheck(input.rawValue + " " + signal.rawValue) {
+                    if !first { try await session.resetForNextCheck() }
+                    try await SelectedClientExitProof(input: input, signal: signal).run(session)
+                }
+                index += 1
+            }
+        }
     }
 }
 
@@ -60,17 +38,18 @@ private struct SelectedClientExitProof {
     let input: PlaygroundSelectedClientInput
     let signal: PlaygroundSelectedClientSignal
 
-    func run() async throws {
-        let session = try await PlaygroundAgentFeatureSession.open(caseName: "selected-client-" + input.rawValue + "-" + signal.rawValue)
+    var name: String { "client-" + input.rawValue + "-" + signal.rawValue }
+
+    func run(_ session: PlaygroundAgentFeatureSession) async throws {
         if input.keyboard { try await session.focusField() }
         else { try await session.show("feature.showPad") }
         let state = try await session.core.state()
         let frame = try session.core.frame(of: session.core.element(input.keyboard ? "feature.text" : "feature.pad", in: state))
         let before = try session.document.read()
         let arguments = inputArguments(session, frame: frame) + ["--udid", session.agent.udid]
-        try JSONEncoder().encode(arguments).write(to: session.artifacts.appendingPathComponent("client-input-argv.json"))
+        try JSONEncoder().encode(arguments).write(to: session.artifacts.appendingPathComponent(name + "-argv.json"))
         let process = try PlaygroundTestProcess(executable: TestHelpers.getAxePath(), arguments: arguments,
-            directory: session.artifacts, name: "client-input")
+            directory: session.artifacts, name: name)
         do {
             try process.start()
             let held = try await session.document.waitFor("real input before stopping its CLI", timeout: 12) { value in
@@ -81,7 +60,7 @@ private struct SelectedClientExitProof {
                 return input == .heldTouch || groups.allSatisfy { rows in rows.contains { $0.phase == "windowTouchMoved" } }
             }
             if input == .keySequence { try #require(held.text == before.text + "a") }
-            try Data(contentsOf: session.document.url).write(to: session.artifacts.appendingPathComponent("before-client-signal.json"))
+            try Data(contentsOf: session.document.url).write(to: session.artifacts.appendingPathComponent(name + "-before-signal.json"))
             let signalledAt = ProcessInfo.processInfo.systemUptime
             try process.signal(signal.number)
             try await process.wait(timeout: 3)
@@ -93,7 +72,7 @@ private struct SelectedClientExitProof {
                     $0.activeWindowTouches == 0
                 }
                 try requireReleased(before: before, held: held, released: released)
-                try Data(contentsOf: session.document.url).write(to: session.artifacts.appendingPathComponent("contacts-released.json"))
+                try Data(contentsOf: session.document.url).write(to: session.artifacts.appendingPathComponent(name + "-contacts-released.json"))
             }
             // The native cleanup budget is two seconds. Check readiness after that budget,
             // without sending another input command or retrying a failed read.
@@ -121,6 +100,8 @@ private struct SelectedClientExitProof {
                     "--expected-pid", String(session.pid)] + session.selectedFlags)
                 try session.requireSelectedSuccess(focused, events: 2)
                 _ = try await session.document.waitFor("fresh selected field focus") { $0.textFocused && $0.activeWindowTouches == 0 }
+                // Selected typing refuses a field that is still scrolling above the keyboard.
+                _ = try await session.waitForSettledKeyboard()
             }
             let beforeType = try session.document.read()
             // Stable text, a closed input owner and fresh typing bound key release here;
