@@ -3,55 +3,11 @@ import Testing
 
 /// Run this suite by itself: all cases use the same foreground simulator app.
 ///
-/// On the iPhone and the iPad this suite tests only the German keyboard and the real-list scroll. The
-/// other bodies are not tests here: PlaygroundDuoCoreTests runs them at its Duo positions. On the iPhone
-/// and the iPad their proofs share one launch per screen in PlaygroundOrdinaryInputTests (find-and-tap
-/// and the slider in sliderScreen, both switches in switches, drag in touchScreen, swipe in swipes,
-/// coordinate taps in tapScreen) and PlaygroundKeyboardTests/editTextWithKeys (typed text and counts).
+/// The German keyboard and the real-list scroll. Finding and tapping, coordinate taps, typing, swipes,
+/// drags, switches and the slider are proved once per screen in PlaygroundOrdinaryInputTests and
+/// PlaygroundKeyboardTests/editTextWithKeys, and on the Duo by PlaygroundDuoLayoutTests.
 @Suite("Playground Core E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundCoreTests {
-    func findAndTap() async throws {
-        let app = try CorePlaygroundSession()
-        let initial = try await app.open("slider-value-test", readyID: "slider-value-button")
-        let button = try app.element("slider-value-button", in: initial)
-        #expect(button.type == "Button")
-        _ = try app.frame(of: button)
-        #expect(try app.element("slider-value-state", in: initial).value == "Initial")
-
-        try await app.run(["tap", "--id", "slider-value-button"])
-        try await app.waitForValue("slider-value-state", equals: "Tapped")
-    }
-
-    func coordinateTap() async throws {
-        let app = try CorePlaygroundSession()
-        let initial = try await app.open("slider-value-test", readyID: "slider-value-button")
-        let button = try app.element("slider-value-button", in: initial)
-        try #require(button.type == "Button" && button.enabled == true)
-        let frame = try app.frame(of: button)
-        let point = app.point(in: frame, x: 0.5, y: 0.5)
-        try #require(try app.element("slider-value-state", in: initial).value == "Initial")
-        print("Legacy coordinate tap: raw AX button frame=\(frame), point=(\(point.x), \(point.y))")
-
-        try await app.run(["tap", "-x", String(point.x), "-y", String(point.y)])
-        try await app.waitForValue("slider-value-state", equals: "Tapped")
-    }
-
-    func typeText() async throws {
-        let app = try CorePlaygroundSession()
-        let initial = try await app.open("text-input", readyID: "text-input-field")
-        #expect(try app.element("text-input-field", in: initial).value == "empty")
-        try await app.run(["tap", "--id", "text-input-field", "--element-type", "TextField"])
-        _ = try await app.waitFor("active text input") { state in
-            UIStateParser.findElement(in: state) { $0.label?.contains("Typing active") == true } != nil
-        }
-
-        let text = "AXe core 123"
-        try await app.run(["type", text])
-        try await app.waitForValue("text-input-field", equals: text)
-        try await app.waitForValue("character-count", equals: String(text.count))
-        try await app.waitForValue("word-count", equals: "3")
-    }
-
     @Test("Type on a German simulator keyboard, and with US positions on request")
     func typeOnGermanKeyboard() async throws {
         let app = try CorePlaygroundSession()
@@ -110,98 +66,6 @@ struct PlaygroundCoreTests {
         try await app.waitForValue("long-scroll-test-state", equals: "Row \(row)")
     }
 
-    func swipe() async throws {
-        let app = try CorePlaygroundSession()
-        let initial = try await app.open("swipe-test", readyID: "swipe-count")
-        #expect(try app.element("swipe-count", in: initial).value == "0")
-        let frame = try app.frame(of: initial)
-        let start = app.point(in: frame, x: 0.25, y: 0.4)
-        let end = app.point(in: frame, x: 0.7, y: 0.4)
-
-        try await app.run([
-            "swipe", "--start-x", String(start.x), "--start-y", String(start.y),
-            "--end-x", String(end.x), "--end-y", String(end.y), "--duration", "0.4",
-        ])
-        let result = try await app.waitFor("one completed right swipe at \(start) to \(end)") { state in
-            app.value("swipe-count", in: state) == "1"
-                && app.label("last-swipe-direction", in: state) == "Direction: Right"
-                && app.coordinate("last-swipe-start", in: state, isNear: start)
-                && app.coordinate("last-swipe-end", in: state, isNear: end)
-        }
-        #expect(app.value("swipe-count", in: result) == "1")
-    }
-
-    func drag() async throws {
-        let app = try CorePlaygroundSession()
-        let initial = try await app.open("touch-control", readyID: "touch-event-count")
-        #expect(try app.element("touch-event-count", in: initial).value == "0")
-        let frame = try app.frame(of: app.element("touch-control-screen", in: initial))
-        let start = app.point(in: frame, x: 0.4, y: 0.55)
-        let end = app.point(in: frame, x: 0.4, y: 0.8)
-
-        try await app.run([
-            "drag", "--start-x", String(start.x), "--start-y", String(start.y),
-            "--end-x", String(end.x), "--end-y", String(end.y),
-            "--duration", "0.4", "--steps", "12",
-        ])
-        _ = try await app.waitFor("drag start \(start), movement and release \(end)") { state in
-            let points = app.elements(in: state).compactMap { element -> (x: Int, y: Int)? in
-                guard let value = element.value, value.hasPrefix("down:") else { return nil }
-                return CoordinateParser.parseNamedCoordinates(from: value)
-            }
-            let hasStart = points.contains { app.isNear($0, start) }
-            let hasMovement = points.contains { abs($0.x - start.x) <= 2 && $0.y > start.y + 5 && $0.y < end.y - 5 }
-            return hasStart && hasMovement && app.coordinate("last-touch-up-coordinates", in: state, isNear: end)
-        }
-    }
-
-    func swiftUISwitchState() async throws {
-        try await switchState(kind: "swiftui")
-    }
-
-    func uiKitSwitchState() async throws {
-        try await switchState(kind: "uikit")
-    }
-
-    private func switchState(kind: String) async throws {
-        let app = try CorePlaygroundSession()
-        let switchID = "\(kind)-weather-alerts-switch"
-        let stateID = "\(kind)-weather-alerts-state"
-        let initial = try await app.open("switch-test", readyID: switchID)
-        let switchType = try app.element(switchID, in: initial).type
-        #expect(try app.element(stateID, in: initial).value == "Off")
-
-        for expected in ["On", "Off"] {
-            try await app.run(["tap", "--id", switchID, "--element-type", switchType])
-            try await app.waitForValue(stateID, equals: expected)
-        }
-    }
-
-    func slider() async throws {
-        let app = try CorePlaygroundSession()
-        let initial = try await app.open("slider-value-test", readyID: "slider-value-slider")
-        #expect(try app.element("slider-exact-value-state", in: initial).value == "0.2500")
-        // Slider value input follows native feedback; it needs the app's accessibility settled.
-        try await TestHelpers.waitForSettledAccessibility(simulatorUDID: app.simulatorUDID,
-            description: "screen slider-value-test")
-
-        for percent in [75, 40] {
-            try await app.run([
-                "slider", "--id", "slider-value-slider", "--value", String(percent), "--element-type", "Slider",
-            ])
-            _ = try await app.waitFor("slider at \(percent)% in AX and app state") { state in
-                guard let exactText = app.value("slider-exact-value-state", in: state),
-                      let exact = Double(exactText),
-                      let percentText = app.value("slider-percent-state", in: state),
-                      let appPercent = Double(percentText),
-                      let sliderValue = app.value("slider-value-slider", in: state),
-                      let axPercent = app.sliderPercent(sliderValue) else { return false }
-                let target = Double(percent)
-                return abs(exact * 100 - target) <= 0.07
-                    && abs(appPercent - target) <= 0.07 && abs(axPercent - target) <= 0.07
-            }
-        }
-    }
 }
 
 struct CorePlaygroundSession {
