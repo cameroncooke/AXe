@@ -5,7 +5,7 @@ import Testing
 struct PlaygroundSelectedTargetTests {
     @Test("Selected point, label and exact value resolve the current app")
     func targets() async throws {
-        let app = try await prepareControls()
+        let app = try await prepareControls(.inner90)
         let treeOutput = try await app.app.run(["describe-ui", "--expected-pid", String(app.pid)] + app.selection(), allowFailure: true)
         try Data(treeOutput.output.utf8).write(to: app.artifacts.appendingPathComponent("point-full-tree.txt"))
         try #require(treeOutput.exitCode == 0, "Selected full-tree read failed: \(treeOutput.output)")
@@ -71,6 +71,7 @@ struct PlaygroundSelectedTargetTests {
         // The touch ends before the field gives up focus. Read the state only once it has,
         // or the next comparison sees the focus change as an effect of its own command.
         _ = try await app.documents.waitFor("the keyboard to be dismissed") { !$0.textFocused && $0.activeWindowTouches == 0 }
+        try await waitForRestingPage(app)
         for batch in [false, true] {
             let before = try app.documents.read()
             let arguments = ["tap", "--value", "AXe selected value", "--element-type", "TextField", "--expected-pid", String(app.pid)]
@@ -85,6 +86,7 @@ struct PlaygroundSelectedTargetTests {
             // The touch ends before the field gives up focus. Read the state only once it has,
             // or the next comparison sees the focus change as an effect of its own command.
             _ = try await app.documents.waitFor("the keyboard to be dismissed") { !$0.textFocused && $0.activeWindowTouches == 0 }
+            try await waitForRestingPage(app)
         }
         for selector in [["--value", "AXe absent value", "--element-type", "TextField"], ["--id", "feature.text", "--element-type", "Button"]] {
             let before = try app.documents.read()
@@ -175,5 +177,17 @@ struct PlaygroundSelectedSliderTests {
             }
         }
         try app.preserveState("slider-identity-final")
+    }
+}
+
+/// While the keyboard hides, the page scrolls back down, and a selector tap resolved during that scroll
+/// finds the field moving under its point and is refused before any input. Wait until the keyboard is
+/// gone and the page offset reads the same three times in a row.
+private func waitForRestingPage(_ app: PlaygroundControlsSession) async throws {
+    var offset: Double?
+    var equalReads = 0
+    _ = try await app.documents.waitFor("the keyboard hidden and the page at rest") { value in
+        if value.pageOffsetY == offset { equalReads += 1 } else { offset = value.pageOffsetY; equalReads = 0 }
+        return !value.keyboardVisible && equalReads >= 2
     }
 }
