@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-@testable import AXe
 
 @Suite("Ordinary raw keyboard input ownership", .serialized,
        .enabled(if: isE2EEnabled && !isDuoPlaygroundE2EEnabled))

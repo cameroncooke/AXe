@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-@testable import AXe
 
 /// Run alone against one existing warm simulator. Normal playground UI supplies all state.
 @Suite("Playground Agent Adaptive Output E2E", .serialized, .enabled(if: isE2EEnabled))
@@ -163,7 +162,7 @@ struct PlaygroundAgentAdaptiveOutputTests {
         let before = try await session.document.waitFor("exact spaced field input") {
             $0.text == seed && $0.textChanges == seed.count && $0.focused && $0.activeWindowTouches == 0
         }
-        func field(_ capture: CLIOutputValue, expected: String) throws -> (snapshot: String, ref: String, hash: String) {
+        func field(_ capture: OutputSchemaJSON, expected: String) throws -> (snapshot: String, ref: String, hash: String) {
             let rows = try #require(capture["rows"]?.arrayValue).compactMap(\.stringValue)
             let fields = rows.map { $0.split(separator: "|", omittingEmptySubsequences: false).map(String.init) }
                 .filter { $0.count == 5 && $0[2] == "text-field" && $0[1].split(separator: ",").contains("typeText") }
@@ -223,7 +222,7 @@ struct PlaygroundAgentAdaptiveOutputTests {
 
     private struct Reply {
         let output: CommandOutput
-        let value: CLIOutputValue
+        let value: OutputSchemaJSON
     }
 
     private struct Row {
@@ -253,7 +252,7 @@ struct PlaygroundAgentAdaptiveOutputTests {
             try JSONEncoder().encode(timing).write(to: session.artifacts.appendingPathComponent(name + "-receipt.json"))
             try Data(contentsOf: session.document.url).write(to: session.artifacts.appendingPathComponent(name + "-after.json"))
             // Decode all stdout: extra text or a second JSON object must fail. Stderr is retained separately.
-            let value = try JSONDecoder().decode(CLIOutputValue.self, from: Data(output.output.utf8))
+            let value = try JSONDecoder().decode(OutputSchemaJSON.self, from: Data(output.output.utf8))
             try #require(value["schema"]?.stringValue == "axe.output.agent-result")
             try #require(value["didError"]?.boolValue == failure)
             try #require(failure ? output.exitCode != 0 : output.exitCode == 0)
@@ -301,7 +300,7 @@ struct PlaygroundAgentAdaptiveOutputTests {
         }
     }
 
-    private func parsedRows(_ capture: CLIOutputValue) throws -> [Row] {
+    private func parsedRows(_ capture: OutputSchemaJSON) throws -> [Row] {
         if let compact = capture["rows"]?.arrayValue {
             return try compact.map { value in
                 let raw = try #require(value.stringValue)
@@ -319,7 +318,7 @@ struct PlaygroundAgentAdaptiveOutputTests {
         }
     }
 
-    private func collect(_ session: PlaygroundAgentExamplesSession, first: CLIOutputValue,
+    private func collect(_ session: PlaygroundAgentExamplesSession, first: OutputSchemaJSON,
                          view: String?, snapshot: String) async throws -> [Row] {
         var current = first
         var collected: [Row] = []
@@ -344,7 +343,7 @@ struct PlaygroundAgentAdaptiveOutputTests {
         return answer
     }
 
-    private func target(in capture: CLIOutputValue) throws -> String {
+    private func target(in capture: OutputSchemaJSON) throws -> String {
         let rows = try parsedRows(capture)
         let targets = rows.filter { $0.label == "Target" && $0.action.split(separator: ",").contains("tap") }
         try #require(targets.count == 1, "One Target button must be in the returned adaptive rows.")
@@ -396,15 +395,36 @@ struct PlaygroundAgentAdaptiveOutputTests {
         #expect(after.pid == before.pid && after.generation == before.generation)
     }
 
-    private func coordinate(_ value: CLIOutputValue?) throws -> Double {
+    private func coordinate(_ value: OutputSchemaJSON?) throws -> Double {
         let text = try #require(value?.scalarText)
         let number = try #require(Double(text))
         try #require(number.isFinite)
         return number
     }
 
-    private func scalar(_ value: CLIOutputValue?) throws -> Int {
+    private func scalar(_ value: OutputSchemaJSON?) throws -> Int {
         let text = try #require(value?.scalarText)
         return try #require(Int(text))
+    }
+}
+
+/// The two readings this suite took from AXe's own JSON value type, on the validator's copy, so the
+/// suite builds in the Playground checks package, which does not link AXe.
+private extension OutputSchemaJSON {
+    var boolValue: Bool? {
+        guard case let .bool(value) = self else { return nil }
+        return value
+    }
+
+    var scalarText: String? {
+        switch self {
+        case .null: return "null"
+        case let .bool(value): return String(value)
+        case let .integer(value): return String(value)
+        case let .unsignedInteger(value): return String(value)
+        case let .floatingPoint(value): return String(value)
+        case let .string(value): return value
+        case .array, .object: return nil
+        }
     }
 }

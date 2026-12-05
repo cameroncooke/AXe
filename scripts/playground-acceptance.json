@@ -84,7 +84,13 @@
     "PlaygroundPadWindowTests.swift",
     "PlaygroundSharedLaunchSupport.swift",
     "PlaygroundTapWaitTests.swift",
-    "PlaygroundSelectedGesturePresetTests.swift"
+    "PlaygroundSelectedGesturePresetTests.swift",
+    "PlaygroundAgentLifecycleTests.swift",
+    "PlaygroundAutomaticPIDTests.swift",
+    "PlaygroundAgentBrokerRestartTests.swift",
+    "PlaygroundAgentAdaptiveOutputTests.swift",
+    "PlaygroundRawKeyboardBrokerTests.swift",
+    "PlaygroundRawInputAdmissionTests.swift"
   ],
   "profiles": {
     "iphone": [
@@ -107,6 +113,8 @@
       "PlaygroundHorizontalPresetTests",
       "PlaygroundBatchCoverageTests",
       "PlaygroundSelectedClientExitTests",
+      "PlaygroundRawKeyboardBrokerTests",
+      "PlaygroundRawInputAdmissionTests",
       "PlaygroundAgentTests",
       "PlaygroundAgentSelectorTests",
       "PlaygroundAgentObservationTests",
@@ -137,6 +145,10 @@
       "PlaygroundWindowTests",
       "PlaygroundAgentFocusAndTypeTests",
       "PlaygroundAgentWebTests",
+      "PlaygroundAgentLifecycleTests",
+      "PlaygroundAutomaticPIDTests",
+      "PlaygroundAgentBrokerRestartTests",
+      "PlaygroundAgentAdaptiveOutputTests",
       "PlaygroundOrdinaryMediaTests"
     ],
     "ipad": [
@@ -366,7 +378,11 @@
       "PlaygroundSemanticSwitchTests",
       "PlaygroundAgentTypeTests",
       "PlaygroundAgentFocusAndTypeTests",
-      "PlaygroundAgentWebTests"
+      "PlaygroundAgentWebTests",
+      "PlaygroundAgentLifecycleTests",
+      "PlaygroundAutomaticPIDTests",
+      "PlaygroundAgentBrokerRestartTests",
+      "PlaygroundAgentAdaptiveOutputTests"
     ],
     "ipad": [
       "PlaygroundAgentTests",
@@ -418,7 +434,9 @@
         "PlaygroundNavigationTests",
         "PlaygroundHorizontalPresetTests",
         "PlaygroundBatchCoverageTests",
-        "PlaygroundSelectedClientExitTests"
+        "PlaygroundSelectedClientExitTests",
+        "PlaygroundRawKeyboardBrokerTests",
+        "PlaygroundRawInputAdmissionTests"
       ],
       "ipad": [
         "PlaygroundCoreTests",
@@ -475,7 +493,11 @@
         "PlaygroundSemanticSwitchTests",
         "PlaygroundAgentTypeTests",
         "PlaygroundAgentFocusAndTypeTests",
-        "PlaygroundAgentWebTests"
+        "PlaygroundAgentWebTests",
+        "PlaygroundAgentLifecycleTests",
+        "PlaygroundAutomaticPIDTests",
+        "PlaygroundAgentBrokerRestartTests",
+        "PlaygroundAgentAdaptiveOutputTests"
       ],
       "ipad": [
         "PlaygroundAgentTests",
@@ -643,22 +665,20 @@
     "PlaygroundOrdinaryMediaTests": "PlaygroundOrdinaryMediaTests.swift",
     "PlaygroundAgentWebTests": "PlaygroundAgentWebTests.swift",
     "PlaygroundDuoSplitViewTests": "PlaygroundDuoSplitViewTests.swift",
-    "PlaygroundPadWindowTests": "PlaygroundPadWindowTests.swift"
+    "PlaygroundPadWindowTests": "PlaygroundPadWindowTests.swift",
+    "PlaygroundAgentLifecycleTests": "PlaygroundAgentLifecycleTests.swift",
+    "PlaygroundAutomaticPIDTests": "PlaygroundAutomaticPIDTests.swift",
+    "PlaygroundAgentBrokerRestartTests": "PlaygroundAgentBrokerRestartTests.swift",
+    "PlaygroundAgentAdaptiveOutputTests": "PlaygroundAgentAdaptiveOutputTests.swift",
+    "PlaygroundRawKeyboardBrokerTests": "PlaygroundRawKeyboardBrokerTests.swift",
+    "PlaygroundRawInputAdmissionTests": "PlaygroundRawInputAdmissionTests.swift"
   },
   "directSuiteSources": {
-    "PlaygroundAgentAdaptiveOutputTests": "PlaygroundAgentAdaptiveOutputTests.swift",
-    "PlaygroundAgentLifecycleTests": "PlaygroundAgentLifecycleTests.swift",
-    "PlaygroundAgentBrokerRestartTests": "PlaygroundAgentBrokerRestartTests.swift",
-    "PlaygroundRawKeyboardBrokerTests": "PlaygroundRawKeyboardBrokerTests.swift",
-    "PlaygroundRawInputAdmissionTests": "PlaygroundRawInputAdmissionTests.swift",
-    "PlaygroundAutomaticPIDTests": "PlaygroundAutomaticPIDTests.swift",
     "PlaygroundAgentFocusAndTypeTests": "PlaygroundAgentFocusAndTypeTests.swift",
     "PlaygroundDuoAgentFocusAndTypeTests": "PlaygroundDuoAgentFocusAndTypeTests.swift",
     "PlaygroundAgentWebTests": "PlaygroundAgentWebTests.swift"
   },
   "ordinaryOnlyDirectSuites": [
-    "PlaygroundRawKeyboardBrokerTests",
-    "PlaygroundRawInputAdmissionTests",
     "PlaygroundAgentFocusAndTypeTests",
     "PlaygroundAgentWebTests"
   ]
