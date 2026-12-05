@@ -80,7 +80,8 @@
     "TestUIState.swift",
     "TestUtilities.swift",
     "PlaygroundDuoSplitViewTests.swift",
-    "PlaygroundPadWindowTests.swift"
+    "PlaygroundPadWindowTests.swift",
+    "PlaygroundSharedLaunchSupport.swift"
   ],
   "profiles": {
     "iphone": [

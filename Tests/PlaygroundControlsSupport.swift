@@ -103,7 +103,7 @@ struct PlaygroundControlsSession {
         self.app = app
         self.pid = pid
         documents = try await PlaygroundDocumentReader(udid: app.udid, pid: pid, fileName: "state.json")
-        catalogue = try await DuoPlaygroundSession().catalogue()
+        catalogue = try await controlsCatalogue()
         let directory = ProcessInfo.processInfo.environment["AXE_E2E_ARTIFACT_DIR"].map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.temporaryDirectory
         artifacts = directory.appendingPathComponent("controls-" + UUID().uuidString)
@@ -205,7 +205,7 @@ struct PlaygroundControlsSession {
             }
         }
         try await show("feature.showPad")
-        let current = try await DuoPlaygroundSession().catalogue(boot: catalogue.bootIdentity)
+        let current = try await controlsCatalogue(boot: catalogue.bootIdentity)
         let before = try documents.read()
         let frame = try await self.frame("feature.tap")
         let point = (frame.x + frame.width / 2, frame.y + frame.height / 2)
