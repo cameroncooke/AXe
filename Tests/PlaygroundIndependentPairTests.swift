@@ -5,16 +5,23 @@ enum PlaygroundIndependentPairVariant: String, Sendable { case asymmetric, stati
 
 @Suite("Playground Independent Two Finger Paths E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundIndependentPairTests {
-    @Test("Each finger follows its own path with distinct contact identity", arguments: [
-        PlaygroundIndependentPairVariant.asymmetric, .stationaryFirst, .bounds, .coincidentStart, .crossing, .batch,
-    ])
-    func twoFingerPaths(_ variant: PlaygroundIndependentPairVariant) async throws {
-        let session = try await PlaygroundAgentFeatureSession.open(caseName: "independent-pair-" + variant.rawValue,
+    /// One launch: the four refusals send nothing, then the two accepted gestures each count their
+    /// own two new contacts.
+    @Test("Each finger follows its own path with distinct contact identity")
+    func twoFingerPaths() async throws {
+        let session = try await PlaygroundAgentFeatureSession.open(caseName: "independent-pair",
             position: isDuoPlaygroundE2EEnabled ? .inner270 : .outer0)
         try await session.show("feature.showPad")
         let state = try await session.core.state()
         let frame = try session.core.frame(of: session.core.element("feature.pad", in: state))
         try #require(frame.width > 180 && frame.height > 80)
+        for variant in [PlaygroundIndependentPairVariant.bounds, .coincidentStart, .crossing, .batch, .asymmetric, .stationaryFirst] {
+            try await agentCheck(variant.rawValue) { try await verify(variant, frame: frame, session) }
+        }
+    }
+
+    private func verify(_ variant: PlaygroundIndependentPairVariant, frame: UIElement.Frame,
+                        _ session: PlaygroundAgentFeatureSession) async throws {
         let cx = frame.x + frame.width / 2
         let cy = frame.y + frame.height / 2
         let a = (x: cx - 50, y: cy - 15)
@@ -34,6 +41,7 @@ struct PlaygroundIndependentPairTests {
         if variant == .batch { arguments = ["batch", "--step", arguments.joined(separator: " ")] + session.selectedFlags }
         else { arguments += session.selectedFlags }
         let before = try session.document.read()
+        try #require(before.activeWindowTouches == 0)
         let rejected = ![.asymmetric, .stationaryFirst].contains(variant)
         let output = try await session.command(arguments, allowFailure: rejected)
         if variant == .batch {
