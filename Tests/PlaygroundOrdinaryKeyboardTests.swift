@@ -4,41 +4,36 @@ import Testing
 /// Plain typing and key commands on an ordinary iPhone or iPad, read back from the real field.
 @Suite("Playground Ordinary Text E2E", .serialized, .enabled(if: isOrdinaryPlaygroundE2EEnabled))
 struct PlaygroundOrdinaryTextTests {
-    @Test("Text from --stdin and --file reaches the focused field", arguments: ["stdin", "file"])
-    func sources(source: String) async throws {
+    /// One focused field. Each text follows the text before it (the field has autocorrection and
+    /// capitalisation off), so the field must read exactly everything typed so far after each command.
+    @Test("Text from --stdin and --file, every character class and long text are typed exactly; empty text is a no-op and unsupported text is refused")
+    func textField() async throws {
         let app = try OrdinaryPlaygroundSession()
         try await app.focusTextField()
-        let text = "Text from \(source) input"
-        if source == "stdin" {
-            let result = try await app.attempt(["type", "--stdin"], input: text + "\n")
-            try #require(result.exitCode == 0, "type --stdin failed: \(result.output)")
-        } else {
-            let file = try app.artifact("type-input.txt")
-            try text.write(to: file, atomically: true, encoding: .utf8)
-            try await app.run(["type", "--file", file.path])
+        var expected = ""
+        func requireTyped(_ text: String) async throws {
+            expected += text
+            try await app.core.waitForValue("text-input-field", equals: expected)
+            try await app.core.waitForValue("character-count", equals: String(expected.count))
         }
-        try await app.core.waitForValue("text-input-field", equals: text)
-        try await app.core.waitForValue("character-count", equals: String(text.count))
-    }
 
-    @Test("Symbols, digits, mixed case, punctuation and long text are typed exactly", arguments: [
-        "Test@123!$%&*", "HeLLo WoRLd 1234567890", "Hello, how are you? I'm fine!",
-        "The quick brown fox jumps over the lazy dog. This is a longer piece of text to test typing accuracy.",
-    ])
-    func characters(text: String) async throws {
-        let app = try OrdinaryPlaygroundSession()
-        try await app.focusTextField()
-        try await app.run(["type", text])
-        try await app.core.waitForValue("text-input-field", equals: text)
-        try await app.core.waitForValue("character-count", equals: String(text.count))
-    }
+        let stdinText = "Text from stdin input"
+        let fromStdin = try await app.attempt(["type", "--stdin"], input: stdinText + "\n")
+        try #require(fromStdin.exitCode == 0, "type --stdin failed: \(fromStdin.output)")
+        try await requireTyped(stdinText)
+        let fileText = "Text from file input"
+        let file = try app.artifact("type-input.txt")
+        try fileText.write(to: file, atomically: true, encoding: .utf8)
+        try await app.run(["type", "--file", file.path])
+        try await requireTyped(fileText)
 
-    @Test("Empty text is a no-op and unsupported text is refused before input")
-    func emptyAndUnsupported() async throws {
-        let app = try OrdinaryPlaygroundSession()
-        try await app.focusTextField()
-        try await app.run(["type", "Initial text"])
-        try await app.core.waitForValue("text-input-field", equals: "Initial text")
+        // Symbols, digits, mixed case, punctuation and a 100-character sentence.
+        for text in ["Test@123!$%&*", "HeLLo WoRLd 1234567890", "Hello, how are you? I'm fine!",
+                     "The quick brown fox jumps over the lazy dog. This is a longer piece of text to test typing accuracy."] {
+            try await app.run(["type", text])
+            try await requireTyped(text)
+        }
+
         let empty = try await app.attempt(["type", ""])
         try #require(empty.exitCode == 0, "type with empty text failed: \(empty.output)")
         // No hardware keyboard layout has a key for 日, whatever keyboard the simulator is set to.
@@ -46,8 +41,8 @@ struct PlaygroundOrdinaryTextTests {
         try #require(refused.exitCode != 0 && refused.output.contains("日"), "Unsupported text was not refused: \(refused.output)")
         try await TestHelpers.waitForSettledAccessibility(simulatorUDID: app.udid, description: "the text field after refusals")
         let state = try await app.core.state()
-        try #require(app.core.value("text-input-field", in: state) == "Initial text"
-            && app.core.value("character-count", in: state) == "12")
+        try #require(app.core.value("text-input-field", in: state) == expected
+            && app.core.value("character-count", in: state) == String(expected.count))
     }
 
     @Test("Typing into a navigation search field filters the list")
