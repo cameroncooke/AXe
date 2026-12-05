@@ -332,7 +332,7 @@ struct PlaygroundOrdinaryBatchTests {
         let state = try await app.core.state()
         try #require(UIStateParser.findElementByLabel(in: state, label: "Current State: State target tapped") == nil)
 
-        let unwaited = try await app.attempt(["batch", "--wait-timeout", "0", "--poll-interval", "0.1",
+        let unwaited = try await app.attempt(["batch", "--ax-cache", "perStep", "--wait-timeout", "0", "--poll-interval", "0.1",
             "--step", "tap --label 'Trigger Delayed Element'", "--step", "tap --label 'Delayed Target'"])
         try #require(unwaited.exitCode != 0 && unwaited.output.contains("Step 2 failed:"), "Unexpected batch result: \(unwaited.output)")
     }

@@ -182,7 +182,12 @@
       "PlaygroundDuoHingeWindowTests",
       "PlaygroundDuoAgentFocusAndTypeTests",
       "PlaygroundHorizontalPresetTests",
-      "PlaygroundNavigationTests"
+      "PlaygroundNavigationTests",
+      "PlaygroundDrawingTests",
+      "PlaygroundZoomTests",
+      "PlaygroundSelectedTargetTests",
+      "PlaygroundAgentDragTests",
+      "PlaygroundIndependentPairTests"
     ]
   },
   "runLast": [
@@ -343,7 +348,9 @@
     ],
     "duo": [
       "PlaygroundDuoAgentInterruptionTests",
-      "PlaygroundDuoAgentFocusAndTypeTests"
+      "PlaygroundDuoAgentFocusAndTypeTests",
+      "PlaygroundAgentDragTests",
+      "PlaygroundIndependentPairTests"
     ]
   },
   "groups": {
@@ -393,7 +400,10 @@
         "PlaygroundDuoSameAppFoldTests",
         "PlaygroundDuoSplitViewTests",
         "PlaygroundHorizontalPresetTests",
-        "PlaygroundNavigationTests"
+        "PlaygroundNavigationTests",
+        "PlaygroundDrawingTests",
+        "PlaygroundZoomTests",
+        "PlaygroundSelectedTargetTests"
       ]
     },
     "agent-controls": {
@@ -428,7 +438,9 @@
       ],
       "duo": [
         "PlaygroundDuoAgentInterruptionTests",
-        "PlaygroundDuoAgentFocusAndTypeTests"
+        "PlaygroundDuoAgentFocusAndTypeTests",
+        "PlaygroundAgentDragTests",
+        "PlaygroundIndependentPairTests"
       ]
     },
     "keyboard-hardware": {
