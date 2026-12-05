@@ -3,6 +3,13 @@ import Testing
 
 enum PlaygroundDuoChange: String, CaseIterable { case fold, rotate, open }
 
+/// The Controls page for a check that is the same on every simulator: at this position on a Duo, and
+/// as the app opens anywhere else, where a Duo position means nothing.
+func prepareControls(_ position: DuoPosition = .outer0) async throws -> PlaygroundControlsSession {
+    guard isDuoPlaygroundE2EEnabled else { return try await PlaygroundControlsSession() }
+    return try await prepareDuoControls(position)
+}
+
 /// The case will change the layout itself, so it verifies the new target separately.
 func prepareDuoControls(_ position: DuoPosition) async throws -> PlaygroundControlsSession {
     let simulator = try DuoPlaygroundSession()
