@@ -3,66 +3,52 @@ import Testing
 
 @Suite("Playground Agent Keyboard Observation E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundAgentObservationTests {
-    @Test("An unfocused normal field reports unknown keyboard visibility")
-    func keyboardUnfocused() async throws {
-        let session = try await PlaygroundAgentFeatureSession.open(caseName: #function)
-        let raw = try await session.command(["describe-ui"])
-        try #require(!raw.output.contains("axe.output.agent-result"))
-        _ = try UIStateParser.parseDescribeUIRoots(raw.output)
-        let observation = try await capture(session)
-        try #require(observation.keyboard.state == "unknown")
-    }
-
-    @Test("A focused normal field reports real keyboard key evidence")
-    func keyboardFocusedFresh() async throws {
-        let session = try await PlaygroundAgentFeatureSession.open(caseName: #function)
-        try await session.focusField()
-        let observation = try await capture(session)
-        try requireVisible(observation.keyboard)
-    }
-
-    @Test("Focused keyboard metadata survives paging and cache reuse")
-    func keyboardFocusedPageAndReuse() async throws {
-        let session = try await PlaygroundAgentFeatureSession.open(caseName: #function)
-        try await session.focusField()
-        let observation = try await settledCapture(session)
-        try requireVisible(observation.keyboard)
-        try await requirePageAndReuse(session, original: observation)
-    }
-
-    @Test("Normal dismissal changes keyboard visibility back to unknown")
-    func keyboardDismissedFresh() async throws {
-        let session = try await PlaygroundAgentFeatureSession.open(caseName: #function)
-        try await session.focusField()
-        try await session.dismissKeyboard()
-        let observation = try await capture(session)
-        try #require(observation.keyboard.state == "unknown")
-    }
-
-    @Test("Dismissed keyboard metadata survives paging and cache reuse")
-    func keyboardDismissedPageAndReuse() async throws {
-        let session = try await PlaygroundAgentFeatureSession.open(caseName: #function)
-        try await session.focusField()
-        try await session.dismissKeyboard()
-        let observation = try await settledCapture(session)
-        try #require(observation.keyboard.state == "unknown")
-        try await requirePageAndReuse(session, original: observation)
-    }
-
-    @Test("Focus and dismissal change the actual field and release both taps")
-    func realFieldFocusAndDismiss() async throws {
-        let session = try await PlaygroundAgentFeatureSession.open(caseName: #function)
-        let before = try session.document.read()
-        try #require(!before.textFocused && before.activeWindowTouches == 0)
-        try await session.focusField()
-        let focused = try session.document.read()
-        try #require(focused.textFocused && focused.activeWindowTouches == 0)
-        try await session.dismissKeyboard()
-        let dismissed = try session.document.read()
-        try #require(!dismissed.textFocused && dismissed.activeWindowTouches == 0)
-        try #require(dismissed.text == before.text && dismissed.count("tap") == before.count("tap"))
-        _ = try session.contacts(after: before, in: focused, count: 2)
-        _ = try session.contacts(after: focused, in: dismissed, count: 1)
+    /// One launch walks the field through never focused, focused and dismissed, and reads the
+    /// keyboard state at each step: first fresh, then settled, paged and reused.
+    @Test("Keyboard visibility follows the real field through focus and dismissal, and survives paging and reuse")
+    func keyboardObservation() async throws {
+        let session = try await PlaygroundAgentFeatureSession.open(caseName: "keyboard-observation")
+        let unfocused = try session.document.read()
+        try await agentCheck("keyboardUnfocused: raw describe-ui stays raw and an unfocused field reports unknown") {
+            let raw = try await session.command(["describe-ui"])
+            try #require(!raw.output.contains("axe.output.agent-result"))
+            _ = try UIStateParser.parseDescribeUIRoots(raw.output)
+            let observation = try await capture(session)
+            try #require(observation.keyboard.state == "unknown")
+        }
+        var focused = unfocused
+        try await agentCheck("realFieldFocusAndDismiss: showing text and focusing the field release two taps") {
+            try #require(!unfocused.textFocused && unfocused.activeWindowTouches == 0)
+            try await session.focusField()
+            focused = try session.document.read()
+            try #require(focused.textFocused && focused.activeWindowTouches == 0)
+            _ = try session.contacts(after: unfocused, in: focused, count: 2)
+        }
+        try await agentCheck("keyboardFocusedFresh: the first capture after focus reports real key evidence") {
+            let observation = try await capture(session)
+            try requireVisible(observation.keyboard)
+        }
+        try await agentCheck("keyboardFocusedPageAndReuse: focused keyboard metadata survives paging and cache reuse") {
+            let observation = try await settledCapture(session)
+            try requireVisible(observation.keyboard)
+            try await requirePageAndReuse(session, original: observation)
+        }
+        try await agentCheck("realFieldFocusAndDismiss: Dismiss keyboard unfocuses the field with one released tap") {
+            try await session.dismissKeyboard()
+            let dismissed = try session.document.read()
+            try #require(!dismissed.textFocused && dismissed.activeWindowTouches == 0)
+            try #require(dismissed.text == unfocused.text && dismissed.count("tap") == unfocused.count("tap"))
+            _ = try session.contacts(after: focused, in: dismissed, count: 1)
+        }
+        try await agentCheck("keyboardDismissedFresh: the first capture after dismissal reports unknown") {
+            let observation = try await capture(session)
+            try #require(observation.keyboard.state == "unknown")
+        }
+        try await agentCheck("keyboardDismissedPageAndReuse: dismissed keyboard metadata survives paging and cache reuse") {
+            let observation = try await settledCapture(session)
+            try #require(observation.keyboard.state == "unknown")
+            try await requirePageAndReuse(session, original: observation)
+        }
     }
 
     private func capture(_ session: PlaygroundAgentFeatureSession,
