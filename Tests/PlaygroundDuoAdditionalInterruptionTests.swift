@@ -5,11 +5,49 @@ import Testing
 enum PlaygroundInterruptedMotion: String, CaseIterable { case swipe, drag }
 enum PlaygroundMotionStop: String, CaseIterable { case fold, rotate, interrupt }
 
+/// Every raw motion and selected pair stop in one launch: the signal stops first, then the turns, each from
+/// the orientation the one before it left, then the folds, reopening the phone between them.
 @Suite("Playground Duo Additional Input Interruption", .serialized, .enabled(if: isDuoPlaygroundE2EEnabled))
 struct PlaygroundDuoAdditionalInterruptionTests {
-    @Test("Raw long swipe or drag stops, releases and permits fresh input", arguments: PlaygroundInterruptedMotion.allCases, PlaygroundMotionStop.allCases)
-    func rawMotion(gesture: PlaygroundInterruptedMotion, stop: PlaygroundMotionStop) async throws {
-        let app = try await prepareDuoControls(.inner90)
+    @Test("Raw long swipes and drags and selected two-finger holds and twists stop on signal, turn and fold")
+    func motionAndPairStops() async throws {
+        var app = try await prepareDuoControls(.inner90)
+        for gesture in PlaygroundInterruptedMotion.allCases {
+            try await controlsCheck("raw \(gesture.rawValue) stopped by SIGINT") {
+                _ = try await rawMotion(app, gesture: gesture, stop: .interrupt)
+            }
+        }
+        for gesture in PlaygroundInterruptedMotion.allCases {
+            try await controlsCheck("raw \(gesture.rawValue) stopped by a turn") {
+                app = PlaygroundControlsSession(copying: app, catalogue: try await rawMotion(app, gesture: gesture, stop: .rotate))
+            }
+        }
+        for twist in [false, true] {
+            try await controlsCheck("selected \(twist ? "twist" : "two-finger hold") stopped by a turn") {
+                app = PlaygroundControlsSession(copying: app, catalogue: try await selectedPair(app, twist: twist, change: .rotate))
+            }
+        }
+        let folds: [(name: String, run: (PlaygroundControlsSession) async throws -> DuoCatalogue)] = [
+            ("raw swipe stopped by a fold", { try await rawMotion($0, gesture: .swipe, stop: .fold) }),
+            ("raw drag stopped by a fold", { try await rawMotion($0, gesture: .drag, stop: .fold) }),
+            ("selected two-finger hold stopped by a fold", { try await selectedPair($0, twist: false, change: .fold) }),
+            ("selected twist stopped by a fold", { try await selectedPair($0, twist: true, change: .fold) }),
+        ]
+        for (index, fold) in folds.enumerated() {
+            if index > 0 {
+                // Set-up only: open the phone again with the same app in front; no input is held.
+                let opened = try await DuoPlaygroundSession().setPose(.open, boot: app.catalogue.bootIdentity)
+                app = PlaygroundControlsSession(copying: app, catalogue: opened)
+            }
+            try await controlsCheck(fold.name) {
+                app = PlaygroundControlsSession(copying: app, catalogue: try await fold.run(app))
+            }
+        }
+    }
+
+    /// Returns the measured display after the stop: the same one for a signal.
+    private func rawMotion(_ app: PlaygroundControlsSession, gesture: PlaygroundInterruptedMotion,
+                           stop: PlaygroundMotionStop) async throws -> DuoCatalogue {
         let frame = try await app.frame("feature.pad")
         let start = (frame.x + frame.width / 2 - 80, frame.y + frame.height / 2)
         let end = (start.0 + 160, start.1)
@@ -18,7 +56,7 @@ struct PlaygroundDuoAdditionalInterruptionTests {
         arguments += gesture == .drag ? ["--steps", "160"] : ["--delta", "1"]
         let before = try app.documents.read()
         let process = try PlaygroundTestProcess(executable: TestHelpers.getAxePath(), arguments: arguments + ["--verbose", "--udid", app.app.udid],
-            directory: app.artifacts, name: "raw-motion")
+            directory: app.artifacts, name: "raw-motion-\(gesture.rawValue)-\(stop.rawValue)")
         func requireStoppedInput() async throws {
             try await process.wait(timeout: 15)
             struct RawMotionExit: Encodable {
@@ -28,7 +66,7 @@ struct PlaygroundDuoAdditionalInterruptionTests {
             }
             let exit = RawMotionExit(gesture: gesture.rawValue, stop: stop.rawValue, exitCode: process.exitCode)
             try JSONEncoder().encode(exit).write(
-                to: app.artifacts.appendingPathComponent("raw-motion-exit.json"), options: .withoutOverwriting)
+                to: app.artifacts.appendingPathComponent("raw-motion-exit-\(gesture.rawValue)-\(stop.rawValue).json"), options: .withoutOverwriting)
             try #require(process.exitCode != 0)
             let diagnostics = try process.diagnostics()
             if stop == .interrupt && diagnostics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -55,20 +93,21 @@ struct PlaygroundDuoAdditionalInterruptionTests {
                 }
             }
             try #require(process.isRunning)
+            var after = app.catalogue
             if stop == .interrupt { try process.signal(SIGINT) }
             else {
-                _ = try await changeDuoControls(app, change: stop == .fold ? .fold : .rotate,
+                after = try await changeDuoControls(app, change: stop == .fold ? .fold : .rotate,
                     afterInputRelease: stop == .fold ? { try await requireStoppedInput() } : nil)
             }
             if stop != .fold { try await requireStoppedInput() }
             try await app.freshTap()
+            await process.finish()
+            return after
         } catch { await process.finish(); throw error }
-        await process.finish()
     }
 
-    @Test("Complete two-finger hold or moving twist stops on fold and turn", arguments: [false, true], [PlaygroundDuoChange.fold, .rotate])
-    func selectedPair(twist: Bool, change: PlaygroundDuoChange) async throws {
-        let app = try await prepareDuoControls(.inner90)
+    /// Returns the measured display after the change.
+    private func selectedPair(_ app: PlaygroundControlsSession, twist: Bool, change: PlaygroundDuoChange) async throws -> DuoCatalogue {
         let frame = try await app.frame("feature.pad")
         let x = frame.x + frame.width / 2
         let y = frame.y + frame.height / 2
@@ -78,7 +117,7 @@ struct PlaygroundDuoAdditionalInterruptionTests {
         else { arguments = ["gesture", "two-finger-hold", "-x", String(starts[0].x), "-y", String(y), "--x2", String(starts[1].x), "--y2", String(y), "--hold", "8"] }
         let before = try app.documents.read()
         let process = try PlaygroundTestProcess(executable: TestHelpers.getAxePath(), arguments: arguments + app.selection() + ["--udid", app.app.udid],
-            directory: app.artifacts, name: "selected-pair")
+            directory: app.artifacts, name: "selected-pair-\(twist ? "twist" : "hold")-\(change.rawValue)")
         do {
             try process.start()
             _ = try await app.documents.waitFor("both real contacts before layout change") { value in
@@ -91,7 +130,7 @@ struct PlaygroundDuoAdditionalInterruptionTests {
                 }
             }
             try #require(process.isRunning)
-            _ = try await changeDuoControls(app, change: change)
+            let changed = try await changeDuoControls(app, change: change)
             try await process.wait(timeout: 15)
             try #require(process.exitCode != 0)
             let receipt = try process.receipt(PlaygroundControlsReceipt.self)
@@ -113,8 +152,9 @@ struct PlaygroundDuoAdditionalInterruptionTests {
             try await Task.sleep(nanoseconds: 500_000_000)
             try #require(try app.documents.read().windowTouchTrace.count == released.windowTouchTrace.count)
             try await app.freshTap()
+            await process.finish()
+            return changed
         } catch { await process.finish(); throw error }
-        await process.finish()
     }
 }
 

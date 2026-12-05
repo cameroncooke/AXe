@@ -16,7 +16,7 @@
   "PlaygroundSelectedSliderTests": 1,
   "PlaygroundDuoRetainedInputTests": 2,
   "PlaygroundDuoRetainedPairTests": 1,
-  "PlaygroundDuoAdditionalInterruptionTests": 10,
+  "PlaygroundDuoAdditionalInterruptionTests": 1,
   "PlaygroundDuoMotionOptionsTests": 6,
   "PlaygroundNavigationTests": 3,
   "PlaygroundDuoTapWaitTests": 7,
