@@ -4,6 +4,7 @@
     "PhotosButtonLeafE2ETests.swift",
     "PlaygroundAcceptanceSupport.swift",
     "PlaygroundAgentBatchTests.swift",
+    "PlaygroundAgentChainSupport.swift",
     "PlaygroundAgentDoubleTapTests.swift",
     "PlaygroundAgentDragTests.swift",
     "PlaygroundAgentTransportTests.swift",
