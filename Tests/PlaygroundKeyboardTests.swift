@@ -26,6 +26,7 @@ struct PlaygroundKeyboardTests {
             _ = try await app.run(["type", "Keys released"])
             try await app.waitForValue("text-input-field", equals: "Keys released")
             try await app.waitForValue("character-count", equals: "13")
+            try await app.waitForValue("word-count", equals: "2")
         } catch {
             let originalFailure = error
             do {

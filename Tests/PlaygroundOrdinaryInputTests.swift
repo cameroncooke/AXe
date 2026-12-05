@@ -10,26 +10,29 @@ struct PlaygroundOrdinaryInputTests {
     /// iOS 27.2 labels the back button with the menu's title; iOS 27.3 labels it "Back".
     static let backButtonLabels: Set<String> = ["AXe Playground", "Back"]
 
-    @Test("A label tap and a generated back button tap return to the menu", arguments: ["label", "generated"])
-    func backNavigation(kind: String) async throws {
-        let app = try OrdinaryPlaygroundSession()
-        if kind == "label" {
-            let state = try await app.open("tap-test", readyID: "tap-test-screen")
-            let label = try #require(UIStateParser.findElement(in: state, withIdentifier: "BackButton")?.label)
-            try #require(Self.backButtonLabels.contains(label), "Unexpected back button label \(label).")
-            try await app.run(["tap", "--label", label])
-        } else {
-            let state = try await app.open("toolbar-picker-test", readyID: "toolbar-picker-test-body")
-            try #require(UIStateParser.findElement(in: state, withIdentifier: "BackButton")?.type == "Button")
-            try await app.run(["tap", "--id", "BackButton"])
-        }
-        try await app.waitForMenu()
-    }
-
-    @Test("Coordinate taps land at their points, including one with pre and post delays")
-    func coordinateTaps() async throws {
+    /// One Tap Test launch. The screen leaves a marker at every tap and a marker takes the touches that
+    /// land on it, so every tap here goes to a point at least 45 pt across or 25 pt down from the earlier ones.
+    @Test("describe-ui --point, coordinate taps at centre, delayed and edge points, then a label tap on the back button")
+    func tapScreen() async throws {
         let app = try OrdinaryPlaygroundSession()
         let state = try await app.open("tap-test", readyID: "tap-test-screen")
+
+        // describe-ui --point at the back button returns that one leaf element with its tree frame.
+        let button = try #require(UIStateParser.findElement(in: state, withIdentifier: "BackButton"))
+        let backFrame = try app.core.frame(of: button)
+        let output = try await app.run(["describe-ui", "--point",
+            "\(backFrame.x + backFrame.width / 2),\(backFrame.y + backFrame.height / 2)"])
+        let roots = try UIStateParser.parseDescribeUIRoots(output)
+        let element = try #require(roots.first)
+        try #require(roots.count == 1 && element.identifier == "BackButton" && element.type == "Button")
+        try #require(element.label.map(Self.backButtonLabels.contains) == true
+            && element.roleDescription == "back button" && element.enabled == true)
+        let pointFrame = try #require(element.frame)
+        try #require(pointFrame.x == backFrame.x && pointFrame.y == backFrame.y
+            && pointFrame.width == backFrame.width && pointFrame.height == backFrame.height)
+        try #require(element.children?.isEmpty == true)
+
+        // Coordinate taps land at their points, one of them after pre and post delays.
         let area = try app.frame("tap-test-screen", in: state)
         let points = [(0.3, 0.5), (0.5, 0.6), (0.7, 0.7)].map { app.core.point(in: area, x: $0.0, y: $0.1) }
         for (index, point) in points.enumerated() {
@@ -41,23 +44,24 @@ struct PlaygroundOrdinaryInputTests {
             "--pre-delay", "0.5", "--post-delay", "0.5"])
         try #require(elapsed >= 1, "The pre and post delays took \(elapsed) seconds.")
         try await app.waitForTap(count: 4, at: delayed)
-    }
 
-    @Test("Taps four points inside the app's edges land at their points")
-    func edgeTaps() async throws {
-        let app = try OrdinaryPlaygroundSession()
-        let state = try await app.open("tap-test", readyID: "tap-test-screen")
-        let area = try app.frame("tap-test-screen", in: state)
+        // Four points 8 pt inside the app's left, right and bottom edges.
         let inset = 8.0
-        let points = [
+        let edges = [
             (area.x + inset, area.y + area.height * 0.6), (area.x + area.width - inset, area.y + area.height * 0.6),
             (area.x + area.width * 0.3, area.y + area.height - inset),
             (area.x + area.width - inset, area.y + area.height - inset),
         ].map { (x: Int($0.0.rounded()), y: Int($0.1.rounded())) }
-        for (index, point) in points.enumerated() {
+        for (index, point) in edges.enumerated() {
             try await app.run(["tap", "-x", String(point.x), "-y", String(point.y)])
-            try await app.waitForTap(count: index + 1, at: point)
+            try await app.waitForTap(count: 5 + index, at: point)
         }
+
+        // A label tap on the navigation back button returns to the menu.
+        let label = try #require(button.label)
+        try #require(Self.backButtonLabels.contains(label), "Unexpected back button label \(label).")
+        try await app.run(["tap", "--label", label])
+        try await app.waitForMenu()
     }
 
     @Test("A SwiftUI TabView exposes radio-button tabs and a label tap selects one")
@@ -84,7 +88,7 @@ struct PlaygroundOrdinaryInputTests {
         try await app.waitForLabel("Current Tab: Settings")
     }
 
-    @Test("A toolbar segmented picker exposes its segments and a label tap selects one")
+    @Test("A toolbar segmented picker's label tap selects a segment; its generated back button returns to the menu")
     func toolbarPicker() async throws {
         let app = try OrdinaryPlaygroundSession()
         let state = try await app.open("toolbar-picker-test", readyID: "toolbar-picker-test-body")
@@ -92,34 +96,50 @@ struct PlaygroundOrdinaryInputTests {
         for label in ["All", "Unread", "Read"] {
             try #require(UIStateParser.findElementByLabel(in: state, label: label)?.type == "RadioButton")
         }
+        try #require(UIStateParser.findElement(in: state, withIdentifier: "BackButton")?.type == "Button")
         try await app.run(["tap", "--label", "Unread", "--element-type", "RadioButton"])
         try await app.core.waitForValue("toolbar-picker-test-state", equals: "Unread")
+        try await app.run(["tap", "--id", "BackButton"])
+        try await app.waitForMenu()
     }
 
-    @Test("Label taps toggle SwiftUI and UIKit switches")
-    func switchesByLabel() async throws {
+    @Test("SwiftUI and UIKit switches change by identifier both ways, by label, and by a physical coordinate tap")
+    func switches() async throws {
         let app = try OrdinaryPlaygroundSession()
-        _ = try await app.open("switch-test", readyID: "uikit-weather-alerts-switch")
+        let state = try await app.open("switch-test", readyID: "uikit-weather-alerts-switch")
+        // An identifier tap with the element type describe-ui reports turns each switch on, then off again.
+        for kind in ["swiftui", "uikit"] {
+            let switchID = "\(kind)-weather-alerts-switch", stateID = "\(kind)-weather-alerts-state"
+            let switchType = try app.core.element(switchID, in: state).type
+            try #require(app.core.value(stateID, in: state) == "Off")
+            for expected in ["On", "Off"] {
+                try await app.run(["tap", "--id", switchID, "--element-type", switchType])
+                try await app.core.waitForValue(stateID, equals: expected)
+            }
+        }
+        // A label tap with no element type turns each switch on.
         for kind in ["SwiftUI", "UIKit"] {
             try await app.run(["tap", "--label", "\(kind) Weather Alerts"])
             try await app.core.waitForValue("\(kind.lowercased())-weather-alerts-state", equals: "On")
         }
-    }
-
-    @Test("A physical coordinate tap at a UIKit switch's centre toggles it")
-    func physicalSwitchTap() async throws {
-        let app = try OrdinaryPlaygroundSession()
-        let state = try await app.open("switch-test", readyID: "uikit-weather-alerts-switch")
-        let frame = try app.frame("uikit-weather-alerts-switch", in: state)
+        // A physical coordinate tap at the UIKit switch's centre turns it off again.
+        let frame = try app.frame("uikit-weather-alerts-switch", in: try await app.core.state())
         let center = app.core.point(in: frame, x: 0.5, y: 0.5)
         try await app.run(["tap", "-x", String(center.x), "-y", String(center.y), "--tap-style", "physical"])
-        try await app.core.waitForValue("uikit-weather-alerts-state", equals: "On")
+        try await app.core.waitForValue("uikit-weather-alerts-state", equals: "Off")
     }
 
-    @Test("A slider found by its label reaches both ends and two interior values")
-    func sliderByLabel() async throws {
+    @Test("A discovered button is tapped by identifier; a slider found by its label reaches both ends and two interior values")
+    func sliderScreen() async throws {
         let app = try OrdinaryPlaygroundSession()
-        _ = try await app.open("slider-value-test", readyID: "slider-value-slider")
+        let initial = try await app.open("slider-value-test", readyID: "slider-value-slider")
+        let button = try app.core.element("slider-value-button", in: initial)
+        try #require(button.type == "Button")
+        _ = try app.core.frame(of: button)
+        try #require(app.core.value("slider-value-state", in: initial) == "Initial")
+        try await app.run(["tap", "--id", "slider-value-button"])
+        try await app.core.waitForValue("slider-value-state", equals: "Tapped")
+
         for percent in [0.0, 1.5, 100.0, 78.25] {
             try await app.run(["slider", "--label", "Slider Value Slider", "--value", String(percent), "--element-type", "Slider"])
             _ = try await app.core.waitFor("slider at \(percent)% in AX and app state") { state in
@@ -132,88 +152,92 @@ struct PlaygroundOrdinaryInputTests {
         }
     }
 
-    @Test("describe-ui --point returns the element at that point with its tree frame")
-    func describePoint() async throws {
-        let app = try OrdinaryPlaygroundSession()
-        let state = try await app.open("tap-test", readyID: "tap-test-screen")
-        let button = try #require(UIStateParser.findElement(in: state, withIdentifier: "BackButton"))
-        let frame = try app.core.frame(of: button)
-        let output = try await app.run(["describe-ui", "--point", "\(frame.x + frame.width / 2),\(frame.y + frame.height / 2)"])
-        let roots = try UIStateParser.parseDescribeUIRoots(output)
-        let element = try #require(roots.first)
-        try #require(roots.count == 1 && element.identifier == "BackButton" && element.type == "Button")
-        try #require(element.label.map(Self.backButtonLabels.contains) == true
-            && element.roleDescription == "back button" && element.enabled == true)
-        let pointFrame = try #require(element.frame)
-        try #require(pointFrame.x == frame.x && pointFrame.y == frame.y
-            && pointFrame.width == frame.width && pointFrame.height == frame.height)
-        try #require(element.children?.isEmpty == true)
-    }
-
-    @Test("Swipes report their direction, both points and their duration", arguments: ["Right", "Left", "Down", "Up"])
-    func swipe(direction: String) async throws {
+    /// One Swipe Test launch. The screen leaves markers at each swipe's ends and middle, and a marker
+    /// takes the touches that start on it, so each swipe starts well away from the earlier ones.
+    @Test("Swipes in four directions report their direction, both points and their duration")
+    func swipes() async throws {
         let app = try OrdinaryPlaygroundSession()
         let state = try await app.open("swipe-test", readyID: "swipe-count")
+        try #require(app.core.value("swipe-count", in: state) == "0")
         let frame = try app.core.frame(of: state)
-        let (from, to): ((Double, Double), (Double, Double)) = switch direction {
-        case "Right": ((0.25, 0.55), (0.75, 0.55))
-        case "Left": ((0.75, 0.55), (0.25, 0.55))
-        case "Down": ((0.5, 0.4), (0.5, 0.7))
-        default: ((0.5, 0.7), (0.5, 0.4))
-        }
-        let start = app.core.point(in: frame, x: from.0, y: from.1), end = app.core.point(in: frame, x: to.0, y: to.1)
-        let elapsed = try await app.timed(["swipe", "--start-x", String(start.x), "--start-y", String(start.y),
-            "--end-x", String(end.x), "--end-y", String(end.y), "--duration", "0.8"])
-        try #require(elapsed >= 0.8, "The 0.8-second swipe took \(elapsed) seconds.")
-        _ = try await app.core.waitFor("one \(direction) swipe from \(start) to \(end)") { state in
-            app.core.value("swipe-count", in: state) == "1"
-                && app.core.label("last-swipe-direction", in: state) == "Direction: \(direction)"
-                && app.core.coordinate("last-swipe-start", in: state, isNear: start)
-                && app.core.coordinate("last-swipe-end", in: state, isNear: end)
+        let swipes: [(direction: String, from: (Double, Double), to: (Double, Double))] = [
+            ("Right", (0.15, 0.3), (0.55, 0.3)), ("Left", (0.85, 0.45), (0.45, 0.45)),
+            ("Down", (0.25, 0.38), (0.25, 0.62)), ("Up", (0.7, 0.62), (0.7, 0.42)),
+        ]
+        for (index, swipe) in swipes.enumerated() {
+            let start = app.core.point(in: frame, x: swipe.from.0, y: swipe.from.1)
+            let end = app.core.point(in: frame, x: swipe.to.0, y: swipe.to.1)
+            let elapsed = try await app.timed(["swipe", "--start-x", String(start.x), "--start-y", String(start.y),
+                "--end-x", String(end.x), "--end-y", String(end.y), "--duration", "0.8"])
+            try #require(elapsed >= 0.8, "The 0.8-second swipe took \(elapsed) seconds.")
+            _ = try await app.core.waitFor("swipe \(index + 1), \(swipe.direction), from \(start) to \(end)") { state in
+                app.core.value("swipe-count", in: state) == String(index + 1)
+                    && app.core.label("last-swipe-direction", in: state) == "Direction: \(swipe.direction)"
+                    && app.core.coordinate("last-swipe-start", in: state, isNear: start)
+                    && app.core.coordinate("last-swipe-end", in: state, isNear: end)
+            }
         }
     }
 
-    @Test("Scroll presets are recognised in their direction, with duration and delays",
-          arguments: ["scroll-up", "scroll-down", "scroll-left", "scroll-right"])
-    func scrollPreset(name: String) async throws {
+    @Test("Scroll presets are recognised in each direction, with duration and delays")
+    func scrollPresets() async throws {
         let app = try OrdinaryPlaygroundSession()
         _ = try await app.open("gesture-presets", readyID: "gesture-presets-screen")
-        var arguments = ["gesture", name]
-        var minimum = 0.0
-        if name == "scroll-up" { arguments += ["--duration", "1.5"]; minimum = 1.5 }
-        if name == "scroll-down" { arguments += ["--pre-delay", "0.5", "--post-delay", "0.5"]; minimum = 1 }
-        let elapsed = try await app.timed(arguments)
-        try #require(elapsed >= minimum, "\(arguments) took \(elapsed) seconds.")
-        // The screen's identifier covers its text elements, so read the gesture from labels.
-        _ = try await app.core.waitFor("one \(name) gesture") { state in
-            UIStateParser.findElementByLabel(in: state, label: "Latest Gesture: \(name)") != nil
-                && UIStateParser.findElementByLabel(in: state, label: "Detected: 1") != nil
+        for (index, name) in ["scroll-up", "scroll-down", "scroll-left", "scroll-right"].enumerated() {
+            var arguments = ["gesture", name]
+            var minimum = 0.0
+            if name == "scroll-up" { arguments += ["--duration", "1.5"]; minimum = 1.5 }
+            if name == "scroll-down" { arguments += ["--pre-delay", "0.5", "--post-delay", "0.5"]; minimum = 1 }
+            let elapsed = try await app.timed(arguments)
+            try #require(elapsed >= minimum, "\(arguments) took \(elapsed) seconds.")
+            // The screen's identifier covers its text elements, so read the gesture from labels.
+            _ = try await app.core.waitFor("gesture \(index + 1), \(name)") { state in
+                UIStateParser.findElementByLabel(in: state, label: "Latest Gesture: \(name)") != nil
+                    && UIStateParser.findElementByLabel(in: state, label: "Detected: \(index + 1)") != nil
+            }
         }
     }
 
-    @Test("Touch down, a moved down and an up report the final point")
-    func touchMove() async throws {
+    /// One Touch Control launch. The screen leaves a marker at every touch event and a marker takes the
+    /// touches that start on it, so each touch starts at least 55 pt across or 25 pt down from earlier ones.
+    @Test("A drag, a moved held touch and a held long press report their points on the Touch Control screen")
+    func touchScreen() async throws {
         let app = try OrdinaryPlaygroundSession()
         let state = try await app.open("touch-control", readyID: "touch-event-count")
+        try #require(app.core.value("touch-event-count", in: state) == "0")
         let frame = try app.frame("touch-control-screen", in: state)
-        let start = app.core.point(in: frame, x: 0.3, y: 0.55), end = app.core.point(in: frame, x: 0.7, y: 0.75)
-        try await app.run(["touch", "-x", String(start.x), "-y", String(start.y), "--down"])
-        try await app.waitForCoordinate("last-touch-down-coordinates", near: start)
-        try await app.run(["touch", "-x", String(end.x), "-y", String(end.y), "--down"])
-        try await app.waitForCoordinate("last-touch-down-coordinates", near: end)
-        try await app.run(["touch", "-x", String(end.x), "-y", String(end.y), "--up"])
-        try await app.waitForCoordinate("last-touch-up-coordinates", near: end)
-    }
 
-    @Test("A held touch with --delay is a long press at its point")
-    func touchLongPress() async throws {
-        let app = try OrdinaryPlaygroundSession()
-        let state = try await app.open("touch-control", readyID: "touch-event-count")
-        let frame = try app.frame("touch-control-screen", in: state)
-        let point = app.core.point(in: frame, x: 0.55, y: 0.6)
+        // drag sends a touch-down at its start, movement along the path and a release at its end.
+        let start = app.core.point(in: frame, x: 0.25, y: 0.45), end = app.core.point(in: frame, x: 0.25, y: 0.7)
+        try await app.run(["drag", "--start-x", String(start.x), "--start-y", String(start.y),
+            "--end-x", String(end.x), "--end-y", String(end.y), "--duration", "0.4", "--steps", "12"])
+        _ = try await app.core.waitFor("drag start \(start), movement and release \(end)") { state in
+            let points = app.core.elements(in: state).compactMap { element -> (x: Int, y: Int)? in
+                guard let value = element.value, value.hasPrefix("down:") else { return nil }
+                return CoordinateParser.parseNamedCoordinates(from: value)
+            }
+            let hasStart = points.contains { app.core.isNear($0, start) }
+            let hasMovement = points.contains { abs($0.x - start.x) <= 2 && $0.y > start.y + 5 && $0.y < end.y - 5 }
+            return hasStart && hasMovement && app.core.coordinate("last-touch-up-coordinates", in: state, isNear: end)
+        }
+
+        // A touch down, a second down at another point (moving the held contact) and an up there.
+        let moveStart = app.core.point(in: frame, x: 0.62, y: 0.45), moveEnd = app.core.point(in: frame, x: 0.85, y: 0.6)
+        try await app.run(["touch", "-x", String(moveStart.x), "-y", String(moveStart.y), "--down"])
+        try await app.waitForCoordinate("last-touch-down-coordinates", near: moveStart)
+        try await app.run(["touch", "-x", String(moveEnd.x), "-y", String(moveEnd.y), "--down"])
+        try await app.waitForCoordinate("last-touch-down-coordinates", near: moveEnd)
+        try await app.run(["touch", "-x", String(moveEnd.x), "-y", String(moveEnd.y), "--up"])
+        try await app.waitForCoordinate("last-touch-up-coordinates", near: moveEnd)
+
+        // A held touch with --delay is one more long press at its point. The moved touch above can be
+        // held long enough to count as one too, so count from here.
+        let current = try await app.core.state()
+        let pressesBefore = try #require(app.core.value("long-press-count", in: current).flatMap { Int($0) })
+        let point = app.core.point(in: frame, x: 0.55, y: 0.8)
         let elapsed = try await app.timed(["touch", "-x", String(point.x), "-y", String(point.y), "--down", "--up", "--delay", "1"])
         try #require(elapsed >= 1, "The 1-second hold took \(elapsed) seconds.")
-        try await app.core.waitForValue("long-press-count", equals: "1")
+        try await app.core.waitForValue("long-press-count", equals: String(pressesBefore + 1))
         // The app records a long press before its first drag change at the view's centre, so
         // the touch coordinates, not the long-press coordinates, show where the hold was.
         try await app.waitForCoordinate("last-touch-down-coordinates", near: point)
@@ -270,85 +294,79 @@ struct PlaygroundOrdinaryInputTests {
 /// Batches of plain steps: sources, failure handling, the accessibility cache and waits.
 @Suite("Playground Ordinary Batch E2E", .serialized, .enabled(if: isOrdinaryPlaygroundE2EEnabled))
 struct PlaygroundOrdinaryBatchTests {
-    @Test("Steps from --step, --file and --stdin run in order", arguments: ["step", "file", "stdin"])
-    func sources(source: String) async throws {
+    /// One Tap Test launch. Each source taps its own row: the screen leaves a marker at every tap and a
+    /// marker takes the touches that land on it.
+    @Test("Steps from --step, --file and --stdin run in order")
+    func sources() async throws {
         let app = try OrdinaryPlaygroundSession()
         let state = try await app.open("tap-test", readyID: "tap-test-screen")
         let area = try app.frame("tap-test-screen", in: state)
-        let first = app.core.point(in: area, x: 0.35, y: 0.55), second = app.core.point(in: area, x: 0.65, y: 0.7)
-        let steps = ["tap -x \(first.x) -y \(first.y)", "sleep 0.2", "tap -x \(second.x) -y \(second.y)"]
-        switch source {
-        case "step":
-            try await app.run(["batch"] + steps.flatMap { ["--step", $0] })
-        case "file":
-            let file = try app.artifact("batch-steps.txt")
-            try steps.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
-            try await app.run(["batch", "--file", file.path])
-        default:
-            let result = try await app.attempt(["batch", "--stdin"], input: steps.joined(separator: "\n") + "\n")
-            try #require(result.exitCode == 0, "batch --stdin failed: \(result.output)")
+        for (index, source) in ["step", "file", "stdin"].enumerated() {
+            let row = 0.45 + 0.15 * Double(index)
+            let first = app.core.point(in: area, x: 0.3, y: row), second = app.core.point(in: area, x: 0.7, y: row + 0.05)
+            let steps = ["tap -x \(first.x) -y \(first.y)", "sleep 0.2", "tap -x \(second.x) -y \(second.y)"]
+            switch source {
+            case "step":
+                try await app.run(["batch"] + steps.flatMap { ["--step", $0] })
+            case "file":
+                let file = try app.artifact("batch-steps.txt")
+                try steps.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+                try await app.run(["batch", "--file", file.path])
+            default:
+                let result = try await app.attempt(["batch", "--stdin"], input: steps.joined(separator: "\n") + "\n")
+                try #require(result.exitCode == 0, "batch --stdin failed: \(result.output)")
+            }
+            try await app.waitForTap(count: 2 * (index + 1), at: second)
         }
-        try await app.waitForTap(count: 2, at: second)
     }
 
-    @Test("--continue-on-error runs the later steps and reports the failed one")
-    func continueOnError() async throws {
+    /// The State Target appears when the trigger is tapped and stays, so a launch can show the
+    /// per-batch miss only once; the delayed target hides again on every trigger.
+    @Test("A per-batch cache misses an element that appears mid-batch; without a wait a delayed element's step fails")
+    func cacheMissAndNoWait() async throws {
         let app = try OrdinaryPlaygroundSession()
         _ = try await app.open("batch-test", readyID: "batch-test-screen")
-        let result = try await app.attempt(["batch", "--continue-on-error", "--wait-timeout", "2", "--poll-interval", "0.1",
-            "--ax-cache", "perStep", "--step", "unknown-command", "--step", "tap --label 'Trigger State Change'",
+        let missed = try await app.attempt(["batch", "--ax-cache", "perBatch", "--step", "tap --label 'Trigger State Change'",
             "--step", "tap --label 'State Target'"])
+        try #require(missed.exitCode != 0 && missed.output.contains("Step 2 failed:"), "Unexpected batch result: \(missed.output)")
+        let state = try await app.core.state()
+        try #require(UIStateParser.findElementByLabel(in: state, label: "Current State: State target tapped") == nil)
+
+        let unwaited = try await app.attempt(["batch", "--wait-timeout", "0", "--poll-interval", "0.1",
+            "--step", "tap --label 'Trigger Delayed Element'", "--step", "tap --label 'Delayed Target'"])
+        try #require(unwaited.exitCode != 0 && unwaited.output.contains("Step 2 failed:"), "Unexpected batch result: \(unwaited.output)")
+    }
+
+    /// The wait runs first, while the delayed target has never been shown, so the per-batch tree read
+    /// before the trigger cannot hold it. The State Target is still hidden for the per-step check.
+    @Test("--wait-timeout waits for a delayed element; --continue-on-error runs the later steps, which a per-step cache finds")
+    func waitAndContinueOnError() async throws {
+        let app = try OrdinaryPlaygroundSession()
+        _ = try await app.open("batch-test", readyID: "batch-test-screen")
+        let waited = try await app.attempt(["batch", "--wait-timeout", "5", "--poll-interval", "0.1",
+            "--step", "tap --label 'Trigger Delayed Element'", "--step", "tap --label 'Delayed Target'"])
+        try #require(waited.exitCode == 0, "batch failed: \(waited.output)")
+        try await app.waitForLabel("Current State: Delayed target tapped")
+
+        // No wait here: the per-step tree read alone finds the target that the trigger reveals.
+        let result = try await app.attempt(["batch", "--continue-on-error", "--ax-cache", "perStep",
+            "--step", "unknown-command", "--step", "tap --label 'Trigger State Change'", "--step", "tap --label 'State Target'"])
         try #require(result.exitCode != 0 && result.output.contains("Batch completed with 1 failure(s):")
             && result.output.contains("unknown-command"), "Unexpected batch result: \(result.output)")
         try await app.waitForLabel("Current State: State target tapped")
     }
 
-    @Test("A per-batch cache misses an element that appears mid-batch; a per-step cache finds it",
-          arguments: ["perBatch", "perStep"])
-    func cache(mode: String) async throws {
-        let app = try OrdinaryPlaygroundSession()
-        _ = try await app.open("batch-test", readyID: "batch-test-screen")
-        let result = try await app.attempt(["batch", "--ax-cache", mode, "--step", "tap --label 'Trigger State Change'",
-            "--step", "tap --label 'State Target'"])
-        if mode == "perBatch" {
-            try #require(result.exitCode != 0 && result.output.contains("Step 2 failed:"), "Unexpected batch result: \(result.output)")
-            let state = try await app.core.state()
-            try #require(UIStateParser.findElementByLabel(in: state, label: "Current State: State target tapped") == nil)
-        } else {
-            try #require(result.exitCode == 0, "batch failed: \(result.output)")
-            try await app.waitForLabel("Current State: State target tapped")
-        }
-    }
-
-    @Test("--wait-timeout waits for a delayed element; without it the step fails", arguments: [5, 0])
-    func waitTimeout(seconds: Int) async throws {
-        let app = try OrdinaryPlaygroundSession()
-        _ = try await app.open("batch-test", readyID: "batch-test-screen")
-        let result = try await app.attempt(["batch", "--wait-timeout", String(seconds), "--poll-interval", "0.1",
-            "--step", "tap --label 'Trigger Delayed Element'", "--step", "tap --label 'Delayed Target'"])
-        if seconds == 0 {
-            try #require(result.exitCode != 0 && result.output.contains("Step 2 failed:"), "Unexpected batch result: \(result.output)")
-        } else {
-            try #require(result.exitCode == 0, "batch failed: \(result.output)")
-            try await app.waitForLabel("Current State: Delayed target tapped")
-        }
-    }
-
-    @Test("A login flow with a loading transition completes only with a wait", arguments: [true, false])
-    func loginFlow(wait: Bool) async throws {
+    @Test("A login flow with typing and a loading transition completes with a wait")
+    func loginFlow() async throws {
         let app = try OrdinaryPlaygroundSession()
         _ = try await app.open("batch-login-flow", readyID: "batch-login-screen")
         let steps = ["type 'cam@example.com'", "tap --label Continue", "type 'supersecret'", "tap --label 'Sign In'",
-                     "tap --label 'Open Settings'"] + (wait ? ["tap --label 'Toggle Preference'"] : [])
-        let result = try await app.attempt(["batch", "--ax-cache", "perStep", "--wait-timeout", wait ? "6" : "0",
+                     "tap --label 'Open Settings'", "tap --label 'Toggle Preference'"]
+        let result = try await app.attempt(["batch", "--ax-cache", "perStep", "--wait-timeout", "6",
             "--poll-interval", "0.1"] + steps.flatMap { ["--step", $0] })
-        if wait {
-            try #require(result.exitCode == 0, "batch failed: \(result.output)")
-            try await app.waitForLabel("Current Screen: Settings")
-            try await app.waitForLabel("Settings Opened")
-        } else {
-            try #require(result.exitCode != 0 && result.output.contains("Step 5 failed:"), "Unexpected batch result: \(result.output)")
-        }
+        try #require(result.exitCode == 0, "batch failed: \(result.output)")
+        try await app.waitForLabel("Current Screen: Settings")
+        try await app.waitForLabel("Settings Opened")
     }
 
     @Test("Label steps toggle both switches; a step's tap style overrides the batch's")

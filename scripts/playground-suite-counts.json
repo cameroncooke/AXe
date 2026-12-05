@@ -1,5 +1,5 @@
 {
-  "PlaygroundCoreTests": 10,
+  "PlaygroundCoreTests": 2,
   "PlaygroundDrawingTests": 5,
   "PlaygroundZoomTests": 2,
   "PlaygroundSketchTests": 6,
@@ -78,8 +78,8 @@
   "PlaygroundAutomaticPIDTests": 6,
   "PlaygroundAgentFocusAndTypeTests": 2,
   "PlaygroundDuoAgentFocusAndTypeTests": 4,
-  "PlaygroundOrdinaryInputTests": 24,
-  "PlaygroundOrdinaryBatchTests": 11,
+  "PlaygroundOrdinaryInputTests": 12,
+  "PlaygroundOrdinaryBatchTests": 5,
   "PlaygroundOrdinaryTextTests": 9,
   "PlaygroundOrdinaryButtonTests": 4,
   "PlaygroundOrdinaryMediaTests": 6,

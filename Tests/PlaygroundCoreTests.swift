@@ -2,9 +2,14 @@ import Foundation
 import Testing
 
 /// Run this suite by itself: all cases use the same foreground simulator app.
+///
+/// On the iPhone and the iPad this suite tests only the German keyboard and the real-list scroll. The
+/// other bodies are not tests here: PlaygroundDuoCoreTests runs them at its Duo positions. On the iPhone
+/// and the iPad their proofs share one launch per screen in PlaygroundOrdinaryInputTests (find-and-tap
+/// and the slider in sliderScreen, both switches in switches, drag in touchScreen, swipe in swipes,
+/// coordinate taps in tapScreen) and PlaygroundKeyboardTests/editTextWithKeys (typed text and counts).
 @Suite("Playground Core E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundCoreTests {
-    @Test("Find a button and tap it by its identifier")
     func findAndTap() async throws {
         let app = try CorePlaygroundSession()
         let initial = try await app.open("slider-value-test", readyID: "slider-value-button")
@@ -17,7 +22,6 @@ struct PlaygroundCoreTests {
         try await app.waitForValue("slider-value-state", equals: "Tapped")
     }
 
-    @Test("Tap a freshly discovered button with legacy coordinates")
     func coordinateTap() async throws {
         let app = try CorePlaygroundSession()
         let initial = try await app.open("slider-value-test", readyID: "slider-value-button")
@@ -32,7 +36,6 @@ struct PlaygroundCoreTests {
         try await app.waitForValue("slider-value-state", equals: "Tapped")
     }
 
-    @Test("Type text into the discovered field and read the app value")
     func typeText() async throws {
         let app = try CorePlaygroundSession()
         let initial = try await app.open("text-input", readyID: "text-input-field")
@@ -107,7 +110,6 @@ struct PlaygroundCoreTests {
         try await app.waitForValue("long-scroll-test-state", equals: "Row \(row)")
     }
 
-    @Test("Swipe records its direction and both requested points")
     func swipe() async throws {
         let app = try CorePlaygroundSession()
         let initial = try await app.open("swipe-test", readyID: "swipe-count")
@@ -129,7 +131,6 @@ struct PlaygroundCoreTests {
         #expect(app.value("swipe-count", in: result) == "1")
     }
 
-    @Test("Drag sends a start, movement and release to the app")
     func drag() async throws {
         let app = try CorePlaygroundSession()
         let initial = try await app.open("touch-control", readyID: "touch-event-count")
@@ -154,12 +155,10 @@ struct PlaygroundCoreTests {
         }
     }
 
-    @Test("SwiftUI switch input changes the app state in both directions")
     func swiftUISwitchState() async throws {
         try await switchState(kind: "swiftui")
     }
 
-    @Test("UIKit switch input changes the app state in both directions")
     func uiKitSwitchState() async throws {
         try await switchState(kind: "uikit")
     }
@@ -178,7 +177,6 @@ struct PlaygroundCoreTests {
         }
     }
 
-    @Test("Slider reaches two requested values in the actual app")
     func slider() async throws {
         let app = try CorePlaygroundSession()
         let initial = try await app.open("slider-value-test", readyID: "slider-value-slider")
