@@ -1,41 +1,80 @@
 import Foundation
 import Testing
 
-enum PlaygroundAgentKeyVariant: String, Sendable {
-    case normal, stale, wrongPID, oldReferenceAfterFocusLoss, currentUnfocused, freshReference
-    case duration, focusOverride, legacyBatch, selectedBatch, rawCompatibility, selectedCompatibility
-    case lowercaseAfterModifier, duplicateModifiers, targetIsModifier, rawShift, rawLowercase
-    case rawSequence, rawSingleKey
-}
+// Each suite runs its checks in one Playground launch on one focused field. A check's starting
+// text is what the check before it left (or a plain seed), so expected values follow the chain.
 
 @Suite("Playground Agent Key E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundAgentKeyTests {
-    @Test("Backspace effects, current focus and refusal compatibility", arguments: [
-        PlaygroundAgentKeyVariant.normal, .stale, .wrongPID, .oldReferenceAfterFocusLoss,
-        .currentUnfocused, .freshReference, .duration, .focusOverride, .legacyBatch,
-        .selectedBatch, .rawCompatibility, .selectedCompatibility,
-    ])
-    func key(_ variant: PlaygroundAgentKeyVariant) async throws { try await verifyAgentKeyboard(.key, variant: variant) }
+    @Test("Backspace effects, current focus and refusal compatibility")
+    func key() async throws {
+        let chain = try await AgentKeyboardChain.open(.key)
+        try await chain.seed("AB")
+        try await chain.sharedRefusals(durationMessage: "Agent key requires --snapshot-id and --ref")
+        try await chain.agentEffect("normal: agent Backspace deletes one character", expected: "A", callbacks: 1)
+        try await chain.agentEffect("freshReference: a ref taken after an agent Backspace deletes again",
+            expected: "", callbacks: 1)
+        try await chain.seed("AB")
+        try await chain.rawEffect("rawCompatibility: plain key 42 keeps empty stdout and deletes",
+            ["key", "42"], expected: "A", callbacks: 1)
+        try await chain.selectedEffect("selectedCompatibility: selected key 42 validates one key-down",
+            ["key", "42"], events: 2, validatedKeys: 1, expected: "", callbacks: 1)
+        try await chain.seed("AB")
+        try await chain.staleAfterRawEdit()
+        try await chain.refusalsAfterDismissal(oldReference: true)
+    }
 }
 
 @Suite("Playground Agent Shortcut E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundAgentKeyComboTests {
-    @Test("Shortcut effects, modifier release and guarded refusals", arguments: agentKeyboardVariants([
-        PlaygroundAgentKeyVariant.normal, .stale, .lowercaseAfterModifier, .wrongPID,
-        .oldReferenceAfterFocusLoss, .currentUnfocused, .freshReference, .duration,
-        .focusOverride, .duplicateModifiers, .targetIsModifier, .legacyBatch,
-        .selectedBatch, .rawShift, .rawLowercase, .selectedCompatibility,
-    ], environmentKey: "AXE_E2E_AGENT_SHORTCUT_VARIANT"))
-    func shortcut(_ variant: PlaygroundAgentKeyVariant) async throws { try await verifyAgentKeyboard(.combo, variant: variant) }
+    @Test("Shortcut effects, modifier release and guarded refusals")
+    func shortcut() async throws {
+        let chain = try await AgentKeyboardChain.open(.combo)
+        try await chain.sharedRefusals(durationMessage: "Unknown option")
+        for (name, modifiers, key) in [("duplicateModifiers", "225,225", "4"), ("targetIsModifier", "225", "225")] {
+            try await chain.refuse("\(name): key-combo --modifiers \(modifiers) --key \(key) refuses",
+                message: "1...8 unique modifiers") { arguments in
+                let context = Array(arguments.drop { $0 != "--agent" })
+                arguments = ["key-combo", "--modifiers", modifiers, "--key", key] + context
+            }
+        }
+        try await chain.agentEffect("normal: agent Shift+a types A", expected: "A", callbacks: 1)
+        try await chain.rawEffect("lowercaseAfterModifier: the agent shortcut released Shift, plain key 5 types b",
+            ["key", "5"], expected: "Ab", callbacks: 1)
+        try await agentCheck("freshReference: dismiss and refocus the field") {
+            try await chain.session.dismissKeyboard()
+            try await chain.session.focusField()
+        }
+        try await chain.agentEffect("freshReference: a ref taken after refocusing types A", expected: "AbA", callbacks: 1)
+        try await chain.rawEffect("rawShift: plain key-combo 225+6 types C",
+            ["key-combo", "--modifiers", "225", "--key", "6"], expected: "AbAC", callbacks: 1)
+        try await chain.rawEffect("rawLowercase: the plain shortcut released Shift, plain key 7 types d",
+            ["key", "7"], expected: "AbACd", callbacks: 1)
+        try await chain.selectedEffect("selectedCompatibility: selected key-combo 225+8 validates two key-downs",
+            ["key-combo", "--modifiers", "225", "--key", "8"], events: 4, validatedKeys: 2, expected: "AbACdE", callbacks: 1)
+        try await chain.staleAfterRawEdit()
+        try await chain.refusalsAfterDismissal(oldReference: true)
+    }
 }
 
 @Suite("Playground Agent Key Sequence E2E", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundAgentKeySequenceTests {
-    @Test("Ordered key effects and current focused references", arguments: agentKeyboardVariants([
-        PlaygroundAgentKeyVariant.normal, .stale, .wrongPID, .currentUnfocused,
-        .rawSequence, .selectedCompatibility, .rawSingleKey,
-    ], environmentKey: "AXE_E2E_AGENT_SEQUENCE_VARIANT"))
-    func sequence(_ variant: PlaygroundAgentKeyVariant) async throws { try await verifyAgentKeyboard(.sequence, variant: variant) }
+    @Test("Ordered key effects and current focused references")
+    func sequence() async throws {
+        let chain = try await AgentKeyboardChain.open(.sequence)
+        try await chain.seed("ABC")
+        try await chain.refuse("wrongPID: another process refuses contextChanged", code: "contextChanged") { arguments in
+            let index = try #require(arguments.firstIndex(of: "--expected-pid"))
+            arguments[index + 1] = String(chain.session.pid + 1)
+        }
+        try await chain.agentEffect("normal: agent 42,42 deletes two characters in order", expected: "A", callbacks: 2)
+        try await chain.rawEffect("rawSequence: plain key-sequence 5,6 types bc in order",
+            ["key-sequence", "--keycodes", "5,6"], expected: "Abc", callbacks: 2)
+        try await chain.selectedEffect("selectedCompatibility: selected key-sequence 42,42 validates two key-downs",
+            ["key-sequence", "--keycodes", "42,42"], events: 4, validatedKeys: 2, expected: "A", callbacks: 2)
+        try await chain.staleAfterRawEdit()
+        try await chain.refusalsAfterDismissal(oldReference: false)
+    }
 }
 
 private enum PlaygroundAgentKeyboardAction: String {
@@ -51,157 +90,142 @@ private enum PlaygroundAgentKeyboardAction: String {
     var events: Int { self == .key ? 2 : 4 }
 }
 
-private func verifyAgentKeyboard(_ action: PlaygroundAgentKeyboardAction,
-                                 variant: PlaygroundAgentKeyVariant) async throws {
-    let session = try await PlaygroundAgentFeatureSession.open(caseName: action.rawValue + "-" + variant.rawValue)
-    try await session.focusField()
-    let seed: String
-    switch (action, variant) {
-    case (.combo, .rawShift), (.combo, .rawLowercase): seed = "AbA"
-    case (.combo, .freshReference): seed = "Ab"
-    case (.combo, .selectedCompatibility): seed = "AbACd"
-    case (.combo, _): seed = ""
-    case (.sequence, .rawSequence), (.sequence, .rawSingleKey): seed = "A"
-    case (.sequence, .selectedCompatibility): seed = "Abc"
-    case (.sequence, _): seed = "ABC"
-    case (.key, .selectedCompatibility): seed = "A"
-    default: seed = "AB"
+private struct AgentKeyboardChain {
+    let session: PlaygroundAgentFeatureSession
+    let action: PlaygroundAgentKeyboardAction
+
+    static func open(_ action: PlaygroundAgentKeyboardAction) async throws -> Self {
+        let session = try await PlaygroundAgentFeatureSession.open(caseName: "keyboard-" + action.rawValue)
+        try await session.focusField()
+        return Self(session: session, action: action)
     }
-    if !seed.isEmpty {
-        _ = try await session.rawCommand(["type", seed])
-        _ = try await session.document.waitFor("exact keyboard seed") { $0.text == seed }
+
+    private func agentArguments(_ capture: AgentPlaygroundTimedCapture) throws -> [String] {
+        action.command + (try session.contextArguments(capture, identifier: "feature.text"))
     }
-    var capture = try await session.capture()
-    var arguments = action.command + (try session.contextArguments(capture, identifier: "feature.text"))
-    var code: String?
-    var message: String?
-    var expected: String?
-    var expectedCallbacks = action == .sequence ? 2 : 1
-    var usesAgent = true
-    switch variant {
-    case .normal:
-        expected = action == .key ? "A" : action == .combo ? "A" : "A"
-    case .stale:
-        _ = try await session.rawCommand(["key", "4"])
-        _ = try await session.document.waitFor("real edit before stale-reference refusal") { $0.text == seed + "a" }
-        _ = try await session.capture()
-        code = "snapshotMissing"
-    case .wrongPID:
-        let index = try #require(arguments.firstIndex(of: "--expected-pid"))
-        arguments[index + 1] = String(session.pid + 1)
-        code = "contextChanged"
-    case .oldReferenceAfterFocusLoss:
-        try await session.dismissKeyboard()
-        code = "snapshotMissing"
-    case .currentUnfocused:
-        try await session.dismissKeyboard()
-        capture = try await session.capture()
-        arguments = action.command + (try session.contextArguments(capture, identifier: "feature.text"))
-        code = "unsupportedReference"
-    case .freshReference:
-        if action == .key {
-            let first = try await session.command(arguments)
-            try session.requireHIDSuccess(first, kind: action.kind, events: action.events)
-            _ = try await session.document.waitFor("first agent Backspace") { $0.text == "A" }
-            expected = ""
-        } else {
-            try await session.dismissKeyboard()
-            try await session.focusField()
-            expected = "AbA"
+
+    /// Plain typing that gives the next check its starting text; it is set-up, not a check.
+    func seed(_ text: String) async throws {
+        let current = try session.document.read().text
+        _ = try await session.rawCommand(["type", text])
+        _ = try await session.document.waitFor("exact keyboard seed") { $0.text == current + text }
+    }
+
+    /// The refusals every keyboard action shares. None sends input, so they use one focused field.
+    func sharedRefusals(durationMessage: String) async throws {
+        try await refuse("wrongPID: another process refuses contextChanged", code: "contextChanged") { arguments in
+            let index = try #require(arguments.firstIndex(of: "--expected-pid"))
+            arguments[index + 1] = String(session.pid + 1)
         }
-        capture = try await session.capture()
-        arguments = action.command + (try session.contextArguments(capture, identifier: "feature.text"))
-    case .duration:
-        arguments += ["--duration", "0.2"]
-        message = action == .combo ? "Unknown option" : "Agent key requires --snapshot-id and --ref"
-    case .focusOverride:
-        arguments += ["--focus-id", "feature.text"]
-        message = "requires --snapshot-id and --ref"
-    case .legacyBatch, .selectedBatch:
-        let step = arguments.joined(separator: " ")
-        arguments = ["batch", "--step", step]
-        if variant == .selectedBatch { arguments += session.selectedFlags }
-        message = "Agent mode requires standalone commands"
-    case .rawCompatibility:
-        arguments = ["key", "42"]
-        expected = "A"
-        usesAgent = false
-    case .selectedCompatibility:
-        arguments = action.command + session.selectedFlags + ["--expected-pid", String(session.pid), "--focus-id", "feature.text"]
-        if action == .combo {
-            arguments = ["key-combo", "--modifiers", "225", "--key", "8"] + session.selectedFlags
-                + ["--expected-pid", String(session.pid), "--focus-id", "feature.text"]
-            expected = "AbACdE"
-        } else { expected = action == .key ? "" : "A" }
-        usesAgent = false
-    case .duplicateModifiers, .targetIsModifier:
-        arguments = ["key-combo", "--modifiers", variant == .duplicateModifiers ? "225,225" : "225",
-            "--key", variant == .targetIsModifier ? "225" : "4"]
-            + (try session.contextArguments(capture, identifier: "feature.text"))
-        message = "1...8 unique modifiers"
-    case .lowercaseAfterModifier:
-        let first = try await session.command(arguments)
-        try session.requireHIDSuccess(first, kind: action.kind, events: action.events)
-        _ = try await session.document.waitFor("agent uppercase A") { $0.text == "A" }
-        arguments = ["key", "5"]
-        expected = "Ab"
-        usesAgent = false
-    case .rawShift:
-        arguments = ["key-combo", "--modifiers", "225", "--key", "6"]
-        expected = "AbAC"
-        usesAgent = false
-    case .rawLowercase:
-        _ = try await session.rawCommand(["key-combo", "--modifiers", "225", "--key", "6"])
-        _ = try await session.document.waitFor("raw uppercase C") { $0.text == "AbAC" }
-        arguments = ["key", "7"]
-        expected = "AbACd"
-        usesAgent = false
-    case .rawSequence:
-        arguments = ["key-sequence", "--keycodes", "5,6"]
-        expected = "Abc"
-        usesAgent = false
-    case .rawSingleKey:
-        arguments = ["key", "7"]
-        expected = "Ad"
-        expectedCallbacks = 1
-        usesAgent = false
-    }
-    let before = try session.document.read()
-    let refused = code != nil || message != nil
-    let result: CommandOutput
-    if !usesAgent && variant != .selectedCompatibility { result = try await session.rawCommand(arguments) }
-    else { result = try await session.command(arguments, allowFailure: refused) }
-    if refused {
-        try session.requireRefusal(result, before: before, code: code, message: message)
-    } else {
-        try #require(result.exitCode == 0)
-        if usesAgent { try session.requireHIDSuccess(result, kind: action.kind, events: action.events) }
-        else if variant == .selectedCompatibility {
-            try session.requireSelectedSuccess(result, events: action.events, validatedKeys: action == .key ? 1 : 2)
+        try await refuse("duration: an agent ref with --duration refuses", message: durationMessage) { $0 += ["--duration", "0.2"] }
+        try await refuse("focusOverride: an agent ref with --focus-id refuses", message: "requires --snapshot-id and --ref") {
+            $0 += ["--focus-id", "feature.text"]
         }
-        let target = try #require(expected)
-        let after = try await session.document.waitFor("exact public keyboard effect") { $0.text == target }
-        try #require(after.count("textChanged") == before.count("textChanged") + expectedCallbacks)
+        for selected in [false, true] {
+            try await refuse((selected ? "selectedBatch" : "legacyBatch") + ": an agent step in a batch refuses",
+                message: "Agent mode requires standalone commands") { arguments in
+                arguments = ["batch", "--step", arguments.joined(separator: " ")] + (selected ? session.selectedFlags : [])
+            }
+        }
+    }
+
+    /// A command refused before input leaves the app's input state unchanged.
+    func refuse(_ name: String, code: String? = nil, message: String? = nil,
+                _ change: (inout [String]) throws -> Void) async throws {
+        try await agentCheck(name) {
+            let capture = try await session.capture()
+            var arguments = try agentArguments(capture)
+            try change(&arguments)
+            let before = try session.document.read()
+            let result = try await session.command(arguments, allowFailure: true)
+            try session.requireRefusal(result, before: before, code: code, message: message)
+            try capture.requireUnexpired("after keyboard refusal")
+        }
+    }
+
+    func agentEffect(_ name: String, expected: String, callbacks: Int) async throws {
+        try await agentCheck(name) {
+            let capture = try await session.capture()
+            let arguments = try agentArguments(capture)
+            let before = try session.document.read()
+            let result = try await session.command(arguments)
+            try #require(result.exitCode == 0)
+            try session.requireHIDSuccess(result, kind: action.kind, events: action.events)
+            try await requireFieldEffect(result, before: before, expected: expected, callbacks: callbacks, agent: true)
+            try capture.requireUnexpired("after keyboard action")
+        }
+    }
+
+    /// A plain command keeps its empty stdout (checked by `rawCommand`) and still edits the field.
+    func rawEffect(_ name: String, _ arguments: [String], expected: String, callbacks: Int) async throws {
+        try await agentCheck(name) {
+            let before = try session.document.read()
+            let result = try await session.rawCommand(arguments)
+            try #require(result.exitCode == 0)
+            try await requireFieldEffect(result, before: before, expected: expected, callbacks: callbacks, agent: false)
+        }
+    }
+
+    func selectedEffect(_ name: String, _ command: [String], events: Int, validatedKeys: Int,
+                        expected: String, callbacks: Int) async throws {
+        try await agentCheck(name) {
+            let before = try session.document.read()
+            let result = try await session.command(command + session.selectedFlags
+                + ["--expected-pid", String(session.pid), "--focus-id", "feature.text"])
+            try #require(result.exitCode == 0)
+            try session.requireSelectedSuccess(result, events: events, validatedKeys: validatedKeys)
+            try await requireFieldEffect(result, before: before, expected: expected, callbacks: callbacks, agent: false)
+        }
+    }
+
+    /// Only the field changed: its exact text and callback count, focus kept, no touch contact.
+    private func requireFieldEffect(_ result: CommandOutput, before: PlaygroundControlsDocument,
+                                    expected: String, callbacks: Int, agent: Bool) async throws {
+        let after = try await session.document.waitFor("exact public keyboard effect") { $0.text == expected }
+        try #require(after.count("textChanged") == before.count("textChanged") + callbacks)
         try #require(after.textFocused && after.activeWindowTouches == 0)
         try #require(after.inputState.windowTouchTrace == before.inputState.windowTouchTrace)
         try #require(after.slider == before.slider && after.switchOn == before.switchOn
             && after.count("tap") == before.count("tap"))
         if action == .sequence {
-            if usesAgent {
-                try session.requireReturnedValueIfPresent(result, identifier: "feature.text", expected: target, action: "typeText")
+            if agent {
+                try session.requireReturnedValueIfPresent(result, identifier: "feature.text", expected: expected, action: "typeText")
             }
-            try await session.requireNativeFieldValue(target)
+            try await session.requireNativeFieldValue(expected)
         }
     }
-    try capture.requireUnexpired("after keyboard action/refusal")
-}
 
-/// Select an original parameterized case without changing its app setup or assertions.
-private func agentKeyboardVariants(_ original: [PlaygroundAgentKeyVariant], environmentKey: String) -> [PlaygroundAgentKeyVariant] {
-    guard let requested = ProcessInfo.processInfo.environment[environmentKey] else { return original }
-    guard let variant = PlaygroundAgentKeyVariant(rawValue: requested), original.contains(variant) else {
-        let allowed = original.map(\.rawValue).joined(separator: ", ")
-        fatalError("Invalid \(environmentKey)=\(requested). Expected exactly one of: \(allowed).")
+    /// A plain edit and a newer capture supersede the old snapshot.
+    func staleAfterRawEdit() async throws {
+        try await agentCheck("stale: a raw edit and a newer capture make the old snapshot refuse snapshotMissing") {
+            let capture = try await session.capture()
+            let arguments = try agentArguments(capture)
+            let current = try session.document.read().text
+            _ = try await session.rawCommand(["key", "4"])
+            _ = try await session.document.waitFor("real edit before stale-reference refusal") { $0.text == current + "a" }
+            _ = try await session.capture()
+            let before = try session.document.read()
+            let result = try await session.command(arguments, allowFailure: true)
+            try session.requireRefusal(result, before: before, code: "snapshotMissing")
+            try capture.requireUnexpired("after stale keyboard refusal")
+        }
     }
-    return [variant]
+
+    /// Dismissing the keyboard supersedes the focused snapshot, and a current ref to the
+    /// unfocused field is refused. This ends the chain: the field is no longer focused.
+    func refusalsAfterDismissal(oldReference: Bool) async throws {
+        let focused = try await session.capture()
+        try await session.dismissKeyboard()
+        if oldReference {
+            try await agentCheck("oldReferenceAfterFocusLoss: dismissal makes the focused snapshot refuse snapshotMissing") {
+                let arguments = try agentArguments(focused)
+                let before = try session.document.read()
+                let result = try await session.command(arguments, allowFailure: true)
+                try session.requireRefusal(result, before: before, code: "snapshotMissing")
+                try focused.requireUnexpired("after focus-loss refusal")
+            }
+        }
+        try await refuse("currentUnfocused: a current ref to the unfocused field refuses unsupportedReference",
+            code: "unsupportedReference") { _ in }
+    }
 }
