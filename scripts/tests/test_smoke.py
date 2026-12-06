@@ -4,6 +4,8 @@ import http.server
 import importlib.util
 import json
 from pathlib import Path
+import signal
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -81,6 +83,48 @@ class ReportTests(unittest.TestCase):
         _, summary = self.report([])
         self.assertIn('Not exercised: ', summary)
         self.assertIn('record-video', summary)
+
+    def test_a_stopped_run_writes_what_had_finished_and_exits_130(self):
+        results = smoke.Results(Path(tempfile.mkdtemp()))
+        with mock.patch('builtins.print'):
+            results.add('iphone', 'full', 'plain: tap --id', 'tap', True)
+            code = smoke.report(results, {}, 1, interrupted=True)
+        self.assertEqual(code, 130)
+        self.assertIn('# AXe smoke: INTERRUPTED', (results.out / 'summary.md').read_text())
+        self.assertTrue(json.loads((results.out / 'results.json').read_text())['interrupted'])
+
+
+class StopTests(unittest.TestCase):
+    def tearDown(self):
+        smoke.STOP.clear()
+
+    def test_a_command_runs_and_returns_its_output(self):
+        done = smoke.run(['/bin/sh', '-c', 'cat; echo err >&2; exit 3'], input='in')
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (3, 'in', 'err\n'))
+        self.assertFalse(smoke.CHILDREN)
+
+    def test_a_command_past_its_time_is_killed(self):
+        with self.assertRaises(subprocess.TimeoutExpired):
+            smoke.run(['/bin/sleep', '30'], timeout=0.2)
+        self.assertFalse(smoke.CHILDREN)
+
+    def test_nothing_starts_once_the_run_is_stopping(self):
+        smoke.STOP.set()
+        with self.assertRaises(smoke.Stopped):
+            smoke.run(['/usr/bin/true'])
+
+    def test_a_check_does_not_record_the_stop_as_its_own_failure(self):
+        results = smoke.Results(Path(tempfile.mkdtemp()))
+        target = smoke.Target(results, '/usr/bin/true', 'iphone', 'UDID', 'iphone')
+        smoke.STOP.set()
+        with self.assertRaises(smoke.Stopped):
+            target.check('tap --id', 'tap', lambda: smoke.run(['/usr/bin/true']))
+        self.assertEqual(results.rows, [])
+
+    def test_stopping_ends_a_command_still_running(self):
+        child = smoke.spawn(['/bin/sleep', '30'])
+        smoke.stop_children(nudge=True)
+        self.assertEqual(child.wait(5), -signal.SIGINT)
 
 
 if __name__ == '__main__':

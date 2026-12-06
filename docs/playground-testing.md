@@ -57,6 +57,14 @@ It uses the same dedicated simulators as `make e2e`, turns each screen upright b
 
 Results go to `e2e-results/smoke-<time>/`: `summary.md` has a table of passes and failures for each target and stage, which of the 32 commands ran, and each failure with its error. `results.json` has every check, `logs/` each sweep's output, and `failures/` a screenshot taken at each failed check. With every simulator working at once, a slow moment can stop a slider that takes 10 seconds alone, so a sweep with up to four failures tries them once more in the same layout once the Mac is less busy; `summary.md` lists those under "Passed on a second try". More failures than that are not retried. The script exits 1 on any failure that is not listed in `KNOWN` at the top of the script.
 
+Ctrl-C stops the run once. The commands in flight end, the summary is written from the checks that had finished, marked `INTERRUPTED`, and the exit code is 130. The run then removes what it left behind, as `make cleanup` does. `make cleanup` (`scripts/e2e_cleanup.py`; `DRY_RUN=1` only lists) removes what any stopped smoke or E2E run can leave:
+
+- the simulators a test makes for one check, such as "AXe E2E Mirror Scratch", and an "AXe E2E" simulator whose runtime is no longer installed;
+- an input quarantine on an "AXe E2E" simulator: it shuts the simulator down, which lifts every touch, and deletes the record. A smoke run that finds such a record at its start stops and says to run `make cleanup`;
+- an input broker left for a simulator that is not booted, a Mirror host a stopped test left running, and the Mirror tests' temporary folders.
+
+It deletes no other simulator, and the dedicated simulators stay as they are, booted or not.
+
 It gives up depth for speed: interruptions, races, long and Unicode text, landscape, and every combination of position and action stay in the full suite, which still runs before a release.
 
 ## Run the full suite

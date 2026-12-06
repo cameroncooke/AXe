@@ -28,9 +28,15 @@ Usage:
 
 Environment: DEVELOPER_DIR picks the Xcode, as for make e2e; AXE_E2E_IPHONE_UDID, AXE_E2E_IPAD_UDID and
 AXE_E2E_DUO_UDID pick other simulators. Results go to e2e-results/smoke-<time>/ (summary.md, results.json,
-one log per target). Exits 1 on any failure not listed in KNOWN."""
+one log per target). Exits 1 on any failure not listed in KNOWN.
+
+Ctrl-C stops the run once: the commands in flight end, what the run left behind is removed as `make cleanup`
+removes it, the summary is written from the checks that had finished, and the exit code is 130."""
 import argparse, hashlib, http.server, json, os, re, shutil, signal, subprocess, sys, threading, time, uuid
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import e2e_cleanup
 
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLE = 'com.cameroncooke.AxePlayground'
@@ -60,8 +66,63 @@ def expect(condition, message):
         raise Fail(message)
 
 
-def run(command, timeout=120, **options):
-    return subprocess.run([str(part) for part in command], capture_output=True, text=True, timeout=timeout, **options)
+class Stopped(BaseException):
+    """The run was told to stop. Not an Exception, so no check records it as its own failure."""
+
+
+STOP = threading.Event()
+CHILDREN = set()
+CHILDREN_LOCK = threading.Lock()
+
+
+def spawn(command, **options):
+    """Starts a child the run can end when it is stopped. Nothing starts once the run is stopping."""
+    if STOP.is_set():
+        raise Stopped()
+    process = subprocess.Popen([str(part) for part in command], **options)
+    with CHILDREN_LOCK:
+        CHILDREN.add(process)
+    return process
+
+
+def run(command, timeout=120, input=None, **options):
+    process = spawn(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    stdin=subprocess.PIPE if input is not None else None, text=True, **options)
+    try:
+        try:
+            out, err = process.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired as late:
+            process.kill()
+            late.stdout, late.stderr = process.communicate()
+            raise
+    finally:
+        with CHILDREN_LOCK:
+            CHILDREN.discard(process)
+    if STOP.is_set():
+        raise Stopped()
+    return subprocess.CompletedProcess(process.args, process.returncode, out, err)
+
+
+def stop_children(nudge):
+    """Ends the commands in flight. Ctrl-C in a terminal has already interrupted them, and each gets time
+    to release its input and delete what it made; `nudge` interrupts them first, for a stop that reached
+    only this process. One that is still running after that is interrupted, then killed."""
+    def wait(seconds):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            with CHILDREN_LOCK:
+                alive = [child for child in CHILDREN if child.poll() is None]
+            if not alive:
+                return []
+            time.sleep(.2)
+        return alive
+    for step in ([signal.SIGINT, signal.SIGKILL] if nudge else [None, signal.SIGINT, signal.SIGKILL]):
+        with CHILDREN_LOCK:
+            alive = [child for child in CHILDREN if child.poll() is None]
+        for child in alive if step else []:
+            child.send_signal(step)
+        if not wait(15):
+            return
 
 
 def must(command, timeout=120, **options):
@@ -82,8 +143,9 @@ def quiet_mac(seconds=150):
     targets were still sweeping."""
     deadline = time.time() + seconds
     with SWEEPS:
-        SWEEPS.wait_for(lambda: SWEEPING[0] == 0, timeout=seconds)
-    while os.getloadavg()[0] > os.cpu_count() / 2 and time.time() < deadline:
+        while SWEEPING[0] and time.time() < deadline and not STOP.is_set():
+            SWEEPS.wait(1)
+    while os.getloadavg()[0] > os.cpu_count() / 2 and time.time() < deadline and not STOP.is_set():
         time.sleep(3)
 
 
@@ -305,8 +367,8 @@ class Target:
 
         def record():
             path = out / f'{self.name}.mp4'
-            process = subprocess.Popen([self.axe_path, 'record-video', '--udid', self.udid, '--output', path],
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            process = spawn([self.axe_path, 'record-video', '--udid', self.udid, '--output', path],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             try:
                 time.sleep(1.5)
                 for _ in range(2):
@@ -322,8 +384,8 @@ class Target:
                 raise Fail(f'not an MP4 with frames ({len(data)} bytes)')
 
         def stream():
-            process = subprocess.Popen([self.axe_path, 'stream-video', '--udid', self.udid, '--format', 'raw', '--fps', '5'],
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            process = spawn([self.axe_path, 'stream-video', '--udid', self.udid, '--format', 'raw', '--fps', '5'],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             frames = []
 
             def read():
@@ -466,6 +528,8 @@ class Target:
         try:
             self.prepare(app)
             getattr(self, 'run_' + self.kind)(stub_url)
+        except Stopped:
+            return
         except (Fail, subprocess.TimeoutExpired, KeyError, StopIteration, ValueError, OSError) as failure:
             self.results.add(self.name, self.stage, 'target set-up', 'describe-ui', False, 0, str(failure) or type(failure).__name__)
         self.say(f'done in {time.time() - started:.0f} s')
@@ -817,19 +881,23 @@ def mirror(results, axe, playground, viewer):
         if not summary or done.returncode:
             results.add('mirror', 'mirror', 'e2e-mirror.py finished', 'remote', False, 0, (done.stdout + done.stderr)[-300:])
         results.say('mirror', (summary.group(0) if summary else 'no summary') + f' in {time.time() - started:.0f} s')
+    except Stopped:
+        return
     except (Fail, SystemExit, subprocess.TimeoutExpired) as failure:
         results.add('mirror', 'mirror', 'e2e-mirror.py ran', 'remote', False, 0, str(failure))
 
 
-def report(results, targets, seconds):
-    rows = results.rows
+def report(results, targets, seconds, interrupted=False):
+    rows = list(results.rows)
     failed = [r for r in rows if not r['passed'] and not r['known']]
     known = [r for r in rows if not r['passed'] and r['known']]
     retried = [r for r in rows if r.get('retried')]
-    lines = [f'# AXe smoke: {"PASS" if not failed else "FAIL"}', '',
-             f'{sum(r["passed"] for r in rows)} passed ({len(retried)} on a second try), {len(failed)} failed, '
-             f'{len(known)} known, in {seconds:.0f} s', '',
-             '| Target | Stage | Passed | Failed |', '|---|---|---|---|']
+    lines = [f'# AXe smoke: {"INTERRUPTED" if interrupted else "PASS" if not failed else "FAIL"}', '']
+    if interrupted:
+        lines += ['The run was stopped before its end. These are the checks that had finished.', '']
+    lines += [f'{sum(r["passed"] for r in rows)} passed ({len(retried)} on a second try), {len(failed)} failed, '
+              f'{len(known)} known, in {seconds:.0f} s', '',
+              '| Target | Stage | Passed | Failed |', '|---|---|---|---|']
     order = []
     for r in rows:
         if (r['target'], r['stage']) not in order:
@@ -857,9 +925,10 @@ def report(results, targets, seconds):
                   for r in retried]
     text = '\n'.join(lines) + '\n'
     (results.out / 'summary.md').write_text(text)
-    (results.out / 'results.json').write_text(json.dumps(dict(seconds=round(seconds), targets=targets, rows=rows), indent=1))
+    (results.out / 'results.json').write_text(json.dumps(dict(seconds=round(seconds), targets=targets, rows=rows,
+                                                              interrupted=interrupted), indent=1))
     print('\n' + text + f'\nResults: {results.out}', flush=True)
-    return 1 if failed else 0
+    return 130 if interrupted else 1 if failed else 0
 
 
 def main():
@@ -890,6 +959,12 @@ def main():
     if load > os.cpu_count() / 2:
         print(f'Warning: load average {load:.1f}; timing-sensitive checks may fail on a busy Mac.', flush=True)
     os.environ['DEVELOPER_DIR'] = os.environ.get('DEVELOPER_DIR') or run(['xcode-select', '-p']).stdout.strip()
+    chosen = {name: udid for name, udid in simulators(args).items() if udid and picked(name)}
+    held = [device['name'] for _, device in e2e_cleanup.quarantines(e2e_cleanup.simulators())
+            if device and device['udid'] in chosen.values()]
+    if held:
+        sys.exit('Input is quarantined on ' + ', '.join(held) + ' from an earlier run, so every input check '
+                 'would be refused. Run `make cleanup`, then run this again.')
     hub = Path(os.environ['DEVELOPER_DIR']).parent / 'Applications/DeviceHub.app'
     if hub.is_dir():
         run(['open', '-g', hub])
@@ -906,7 +981,6 @@ def main():
     threading.Thread(target=stub.serve_forever, daemon=True).start()
     stub_url = f'http://127.0.0.1:{stub.server_address[1]}'
 
-    chosen = {name: udid for name, udid in simulators(args).items() if udid and picked(name)}
     targets = [Target(results, axe, name, udid, kind(name)) for name, udid in chosen.items()]
     targets += [Target(results, axe, 'device-' + udid[:8], udid, 'device', device=True)
                 for udid in args.device if picked('device-' + udid[:8])]
@@ -914,17 +988,40 @@ def main():
     for target in targets:
         print(f'  {target.name:14} {target.udid}', flush=True)
     started = time.time()
-    threads = [threading.Thread(target=t.go, args=(device_app if t.device else playground, stub_url)) for t in targets]
+    # Daemon threads: a second Ctrl-C, during the tidy-up, leaves at once.
+    threads = [threading.Thread(target=t.go, args=(device_app if t.device else playground, stub_url), daemon=True)
+               for t in targets]
     if not args.no_mirror and picked('mirror'):
-        threads.append(threading.Thread(target=mirror, args=(results, axe, playground, viewer)))
-    for thread in threads:
-        thread.start()
-    global_checks(results, axe, [t.udid for t in targets if not t.device], out)
-    for thread in threads:
-        thread.join()
+        threads.append(threading.Thread(target=mirror, args=(results, axe, playground, viewer), daemon=True))
+    terminated = []
+
+    def terminate(*_):
+        terminated.append(True)
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, terminate)
+    interrupted = False
+    try:
+        for thread in threads:
+            thread.start()
+        global_checks(results, axe, [t.udid for t in targets if not t.device], out)
+        for thread in threads:
+            thread.join()
+    except (KeyboardInterrupt, Stopped):
+        interrupted = True
+        STOP.set()
+        print('\nStopping: ending the commands in flight and tidying up. Ctrl-C again leaves at once.', flush=True)
+        stop_children(nudge=bool(terminated))
+        for thread in threads:
+            if thread.is_alive():
+                thread.join(20)
+        e2e_cleanup.clean()
     stub.shutdown()
-    sys.exit(report(results, {t.name: t.udid for t in targets}, time.time() - started))
+    sys.exit(report(results, {t.name: t.udid for t in targets}, time.time() - started, interrupted))
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:       # stopped while building, before any check ran
+        sys.exit(130)
