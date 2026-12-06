@@ -14,7 +14,7 @@ import Foundation
 /// string forms used in event descriptions and (upper-cased) in CLI arguments.
 
 /// The direction of a HID event.
-public enum FBSimulatorHIDDirection: Int32, Codable, Sendable, CaseIterable {
+@frozen public enum FBSimulatorHIDDirection: Int32, Codable, Sendable, CaseIterable {
   case down = 1
   case up = 2
 

@@ -11,7 +11,7 @@ import XPC
 
 /// An XPC value as a tree, which a device's RemoteXPC connection and a simulator's plain XPC
 /// connection each serialize their own way.
-public enum RemoteXPCValue: Sendable, Equatable {
+@frozen public enum RemoteXPCValue: Sendable, Equatable {
   case null
   case bool(Bool)
   case int64(Int64)

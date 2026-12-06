@@ -14,7 +14,7 @@ public enum FBSimulatorAXSnapshotError: Error, Sendable {
 
 /// The JSON value exposed by AX. Preserve booleans, numbers and text without
 /// assuming that a slider's display value uses its native control range.
-public enum FBSimulatorAXValue: Codable, Sendable, Equatable {
+@frozen public enum FBSimulatorAXValue: Codable, Sendable, Equatable {
   case null
   case boolean(Bool)
   case number(Double)

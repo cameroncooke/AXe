@@ -43,7 +43,7 @@ public enum FBAXKeys: String, Sendable {
 }
 
 /// Subset of `FBAXKeys` whose values are strings, suitable for element search matching.
-public enum FBAXSearchableKey: String, Sendable {
+@frozen public enum FBAXSearchableKey: String, Sendable {
   case label = "AXLabel"
   case uniqueID = "AXUniqueId"
   case value = "AXValue"
@@ -56,7 +56,7 @@ public enum FBAXSearchableKey: String, Sendable {
 }
 
 /// The direction of an accessibility scroll action.
-public enum FBAccessibilityScrollDirection: Sendable {
+@frozen public enum FBAccessibilityScrollDirection: Sendable {
   case up
   case down
   case left

@@ -52,7 +52,7 @@ public extension FBSimulatorHIDTransport {
 }
 
 /// Only the session's owned state can construct these release requests. No DOWN is representable.
-public enum FBSimulatorHIDOwnedRelease: Sendable {
+@frozen public enum FBSimulatorHIDOwnedRelease: Sendable {
   case touch(CGPoint)
   case pair(CGPoint, CGPoint)
   case key(UInt32)

@@ -61,7 +61,7 @@ public enum FBSimulatorHIDCleanupOutcome: String, Sendable {
   case uncertain
 }
 
-public enum FBSimulatorHIDInterruption: Equatable, Sendable {
+@frozen public enum FBSimulatorHIDInterruption: Equatable, Sendable {
   case cancelled
   case staleContext
   case observationUnavailable(String)
@@ -129,9 +129,6 @@ public struct FBSimulatorHIDExecutionEvidence: Sendable {
   public let startedUptime: Double
   public let finishedUptime: Double
 }
-
-// All payloads are immutable Sendable value types. No transport handle is stored in an event.
-extension FBSimulatorHIDEvent: Sendable {}
 
 /// Diagnostic transport milestones. A guest barrier reply is not a UIKit acknowledgement.
 public struct FBSimulatorHIDSendEvidence: Codable, Equatable, Sendable {
