@@ -35,7 +35,8 @@ enum AgentModePublicErrorProjection {
         case .ownershipRejected: return "busy"
         case .acquisitionFailed: return "observationFailed"
         case .targetRejected: return "targetCovered"
-        case .pressFailed, .sliderFailed, .inputFailed: return "inputIncomplete"
+        case .sliderFailed: return sliderSentNothing(native) ? "sliderUnavailable" : "inputIncomplete"
+        case .pressFailed, .inputFailed: return "inputIncomplete"
         case .cleanupUncertain: return "cleanupUncertain"
         case .responseTooLarge: return "responseTooLarge"
         case .setupFailed: return "displayChanged"
@@ -43,6 +44,13 @@ enum AgentModePublicErrorProjection {
         case .waitCancelled: return "waitCancelled"
         case nil: return "nativeActionFailed"
         }
+    }
+
+    /// A slider change refused before its touch went down: no event, nothing to release. The
+    /// endpoint route's own failures report "failed" and may have sent accessibility actions.
+    private static func sliderSentNothing(_ native: SelectedHIDResponse) -> Bool {
+        native.ax?.failure == .sliderFailed && native.outcome == "failedBeforeInput"
+            && native.enqueuedEventCount == 0 && native.cleanup == "notNeeded" && native.quarantine == nil
     }
 
     static func quarantine(_ source: SelectedHIDQuarantine?) -> SelectedHIDQuarantine? {
@@ -95,9 +103,16 @@ enum AgentModePublicErrorProjection {
     }
 
     private static func sliderReason(_ source: String?, delivery: String) -> String? {
-        source.map { _ in delivery == "uncertain"
-            ? "Slider input delivery is uncertain. Inspect the scalar receipt and complete input recovery before more input."
-            : "The slider operation returned a diagnostic. Inspect the scalar receipt before more input." }
+        source.map { reason in
+            if delivery == "uncertain" {
+                return "Slider input delivery is uncertain. Inspect the scalar receipt and complete input recovery before more input."
+            }
+            // AXe's own fixed text for a control with no settable value; any other reason stays private.
+            if reason == SliderFrameDragOperation.noReadableValue { return reason + "." }
+            return delivery == "notStarted"
+                ? "The slider change was refused before any touch. Check the slider in a current capture."
+                : "The slider operation returned a diagnostic. Inspect the scalar receipt before more input."
+        }
     }
 
     private static func message(code: String, native: SelectedHIDResponse?) -> String {
@@ -112,6 +127,11 @@ enum AgentModePublicErrorProjection {
                 return "AXe could not read the app's accessibility tree, so nothing was sent. The app may still be launching or busy: run describe-ui again and act from that capture."
             case .targetRejected:
                 return "Another control is at the tap point (yours is covered or has moved), so nothing was sent. Check the capture in this reply, then scroll it into view, close what covers it, or choose it again."
+            case .sliderFailed where native.map(sliderSentNothing) == true:
+                if native?.ax?.sliderValue?.reason == SliderFrameDragOperation.noReadableValue {
+                    return "This control gives no value AXe can read as a number or a percentage (a page control reads \"Page 1 of 2\"), so slider cannot set it and nothing was sent. Do not retry slider on it: use the gesture it takes, such as a swipe on the area it pages."
+                }
+                return "AXe could not start the slider change, so nothing was sent. The slider may have moved, be covered or be disabled: check it in the capture in this reply, then act again."
             case .pressFailed, .sliderFailed, .inputFailed:
                 return "The input started but did not finish. Do not repeat it: read the screen to see what happened, and check the event count in the action receipt."
             case .cleanupUncertain:

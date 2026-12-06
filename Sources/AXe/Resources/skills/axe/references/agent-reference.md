@@ -138,6 +138,7 @@ Branch on `error.code`. A refusal that sent no input (`enqueuedEventCount` 0, no
 | `focusTypeNotStarted`, `batchNotStarted` | AXe could not prepare the command. Nothing was sent, and there are no receipts to read. | Act again from the capture in the reply, or run `describe-ui --agent`. |
 | `snapshotMissing`, `snapshotExpired` | The snapshot ID is no longer current. | Use your latest capture, or run `describe-ui --agent`. |
 | `inputIncomplete` | Input started but did not finish. | Do not repeat it. Read the screen and check `enqueuedEventCount`. |
+| `sliderUnavailable` | A slider change was refused before any touch. The message and `action.sliderValue.reason` say why when AXe knows: a control that is a slider in name only, such as the Home screen's page control (value "Page 1 of 2"), gives no value to set. Nothing was sent. | For a page control, swipe the area it pages. Otherwise check the slider in the capture and act again. |
 | `cleanupUncertain` | AXe could not confirm the touch or key was released. | Send no input until you have followed the quarantine recovery steps. |
 | `responseTooLarge` | The reply was too large; input may have been sent. | Read the screen; do not repeat the input. |
 | `notBooted`, `targetNotFound` | The simulator is shut down, or no simulator has the UDID. | Boot it or fix the UDID. A physical device takes its hardware UDID from `axe list-devices`. |
@@ -519,7 +520,7 @@ axe slider --agent --udid <UDID> --snapshot-id <UUID> --ref <REF> --endpoint min
 ```
 
 - Use a current `sliderEndpoint` row. Only visible, enabled native Sliders with a positive finite frame and a unique exact ID or label get one.
-- The row does not prove native domain or adjustment support; the request checks both before acting.
+- The row does not prove native domain or adjustment support; the request checks both before acting. The Home screen's page control is a Slider too, so it gets a row and refuses with `sliderUnavailable`.
 - Before the first adjustment the native worker checks the cached screen, current app/display context, slider identity, label, frame, value and readiness. Each fresh full tree checks slider identity and inherited visibility by the same snapshot rules as target rows. Every read and adjustment rechecks the owned native slider.
 - Only an adjustment returned by this operation may change the original cached value; the next action still checks its expected current value and the original numeric domain.
 - No fallback to a coordinate drag for a native slider. A Slider with no native range (value "80%", range 0 to 0) is dragged along its frame instead and answers with `action.sliderValue`: [sliders without a native range](slider-reference.md#sliders-without-a-native-range).

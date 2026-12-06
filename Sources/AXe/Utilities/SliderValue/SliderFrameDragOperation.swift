@@ -57,6 +57,10 @@ final class SliderFrameDragOperation {
         self.target = target; self.admission = admission; self.transportOwner = transportOwner
     }
 
+    /// The refusal of a control that is a slider in name only, such as the Home screen's page
+    /// control, whose value reads "Page 1 of 2". Fixed text, so the agent reply may carry it.
+    nonisolated static let noReadableValue = "The slider gives no value AXe can read as a percentage or a number from 0 to 1, so it cannot be set to one"
+
     /// Whether the native route's refusal is the one this route exists for: the element is there and
     /// gives no numeric value range. Nothing was sent.
     static func handles(_ execution: SelectedSliderValueExecution) -> Bool {
@@ -277,7 +281,7 @@ final class SliderFrameDragOperation {
         }
         let first = try await read(allowingValueChange: false)
         guard let current = first.fraction else {
-            throw SliderValueFailure.rejected("The slider gives no value AXe can read as a percentage or a number from 0 to 1, so it cannot be set to one")
+            throw SliderValueFailure.rejected(Self.noReadableValue)
         }
         frame = first.frame
         initialFraction = current

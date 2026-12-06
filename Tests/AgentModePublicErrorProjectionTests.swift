@@ -68,7 +68,7 @@ struct AgentModePublicErrorProjectionTests {
 
     @Test("Each typed native failure has its own public code and fixed message", arguments: [
         (SelectedAXFailure.ownershipRejected, "busy"), (.acquisitionFailed, "observationFailed"),
-        (.targetRejected, "targetCovered"), (.pressFailed, "inputIncomplete"), (.sliderFailed, "inputIncomplete"),
+        (.targetRejected, "targetCovered"), (.pressFailed, "inputIncomplete"), (.sliderFailed, "sliderUnavailable"),
         (.inputFailed, "inputIncomplete"), (.cleanupUncertain, "cleanupUncertain"),
         (.responseTooLarge, "responseTooLarge"), (.setupFailed, "displayChanged"),
         (.waitTimedOut, "waitTimedOut"), (.waitCancelled, "waitCancelled"),
@@ -92,6 +92,44 @@ struct AgentModePublicErrorProjectionTests {
             response(failure: .targetRejected, cleanup: "uncertain")).code == "cleanupUncertain")
         #expect(AgentModePublicErrorProjection.nativeFailure(
             response(failure: .inputFailed, count: 2, quarantined: true)).code == "cleanupUncertain")
+    }
+
+    /// The Home screen's page control is a slider whose value reads "Page 1 of 2". Its refusal
+    /// said "The input started but did not finish" beside a receipt of no events.
+    @Test("A slider change refused before its touch says nothing was sent, and why when AXe knows")
+    func sliderRefusedBeforeInput() throws {
+        let plain = AgentModePublicErrorProjection.nativeFailure(response(failure: .sliderFailed))
+        #expect(plain.code == "sliderUnavailable" && plain.message.contains("nothing was sent")
+            && !plain.message.contains("started"))
+        func value(_ reason: String, delivery: String = "notStarted") -> SelectedSliderValueResult {
+            SelectedSliderValueResult(phase: "frameDrag", outcome: "failed", reason: reason, delivery: delivery,
+                requestedPercent: 0, initialValue: nil, finalValue: nil, nativeTarget: 0, domainMinimum: 0,
+                domainMaximum: 100, tolerance: nil, moves: 0, pickupReadPhases: 0, elapsedSeconds: 0.1,
+                nativeReadDiagnostic: nil)
+        }
+        var pageControl = response(failure: .sliderFailed)
+        pageControl.ax?.sliderValue = value(SliderFrameDragOperation.noReadableValue)
+        let named = AgentModePublicErrorProjection.nativeFailure(pageControl)
+        #expect(named.code == "sliderUnavailable" && named.message.contains("no value AXe can read")
+            && named.message.contains("nothing was sent") && named.message.utf8.count < 256)
+        // The receipt carries AXe's own sentence for that cause and no other text.
+        func publicReason(_ source: SelectedSliderValueResult) -> String? {
+            AgentModePublicErrorProjection.action(AgentModeActionReceipt(kind: .sliderEndpoint,
+                outcome: "failedBeforeInput", enqueuedEventCount: 0, cleanup: "notNeeded", replayed: false,
+                quarantine: nil, sliderValue: source))?.sliderValue?.reason
+        }
+        #expect(publicReason(value(SliderFrameDragOperation.noReadableValue)) == SliderFrameDragOperation.noReadableValue + ".")
+        let scrubbed = try #require(publicReason(value(diagnostic)))
+        #expect(!scrubbed.contains("private-tree-label") && scrubbed.contains("before any touch"))
+        #expect(try #require(publicReason(value(diagnostic, delivery: "sent"))).contains("returned a diagnostic"))
+        // Events were sent, or the endpoint route (accessibility actions, no events) failed.
+        #expect(AgentModePublicErrorProjection.nativeFailure(response(failure: .sliderFailed, count: 2)).code == "inputIncomplete")
+        var ax = SelectedAXResult(kind: .sliderEndpoint)
+        ax.failure = .sliderFailed
+        let endpoint = SelectedHIDResponse(version: SelectedHIDRequest.version, requestID: UUID(), brokerID: UUID(),
+            outcome: "failed", token: nil, enqueuedEventCount: 0, cleanup: "notNeeded", error: diagnostic,
+            context: nil, ax: ax)
+        #expect(AgentModePublicErrorProjection.nativeFailure(endpoint).code == "inputIncomplete")
     }
 
     /// Xcode 26 has no DTUHID touch service (#101): say so, not that the display changed.
