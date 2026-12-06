@@ -2,7 +2,7 @@
 import CoreMedia
 import CoreVideo
 @preconcurrency import FBControlCore
-import FBSimulatorControl
+@preconcurrency import FBSimulatorControl
 import Foundation
 import IOSurface
 import VideoToolbox

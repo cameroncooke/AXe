@@ -178,7 +178,7 @@ enum MirrorSimulatorControl {
         process.standardError = FileHandle.nullDevice
         return await withCheckedContinuation { continuation in
             let once = Run()
-            func finish(_ answered: Bool) {
+            @Sendable func finish(_ answered: Bool) {
                 var first = false
                 once.set { if !$0.expired { $0.expired = true; first = true } }
                 if first { continuation.resume(returning: answered) }

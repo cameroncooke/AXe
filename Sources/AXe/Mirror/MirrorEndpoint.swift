@@ -69,11 +69,11 @@ final class MirrorEndpoint: @unchecked Sendable {
     /// is bound again while the host runs; the notes then differ, so that the host reports its ID
     /// and that it is ready once only.
     private func listen(first: Bool, attempt: Int = 1) async {
-        lock.lock(); let secret = self.secret, relayOnly = relayOnlyNow, relayURLs = relays; lock.unlock()
+        let (secret, relayOnly, relayURLs) = lock.withLock { (self.secret, relayOnlyNow, relays) }
         do {
             let preset: Preset = relayOnly ? MirrorRelayOnlyPreset(relayURLs: relayURLs) : relayURLs.isEmpty ? presetN0() : MirrorOwnRelayPreset(relayURLs: relayURLs)
             let endpoint = try await Endpoint.bind(options: EndpointOptions(preset: preset, secretKey: secret, alpns: MirrorLink.alpns))
-            lock.lock(); self.endpoint = endpoint; rebinding = false; lock.unlock()
+            lock.withLock { self.endpoint = endpoint; rebinding = false }
             if first { onNote?("iroh endpoint \(endpoint.id().description)") }
             // Until a relay answers, no viewer can find this Mac. That is said, not waited out in silence.
             if await MirrorTimeout.finishes(within: Self.onlineWithin, { await endpoint.online() }) == nil {
@@ -98,10 +98,10 @@ final class MirrorEndpoint: @unchecked Sendable {
             }
             // The endpoint takes no more connections. That is expected when the host closed it,
             // to stop or to bind again; otherwise it is a failure nobody would hear of.
-            lock.lock(); let unexpected = self.endpoint === endpoint && !closing; lock.unlock()
+            let unexpected = lock.withLock { self.endpoint === endpoint && !closing }
             if unexpected { onFailed?("The host stopped listening for viewers: its endpoint closed.") }
         } catch {
-            lock.lock(); rebinding = false; let closing = self.closing; lock.unlock()
+            let closing = lock.withLock { () -> Bool in rebinding = false; return self.closing }
             onNote?("iroh failed: \(error)")
             guard !closing else { return }
             if !first, attempt < Self.bindAttempts {
@@ -176,9 +176,9 @@ final class MirrorEndpoint: @unchecked Sendable {
     /// not disturbed. Empty means iroh's public relays.
     func useRelays(_ urls: [String]) async {
         func map(_ urls: [String]) -> RelayMap? { urls.isEmpty ? RelayMode.defaultMode().relayMap() : try? RelayMap.fromUrls(urls: urls) }
-        lock.lock(); let endpoint = self.endpoint, old = relays; lock.unlock()
+        let (endpoint, old) = lock.withLock { (self.endpoint, relays) }
         guard let endpoint, let wanted = map(urls), let had = map(old) else { onNote?("bad relay address in \(urls)"); return }
-        lock.lock(); relays = urls; lock.unlock()
+        lock.withLock { relays = urls }
         for url in wanted.urls() where (try? had.contains(url: url)) != true {
             guard let config = try? wanted.get(url: url) else { continue }
             do { try await endpoint.insertRelay(config: config) } catch { onNote?("could not add relay \(url): \(error)") }

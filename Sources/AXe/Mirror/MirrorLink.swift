@@ -41,8 +41,8 @@ enum MirrorRelayChoice {
 }
 
 final class MirrorHomeRelayWatcher: HomeRelayCallback {
-    let changed: ([String]) -> Void
-    init(changed: @escaping ([String]) -> Void) { self.changed = changed }
+    let changed: @Sendable ([String]) -> Void
+    init(changed: @escaping @Sendable ([String]) -> Void) { self.changed = changed }
     func onChange(relayUrls: [String]) async throws { changed(relayUrls) }
 }
 
@@ -60,10 +60,10 @@ final class MirrorLastValue: @unchecked Sendable {
 }
 
 final class MirrorPathLogger: PathEventCallback {
-    let log: (String) -> Void
-    let selected: (Bool) -> Void    // whether the path now in use is a relay
-    let direct: (String) -> Void    // the remote address of a direct path that is now in use
-    init(log: @escaping (String) -> Void, selected: @escaping (Bool) -> Void, direct: @escaping (String) -> Void = { _ in }) {
+    let log: @Sendable (String) -> Void
+    let selected: @Sendable (Bool) -> Void    // whether the path now in use is a relay
+    let direct: @Sendable (String) -> Void    // the remote address of a direct path that is now in use
+    init(log: @escaping @Sendable (String) -> Void, selected: @escaping @Sendable (Bool) -> Void, direct: @escaping @Sendable (String) -> Void = { _ in }) {
         self.log = log; self.selected = selected; self.direct = direct
     }
     func onEvent(event: PathEvent) async throws {
@@ -189,23 +189,23 @@ final class MirrorLink: @unchecked Sendable {
         let controlSend = controlStream.send(), controlReceive = controlStream.recv()
         try? await controlSend.setPriority(p: 1)    // pongs must not wait behind video
         let (controlData, controlInput) = AsyncStream<Data>.makeStream()
-        lock.lock()
-        let previous = self.connection
-        control?.finish()
-        video?.finish()
-        self.connection = connection
-        let now = ProcessInfo.processInfo.systemUptime
-        connectedAt = MirrorDemo.turnStart(viewer: viewer, previousViewer: connectedViewer, previousStart: connectedAt, lastHeard: lastHeard, now: now)
-        connectedViewer = viewer
-        lastHeard = now
-        control = controlInput
-        controlNumber += 1
-        let number = controlNumber
-        controlQueued = 0
-        video = nil
-        videoSend = nil
-        backlog = 0
-        lock.unlock()
+        let (previous, number) = lock.withLock { () -> (Connection?, Int) in
+            let previous = self.connection
+            control?.finish()
+            video?.finish()
+            self.connection = connection
+            let now = ProcessInfo.processInfo.systemUptime
+            connectedAt = MirrorDemo.turnStart(viewer: viewer, previousViewer: connectedViewer, previousStart: connectedAt, lastHeard: lastHeard, now: now)
+            connectedViewer = viewer
+            lastHeard = now
+            control = controlInput
+            controlNumber += 1
+            controlQueued = 0
+            video = nil
+            videoSend = nil
+            backlog = 0
+            return (previous, controlNumber)
+        }
         try? previous?.close(errorCode: 0, reason: Data())
         watch = connection.watchPathEvents(callback: MirrorPathLogger(log: { [weak self] text in self?.onNote?(text) }, selected: { [weak self] relay in
             self?.queue.async { if self?.isCurrent(connection) == true { self?.onPathSelected?(relay) } }
@@ -215,9 +215,7 @@ final class MirrorLink: @unchecked Sendable {
         Task {
             for await data in controlData {
                 do { try await controlSend.writeAll(buf: data) } catch { break }
-                self.lock.lock()
-                if number == self.controlNumber { self.controlQueued = max(0, self.controlQueued - data.count) }
-                self.lock.unlock()
+                self.lock.withLock { if number == self.controlNumber { self.controlQueued = max(0, self.controlQueued - data.count) } }
             }
         }
         // The client's per-frame reports arrive as datagrams: a report stuck behind a lost one on a
@@ -306,19 +304,18 @@ final class MirrorLink: @unchecked Sendable {
             try? await old?.reset(errorCode: 1)
             do {
                 let stream = try await connection.openUni()
-                self.lock.lock()
-                let current = number == self.videoNumber
-                if current { self.videoSend = stream }
-                self.lock.unlock()
+                let current = self.lock.withLock { () -> Bool in
+                    let current = number == self.videoNumber
+                    if current { self.videoSend = stream }
+                    return current
+                }
                 guard current else { try? await stream.reset(errorCode: 1); return }
                 var head = Data()
                 head.put(number)
                 try await stream.writeAll(buf: head)
                 for await chunk in data {
                     try await stream.writeAll(buf: chunk)
-                    self.lock.lock()
-                    if number == self.videoNumber { self.backlog -= 1 }
-                    self.lock.unlock()
+                    self.lock.withLock { if number == self.videoNumber { self.backlog -= 1 } }
                 }
             } catch {}
         }

@@ -29,7 +29,11 @@ enum MirrorTouchLimits {
 /// Moves are replayed a short, steady time after they happened, at the spacing they had on the
 /// viewer, so that network jitter does not change how fast a finger appears to move. See
 /// `adaptiveDelay()` for how long that time is and `replay()` for how late and lost touches are handled.
-final class MirrorInput {
+///
+/// The session hands it from the task that opens it to its own queue, and touches reach it from
+/// the network: what those share is read and written under `lock`, and the rest belongs to the
+/// command task. The compiler cannot check that, so it is declared, not proved.
+final class MirrorInput: @unchecked Sendable {
     private enum Command { case discrete(MirrorTouch), tick, lift, retarget(FBSimulatorHID, width: Double, height: Double) }
     // Changed only by `retarget`, on the command task; read under `lock` elsewhere.
     private var hid: FBSimulatorHID
@@ -95,10 +99,7 @@ final class MirrorInput {
             var arrivals = wakes.makeAsyncIterator()
             while true {
                 // With no touch in hand, wait for one to arrive.
-                lock.lock()
-                let idle = !active && waiting.isEmpty && newestMove == nil
-                let over = closed
-                lock.unlock()
+                let (idle, over) = lock.withLock { (!active && waiting.isEmpty && newestMove == nil, closed) }
                 if over { return }
                 if idle {
                     guard await arrivals.next() != nil else { return }     // closed
@@ -265,19 +266,17 @@ final class MirrorInput {
             let points = held.contacts >= 2 ? [CGPoint(x: held.x1, y: held.y1), CGPoint(x: held.x2, y: held.y2)] : [CGPoint(x: held.x1, y: held.y1)]
             await injectUp(MirrorTouch(kind: 2, gesture: held.gesture, sequence: held.sequence, points: points, time: mirrorNow()))
         case .discrete(let message):
-            lock.lock()
             // An up carries the final position, so an older move still waiting is no longer wanted.
-            if let pending = newestMove, pending.gesture == message.gesture || message.isDown { newestMove = nil }
-            lock.unlock()
+            lock.withLock { if let pending = newestMove, pending.gesture == message.gesture || message.isDown { newestMove = nil } }
             active = message.isDown
             if message.isDown { await injectDown(message) } else { await injectUp(message) }
         case .tick where delay > 0:
             await replay()
         case .tick:
-            lock.lock()
-            let move = newestMove
-            newestMove = nil
-            lock.unlock()
+            let move = lock.withLock { () -> MirrorTouch? in
+                defer { newestMove = nil }
+                return newestMove
+            }
             guard active, let move else { return }
             // Never closer together than one interval: a move that follows the last one too soon is
             // dropped by the simulator. A late tick therefore delays the next move; it does not squeeze it.
@@ -335,9 +334,7 @@ final class MirrorInput {
         // put each position a millisecond or three off its time, and the simulator read that as the
         // finger changing speed by up to a tenth from step to step (experiment L).
         let time = max(mirrorNow(), lastMove + interval)
-        lock.lock()
-        let pending = waiting.sorted { $0.touchTime < $1.touchTime }
-        lock.unlock()
+        let pending = lock.withLock { waiting.sorted { $0.touchTime < $1.touchTime } }
         if !active {
             guard let first = pending.first else { return }
             currentDelay = adaptiveDelay()
@@ -346,7 +343,7 @@ final class MirrorInput {
             if first.kind == 1 {
                 // A fresh touch-down goes in the moment it arrives: the delay exists to keep moves
                 // evenly spaced, and a finger landing has no spacing to keep.
-                lock.lock(); waiting.removeAll { $0.gesture == first.gesture && $0.kind == 1 }; lock.unlock()
+                lock.withLock { waiting.removeAll { $0.gesture == first.gesture && $0.kind == 1 } }
                 replaying = first.gesture
                 active = true
                 gestureBegan = time
@@ -359,24 +356,20 @@ final class MirrorInput {
         var playhead = time - currentDelay - startShift - stall
         if active, let up = pending.first(where: { !$0.isDown && $0.gesture == replaying }) {
             // A plain tap: no moves arrived and the finger lifted where it landed. Lift at once too.
-            lock.lock()
-            let moved = samples.contains { $0.gesture == replaying && $0.kind == 4 }
-            lock.unlock()
+            let moved = lock.withLock { samples.contains { $0.gesture == replaying && $0.kind == 4 } }
             if !moved, abs(up.x1 - lastPlayed.x) < 0.012, abs(up.y1 - lastPlayed.y) < 0.012 {
                 while mirrorNow() < lastMove + interval {}
                 await injectUp(up)
                 active = false
-                lock.lock()
-                waiting.removeAll { $0.gesture == up.gesture && !$0.isDown }
-                samples.removeAll { $0.gesture <= up.gesture }
-                lock.unlock()
+                lock.withLock {
+                    waiting.removeAll { $0.gesture == up.gesture && !$0.isDown }
+                    samples.removeAll { $0.gesture <= up.gesture }
+                }
                 return
             }
         }
         if active {
-            lock.lock()
-            let newest = samples.filter { $0.gesture >= replaying }.max { $0.touchTime < $1.touchTime }
-            lock.unlock()
+            let newest = lock.withLock { samples.filter { $0.gesture >= replaying }.max { $0.touchTime < $1.touchTime } }
             let endKnown = pending.contains { $0.gesture >= replaying }
             // A single finger may run a little ahead of its newest position (see below), so the clock
             // waits only for what that does not cover.
@@ -395,7 +388,7 @@ final class MirrorInput {
         }
         let due = pending.filter { $0.touchTime <= playhead }
         if !due.isEmpty {
-            lock.lock(); waiting.removeAll { $0.touchTime <= playhead }; lock.unlock()
+            lock.withLock { waiting.removeAll { $0.touchTime <= playhead } }
         }
         var lifted = false
         for message in due {
@@ -418,15 +411,11 @@ final class MirrorInput {
                 }
                 active = false
                 lifted = true
-                lock.lock()
-                samples.removeAll { $0.gesture <= message.gesture }
-                lock.unlock()
+                lock.withLock { samples.removeAll { $0.gesture <= message.gesture } }
             }
         }
         guard active, !lifted else { return }
-        lock.lock()
-        let track = samples.filter { $0.gesture == replaying }
-        lock.unlock()
+        let track = lock.withLock { samples.filter { $0.gesture == replaying } }
         guard let before = track.last(where: { $0.touchTime <= playhead }) else { return }
         var x1 = before.x1, y1 = before.y1, x2 = before.x2, y2 = before.y2
         ranAhead = false
