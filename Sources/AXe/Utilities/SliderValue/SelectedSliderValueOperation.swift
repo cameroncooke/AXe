@@ -117,6 +117,7 @@ final class SelectedSliderValueOperation {
     private var domain: FBSimulatorSliderDomain?
     private var tolerance: Double?
     private(set) var requiresExternalRecovery = false
+    private var cleanupDetail: String?
 
     init(simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation,
          live: FBSimulatorHIDNativeFreshnessProvider,
@@ -143,7 +144,11 @@ final class SelectedSliderValueOperation {
         // An unstructured task can release owned input even if the action was cancelled.
         let finished = await PhaseTimer.measure("slider.cleanup") { await Task { @MainActor in await self.cleanup() }.value }
         if finished.cleanup == "uncertain" {
-            failure = "Slider value cleanup is uncertain. Do not repeat input."
+            // The record this becomes is all that says why input is blocked: keep what could not be
+            // confirmed about the release, and what had stopped the operation before it.
+            failure = ["Slider value cleanup is uncertain. Do not repeat input.",
+                       cleanupDetail.map { "Release: \($0)." },
+                       failure.map { "The operation had stopped with: \($0)" }].compactMap { $0 }.joined(separator: " ")
         }
         let accepted = failure == nil && finished.cleanup != "uncertain"
         let delivery: String
@@ -714,13 +719,28 @@ final class SelectedSliderValueOperation {
         guard !requiresExternalRecovery else { return ("uncertain", await session?.status().enqueuedEventCount ?? 0) }
         let childClean = await pickupHelper?.close() ?? true
         var cleanup = "notNeeded"
+        var detail: [String] = childClean ? [] : ["the pickup read did not close"]
         if let session {
             do { cleanup = try await session.close().cleanup.rawValue }
-            catch { cleanup = "uncertain" }
+            catch { cleanup = "uncertain"; detail.append("closing the input session failed: \(error)") }
+            if cleanup == "uncertain", let evidence = await session.cleanupEvidence() {
+                detail.append("trigger \(evidence.trigger.prefix(500))")
+                detail.append("context \(evidence.contextValidation)")
+                if evidence.timedOut { detail.append("the release ran out of time") }
+                if let error = evidence.identityReadError { detail.append("identity read: \(error)") }
+                if let error = evidence.contextValidationError { detail.append("context: \(error)") }
+                if let error = evidence.errorDescription { detail.append("error: \(error)") }
+                if let finished = evidence.finishedUptime {
+                    detail.append(String(format: "after %.0f ms", (finished - evidence.startedUptime) * 1000))
+                }
+            }
         }
         if let backend { await backend.finish(operationID: operationID) }
         await live.closeAndWait()
-        if !childClean || cleanup == "uncertain" { requiresExternalRecovery = true; cleanup = "uncertain" }
+        if !childClean || cleanup == "uncertain" {
+            requiresExternalRecovery = true; cleanup = "uncertain"
+            cleanupDetail = detail.isEmpty ? nil : detail.joined(separator: "; ")
+        }
         return (cleanup, await session?.status().enqueuedEventCount ?? 0)
     }
 }
