@@ -108,6 +108,10 @@ struct OrdinaryBatchSessionTests {
             var pair: [Int32] = [0, 0]
             precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
             client = pair[0]; server = pair[1]
+            // As the real sockets are: a write to an end that has hung up fails, and does not end
+            // the process with SIGPIPE. Without this the test run died whenever the owner closed
+            // before the client wrote (CI, 6 Dec).
+            HIDBroker.configureNoSignalPipe(client); HIDBroker.configureNoSignalPipe(server)
             let server = server
             Thread.detachNewThread { [self] in
                 defer { Darwin.close(server); finished.signal() }
@@ -191,8 +195,12 @@ struct OrdinaryBatchSessionTests {
         #expect(owner.messages.map(\.kind) == [.end])
     }
 
-    @Test @MainActor func anOwnerThatGoesAwayIsReportedAsLostContact() async throws {
+    /// The owner may hang up before the client's first write or after it: the write fails in one
+    /// order and the read in the other, and both are lost contact.
+    @Test(arguments: [true, false]) @MainActor
+    func anOwnerThatGoesAwayIsReportedAsLostContact(beforeTheClientWrites: Bool) async throws {
         let owner = Owner(replies: [])
+        if beforeTheClientWrites { _ = owner.messages }     // waits until the owner has closed its end
         let batch = RemoteOrdinaryBatch(descriptor: owner.client)
         do {
             try await batch.run { try await batch.submitOrdinaryBatchPart(.delay(0.1)) }
