@@ -144,10 +144,13 @@ final class AgentModePathAdmissionGuard: FBSimulatorHIDInputAdmissionGuard {
             // A web page in the app draws in its own WebKit process; the swipe scrolls the page.
             return try await webPageHit(at: start, observation: observation)
         }
+        // A swipe's hit names what is under the finger, and the tree decides whether that is
+        // inside the area. Its frame need not hold the point: a Home screen icon answers for the
+        // gap beside it, 4 points outside its frame (iOS 27.3). A drag or pinch acts on the hit.
         guard result.outcome == .ready, let snapshot = result.snapshot, snapshot.roots.count == 1,
               let hit = snapshot.roots.first, hit.pid == admission.expectedPID,
               hit.type?.isEmpty == false, hit.hidden != true, hit.enabled != false,
-              let frame = hit.frame, frame.isUsableAgentFrame, frame.contains(start) else {
+              let frame = hit.frame, frame.isUsableAgentFrame, kind == .swipe || frame.contains(start) else {
             throw AgentModeFailure("\(kind.rawValue)PointReadFailed", "AXe could not confirm the control at the \(kind.rawValue) start, so nothing was sent. \(AgentModeFailure.actFromCapture)")
         }
         try checkDeadline()
@@ -167,8 +170,18 @@ final class AgentModePathAdmissionGuard: FBSimulatorHIDInputAdmissionGuard {
         } catch let failure as AgentModeFailure {
             throw failure
         } catch {
-            throw AgentModeFailure("\(kind.rawValue)PointReadFailed", "AXe could not confirm the control at the \(kind.rawValue) start, so nothing was sent. \(AgentModeFailure.actFromCapture)")
+            throw await unreadableStart(at: start, observation: observation)
         }
+    }
+
+    /// Why a swipe start gave neither the app's own element nor a web page: another process
+    /// draws there (a Home screen widget, a keyboard), or the app did not answer for the point.
+    private func unreadableStart(at start: CGPoint, observation: FBSimulatorHIDSessionObservation) async -> AgentModeFailure {
+        let owner = try? await PhaseTimer.measure("native.pathGuard.startOwner") {
+            try await FBSimulatorAXSnapshot.pointElements(at: [start], for: simulator, expectedPID: admission.expectedPID,
+                observation: observation, freshnessProvider: feed, timeoutSeconds: 2).first?.pid
+        }
+        return AgentModePathIdentityPolicy.unreadableStart(ownerPID: owner, expectedPID: admission.expectedPID)
     }
 
     private func validateRelationship(hit: FBSimulatorAXNode?, start: CGPoint, tree: AgentModeSnapshot,
@@ -206,8 +219,15 @@ final class AgentModePathAdmissionGuard: FBSimulatorHIDInputAdmissionGuard {
                 logicalSize: CGSize(width: admission.context.logicalWidth, height: admission.context.logicalHeight)) {
             return
         }
-        let chain = try AgentModePathIdentityPolicy.ancestorChain(hit: hit, area: target,
-            roots: roots, snapshot: tree, usingNativeIdentity: nativeTarget.nativeIdentity != nil, gesture: kind.rawValue)
+        let chain: [Int]
+        do {
+            chain = try AgentModePathIdentityPolicy.ancestorChain(hit: hit, area: target,
+                roots: roots, snapshot: tree, usingNativeIdentity: nativeTarget.nativeIdentity != nil, gesture: kind.rawValue)
+        } catch let failure as AgentModeFailure where kind == .swipe && failure.code == "pathIdentityChanged" {
+            guard let container = AgentModePathIdentityPolicy.containerChain(hit: hit, start: start, roots: roots),
+                  container.allSatisfy({ tree.nodes.indices.contains($0) }) else { throw failure }
+            chain = container
+        }
         guard let targetIndex = chain.firstIndex(where: { sameSignature(tree.nodes[$0], target) }) else {
             throw AgentModeFailure("\(kind.rawValue)TargetMismatch", "The \(kind.rawValue) start is outside the selected area now, so nothing was sent. \(AgentModeFailure.actFromCapture)")
         }
@@ -336,6 +356,38 @@ enum AgentModePathIdentityPolicy {
             throw AgentModeFailure("pathIdentityChanged", "AXe could not confirm that the \(gesture)'s start point is inside the area you chose, so nothing was sent. Act again with the area's ref from a current capture. Use coordinates only if a fresh screenshot shows the start point is on that area, and pass the capture's snapshot ID.")
         }
         return chain
+    }
+
+    /// A hit the tree does not list as it is, found by its children. Between Home screen icons
+    /// the point read answers with the page's icon container as an unnamed full-screen Group,
+    /// where the tree has that page as a Button of no size (iOS 27.3). The hit stands for the
+    /// one node in the tree that has the same children in the same order, at least one of them
+    /// named; its chain then goes through the same checks as a listed hit's.
+    static func containerChain(hit: FBSimulatorAXNode, start: CGPoint, roots: [FBSimulatorAXNode]) -> [Int]? {
+        func named(_ node: FBSimulatorAXNode) -> Bool {
+            node.identifier?.isEmpty == false || node.label?.isEmpty == false
+        }
+        guard !named(hit), hit.frame?.contains(start) == true, hit.children.contains(where: named) else { return nil }
+        var offset = 0
+        var matches: [[Int]] = []
+        func walk(_ node: FBSimulatorAXNode, parents: [Int]) {
+            let chain = parents + [offset]
+            offset += 1
+            if node.pid == hit.pid, node.children.count == hit.children.count,
+               zip(node.children, hit.children).allSatisfy({ sameSignature($0, $1, usingNativeIdentity: false) }) {
+                matches.append(chain)
+            }
+            for child in node.children { walk(child, parents: chain) }
+        }
+        for root in roots { walk(root, parents: []) }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    static func unreadableStart(ownerPID: Int32?, expectedPID: Int32) -> AgentModeFailure {
+        if let ownerPID, ownerPID > 0, ownerPID != expectedPID {
+            return AgentModeFailure("swipeStartForeign", "Another process draws the content at the swipe start (a widget or a keyboard, for example), and AXe cannot check a start there, so nothing was sent. Swipe an area that starts on the app's own content, or use coordinates with this capture's snapshot ID if a fresh screenshot shows the start is where you want it.")
+        }
+        return AgentModeFailure("swipePointNotReady", "The app did not answer for the swipe start, so nothing was sent. The screen may still be settling: run describe-ui --agent and act again from that capture.")
     }
 
     static func uniqueIndex(matching node: FBSimulatorAXNode, in snapshot: AgentModeSnapshot,

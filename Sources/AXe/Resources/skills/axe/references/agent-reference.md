@@ -144,7 +144,7 @@ Branch on `error.code`. A refusal that sent no input (`enqueuedEventCount` 0, no
 | `invalidExpectedPID` | `--expected-pid` was zero or negative. | Omit it, or pass the positive PID from a capture. |
 | `nativeActionFailed` | Any other, untyped native failure. | Check the action receipt; do not repeat input that reports sent events. |
 
-Gesture and path guards have their own typed codes (for example `swipeHitChanged`, `dragStartChanged`, `opaqueFrameTapRejected`). They also send no input and carry the current screen.
+Gesture and path guards have their own typed codes (for example `swipeHitChanged`, `dragStartChanged`, `opaqueFrameTapRejected`). They also send no input and carry the current screen. Two say why a swipe's start could not be checked: `swipeStartForeign` means another process draws the content there (a Home screen widget's scroll area, a keyboard), so swipe an area that starts on the app's own content, or use coordinates with the snapshot ID after a screenshot; `swipePointNotReady` means the app did not answer for the point, usually mid-animation, so capture again and retry.
 
 ## Agent mode workflow
 
