@@ -70,14 +70,33 @@ struct AnonymousNativeSnapshotTests {
         #expect(throws: AgentModeFailure.self) { _ = try snapshot.target(ref: "e2") }
     }
 
-    @Test("A present duplicated native ID does not gain typing through an object key")
-    func duplicatedFieldIDsKeepTheirRefusal() throws {
-        let snapshot = try make([
-            fixture(type: "TextField", id: "duplicate", label: "First", focused: true, key: 101),
-            fixture(type: "TextField", id: "duplicate", label: "Second", focused: true, key: 102)])
-        #expect(snapshot.elements.allSatisfy { !$0.actions.contains(.typeText) })
-        #expect(try snapshot.target(ref: "e2").nativeIdentity == nil)
+    @Test("A field that shares its ID with another field types through its own native object")
+    func sharedFieldIDsUseTheObject() throws {
+        // The notes fields of two Reminders rows: both "Notes text view", both labelled "Notes".
+        let fields = [
+            fixture(type: "TextField", id: "Notes text view", label: "Notes", key: 101),
+            fixture(type: "TextField", id: "Notes text view", label: "Notes", focused: true, key: 102)]
+        let snapshot = try make(fields)
+        #expect(try snapshot.target(ref: "e2").nativeIdentity?.objectID == 101)
+        #expect(try snapshot.target(ref: "e3").nativeIdentity?.objectID == 102)
+        _ = try snapshot.node(ref: "e2", requiredAction: .tap)
         #expect(throws: AgentModeFailure.self) { _ = try snapshot.node(ref: "e2", requiredAction: .typeText) }
+        let focused = try snapshot.node(ref: "e3", requiredAction: .typeText)
+        try SelectedKeyboardFocusPolicy.validate(focused, expectedPID: 1234, fieldTarget: try snapshot.target(ref: "e3"))
+        // Without complete object evidence there is nothing to tell the two apart by.
+        let incomplete = try make(fields, complete: false)
+        #expect(incomplete.elements.allSatisfy { !$0.actions.contains(.typeText) })
+    }
+
+    @Test("A field with a unique ID keeps its ID authority beside fields that share one")
+    func uniqueFieldIDKeepsSemanticAuthority() throws {
+        let snapshot = try make([
+            fixture(type: "TextField", id: "title", label: "Title", focused: true, key: 101),
+            fixture(type: "TextField", id: "shared", label: "Notes", key: 102),
+            fixture(type: "TextField", id: "shared", label: "Notes", key: 103)])
+        #expect(try snapshot.target(ref: "e2").semanticID == "title")
+        #expect(try snapshot.target(ref: "e2").nativeIdentity == nil)
+        _ = try snapshot.node(ref: "e2", requiredAction: .typeText)
     }
 
     @Test("Equal public fields cannot transfer an opaque reference to a replacement object")

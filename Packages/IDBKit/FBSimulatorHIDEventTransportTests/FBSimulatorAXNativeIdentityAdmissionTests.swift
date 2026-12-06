@@ -148,7 +148,15 @@ struct FBSimulatorAXNativeFocusedFieldTests {
     }
   }
 
-  @Test(arguments: ["key", "pid", "identifier", "type", "role", "focus", "missing-focus", "hidden",
+  @Test func aFieldWithAnIDIsStillReadByItsObject() throws {
+    var field = fixture()
+    field.AXUniqueId = "Notes text view"
+    var selection = FBAXFocusedNativeTextFieldSelection(identity: field.key)
+    #expect(try selection.include(identity: field.key))
+    try selection.validate(field.node(), expectedPID: 42, logicalSize: CGSize(width: 400, height: 800))
+  }
+
+  @Test(arguments: ["key", "pid", "type", "role", "focus", "missing-focus", "hidden",
     "missing-hidden", "disabled", "missing-enabled", "negative-width", "negative-height", "zero-width", "outside"])
   func currentFocusedFieldCannotRelaxOwnerIdentityStateOrDisplayBounds(change: String) throws {
     let original = fixture()
@@ -156,7 +164,6 @@ struct FBSimulatorAXNativeFocusedFieldTests {
     switch change {
     case "key": field.nativeIdentity = .init(pid: 42, objectID: 2)
     case "pid": field.pid = 99
-    case "identifier": field.AXUniqueId = "materialized"
     case "type": field.type = "Group"
     case "role": field.role = "TextField"
     case "focus": field.focused = false

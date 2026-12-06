@@ -35,6 +35,18 @@ extension AgentModeController {
             && response.quarantine == nil && response.cleanup != "uncertain"
     }
 
+    /// Focus and type stopped by an error that carries no agent code of its own. Before the focus
+    /// tap the reply says nothing was sent, and never points at receipts that do not exist.
+    nonisolated static func focusAndTypeStop(_ error: any Error, sentInput: Bool) -> AgentModeFailure {
+        let cancelled = error is CancellationError
+        if sentInput {
+            return AgentModeFailure(cancelled ? "focusTypeCancelled" : "focusTypeStopped",
+                "Focus and type \(cancelled ? "was cancelled" : "stopped") after its focus tap. Check the phase receipts and the field in a current capture before more input; do not repeat the command.")
+        }
+        return AgentModeFailure(cancelled ? "focusTypeCancelled" : "focusTypeNotStarted",
+            "\(cancelled ? "Focus and type was cancelled" : "AXe could not start focus and type") before the focus tap, so nothing was sent. \(AgentModeFailure.actFromCapture)")
+    }
+
     /// Explicit focus changes the field layout once. Each phase reuses ordinary native guards.
     /// The controller reservation spans both phases; common input leases remain per phase.
     private func performFocusAndTypeReserved(_ request: SelectedHIDRequest, retryDepth: Int = 0) async -> SelectedHIDResponse {
@@ -114,8 +126,8 @@ extension AgentModeController {
                 throw AgentModeFailure("focusTypeRefreshFailed", "Focus and typing completed without a usable replacement snapshot. Do not replay either phase.")
             }
         } catch {
-            failure = error as? AgentModeFailure
-                ?? AgentModeFailure("focusTypeStopped", "Focus and type stopped. Inspect both phase receipts before more input.")
+            failure = error as? AgentModeFailure ?? Self.focusAndTypeStop(error,
+                sentInput: progress.steps.contains { ($0.receipt?.enqueuedEventCount ?? 0) > 0 })
             // A stale caller must not erase another caller's newer table.
             let newerTable = failure?.code == "snapshotMissing" && record != nil
                 && request.agent?.snapshotID != record?.id
@@ -135,7 +147,9 @@ extension AgentModeController {
             batch: progress.receipt(stopped: failure != nil), cache: cache, context: last?.context,
             quarantine: quarantine, observation: prior?.observation,
             nextSteps: failure == nil ? [] : [
-                "Inspect both phase receipts. Completed input was not undone or replayed.",
+                progress.steps.contains { ($0.receipt?.enqueuedEventCount ?? 0) > 0 }
+                    ? "Inspect the phase receipts. Completed input was not undone or replayed."
+                    : "Neither the focus tap nor any key was sent.",
                 quarantine == nil ? "Read a fresh snapshot. Do not resubmit the focus-and-type command."
                     : HIDInputQuarantine.recoveryStep + " Do not resubmit the focus-and-type command.",
             ])

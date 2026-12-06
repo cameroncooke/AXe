@@ -176,6 +176,8 @@ enum SelectedKeyboardFocusPolicy {
 
     /// The composite focus action checks this same identity before focus exists.
     /// This does not grant typing capability or relax the ordinary focused-field gate.
+    /// A field is typed into by its exact ID or as one native object. The object is the authority
+    /// whatever ID the field has: the notes fields of two Reminders rows are both "Notes text view".
     static func validateIdentity(_ node: FBSimulatorAXNode, expectedPID: Int32,
                                  fieldTarget: SelectedNativeTarget) throws {
         try fieldTarget.validate()
@@ -184,11 +186,10 @@ enum SelectedKeyboardFocusPolicy {
         case let .semantic(kind, value, type):
             matches = kind == .id && node.identifier == value && (type == nil || type == "TextField")
         case let .nativeObject(identity, type):
-            matches = identity.pid == expectedPID && node.nativeIdentity == identity && type == "TextField" &&
-                node.identifier?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+            matches = identity.pid == expectedPID && node.nativeIdentity == identity && type == "TextField"
         }
         guard matches, node.pid == expectedPID, node.type == "TextField" else {
-            throw SelectedHIDFailure.invalid("Selected keyboard requires the exact focused, enabled, non-hidden TextField in the expected process")
+            throw AgentModeFailure.fieldNotTypeable
         }
     }
 }

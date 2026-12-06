@@ -49,7 +49,16 @@ struct AgentFocusAndTypePlan: Sendable {
             throw AgentModeFailure("focusContextChanged", "The app or display changed while AXe was focusing the field, so nothing was typed; the focus tap may have been sent (see the action receipt). Act again from the capture in this reply.")
         }
         let ref = try snapshot.reference(target: fieldTarget)
-        let node = try snapshot.node(ref: ref, requiredAction: requiringFocus ? .typeText : .tap)
+        let node: FBSimulatorAXNode
+        do {
+            node = try snapshot.node(ref: ref, requiredAction: requiringFocus ? .typeText : .tap)
+        } catch let refusal as AgentModeFailure where requiringFocus && refusal.code == "unsupportedReference"
+            && (try? snapshot.node(ref: ref, requiredAction: .tap)) != nil {
+            // The field is still there and tappable, and is not the focused field. The tap was sent,
+            // so the reply must not say that nothing was: in Reminders, a note that has text takes
+            // focus only where the text is, and a tap at the centre of its frame leaves focus alone.
+            throw AgentModeFailure.fieldNotFocused
+        }
         guard try snapshot.target(ref: ref) == fieldTarget else {
             throw AgentModeFailure("focusTargetChanged", "The field changed while AXe was focusing it, so nothing was typed; the focus tap may have been sent (see the action receipt). Check the field in the capture in this reply, then type again.")
         }

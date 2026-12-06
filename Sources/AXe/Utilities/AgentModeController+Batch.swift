@@ -118,7 +118,8 @@ extension AgentModeController {
             response.agent = AgentModeResult(error: error, capture: error == nil ? prior?.capture : nil,
                 batch: batch, cache: cache, context: last?.context, quarantine: quarantine,
                 observation: prior?.observation, nextSteps: error == nil ? [] : [
-                    "Inspect each step receipt. Completed steps were not undone; no step was replayed.",
+                    receipts.isEmpty ? "No step ran and nothing was sent."
+                        : "Inspect each step receipt. Completed steps were not undone; no step was replayed.",
                     quarantine == nil ? "Read a fresh snapshot before deciding the next action. Do not resubmit the batch."
                         : HIDInputQuarantine.recoveryStep + " Do not resubmit the batch.",
                 ])
@@ -136,8 +137,16 @@ extension AgentModeController {
                 let identity = AgentModeRequest(kind: .describe, expectedPID: batch.expectedPID, snapshotID: batch.snapshotID)
                 initialRecord = try requireRecordIdentity(identity)
                 // All references and capabilities are checked before the first input.
-                referencePlan = try AgentBatchReferencePlan(request: batch, snapshotID: initialRecord.id,
-                    snapshot: initialRecord.snapshot, context: initialRecord.context, pid: initialRecord.expectedPID)
+                do {
+                    referencePlan = try AgentBatchReferencePlan(request: batch, snapshotID: initialRecord.id,
+                        snapshot: initialRecord.snapshot, context: initialRecord.context, pid: initialRecord.expectedPID)
+                } catch let refusal as AgentBatchReferencePlan.StepRefusal {
+                    // The receipt names the refused step with its own reason. No step ran, whichever
+                    // step it was.
+                    currentIndex = refusal.step
+                    throw AgentModeFailure(refusal.failure.code,
+                        "Step \(refusal.step) was refused before the batch started, so no step ran. \(refusal.failure.message)")
+                }
             } else {
                 let initial = SelectedHIDRequest(version: SelectedHIDRequest.version, requestID: UUID(),
                     screenID: nil, screenUUID: nil, operation: .complete, token: nil,
@@ -252,7 +261,7 @@ extension AgentModeController {
                 failure = known
             } else {
                 failure = AgentModePublicErrorProjection.project(
-                    AgentModeFailure("batchStopped", "The batch stopped."),
+                    Self.batchStop(error, sentInput: !receipts.isEmpty),
                     native: (error as? AgentModeNativeFailure)?.response)
             }
             if let currentIndex, receipts.last?.index != currentIndex,
@@ -264,6 +273,20 @@ extension AgentModeController {
             }
             return finish(failure)
         }
+    }
+
+    /// A batch stopped by an error that carries no agent code of its own. With no step run the
+    /// reply says nothing was sent, and never points at receipts that do not exist. A batch that
+    /// had begun keeps `batchStopped`, whose message the public projection writes.
+    nonisolated static func batchStop(_ error: any Error, sentInput: Bool) -> AgentModeFailure {
+        if sentInput {
+            return error is CancellationError
+                ? AgentModeFailure("batchCancelled", "The batch was cancelled. \(AgentModeFailure.batchRest)")
+                : AgentModeFailure("batchStopped", "The batch stopped.")
+        }
+        return error is CancellationError
+            ? AgentModeFailure("batchCancelled", "The batch was cancelled before its first step, so nothing was sent. \(AgentModeFailure.actFromCapture)")
+            : AgentModeFailure("batchNotStarted", "AXe could not start the batch, so no step ran and nothing was sent. \(AgentModeFailure.actFromCapture)")
     }
 
     /// An ID step's ref on the current table. A missing or duplicated ID is a batch refusal.

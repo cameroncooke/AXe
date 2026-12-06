@@ -142,9 +142,10 @@ struct AgentModeSnapshot: Sendable {
                type == type.trimmingCharacters(in: .whitespacesAndNewlines), type != "Slider" {
                 native = .nativeObject(identity: identity, elementType: type)
             } else { native = nil }
-            // Anonymous keyboard fields need native authority even if their label is unique.
-            // A present duplicated/malformed ID keeps the existing typing refusal.
-            if node.type == "TextField", node.identifier == nil || node.identifier == "", let native {
+            // Typing is admitted by a unique field ID or by the exact native object, never by a
+            // label. A field without such an ID (none, or one it shares with another field) needs
+            // native authority even if its label is unique.
+            if node.type == "TextField", !identities.hasUniqueTextFieldID(for: node), let native {
                 return native
             }
             return semantic ?? native
@@ -170,8 +171,7 @@ struct AgentModeSnapshot: Sendable {
                 && node.hidden == false
                 && (identities.hasUniqueTextFieldID(for: node)
                     || (selectedTargets[index]?.nativeIdentity != nil
-                        && node.nativeIdentity.map { !aliasTapKeys.contains($0) } == true
-                        && (node.identifier == nil || node.identifier == "")))
+                        && node.nativeIdentity.map { !aliasTapKeys.contains($0) } == true))
             let state = RuntimeElementState(enabled: element.state.enabled, visible: element.state.visible && !hidden)
             let aliasTapOnly = selectedTargets[index]?.nativeIdentity.map { aliasTapKeys.contains($0) } == true
             let actions = hidden ? [] : element.actions.filter {

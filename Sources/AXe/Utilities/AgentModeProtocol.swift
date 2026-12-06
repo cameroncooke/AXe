@@ -342,6 +342,11 @@ struct AgentModeFailure: Error, Codable, Sendable, LocalizedError {
     /// Input that only DTUHID can send, such as a system-edge gesture, on a simulator without that
     /// service. Xcode 26's CoreSimulator has none; other input falls back to Indigo there (#101).
     static let touchServiceUnavailable = AgentModeFailure(CLIError.Code.inputUnavailable.rawValue, "This input needs the simulator's DTUHID touch service, which Xcode 26 does not provide, so nothing was sent. Act on the capture another way, or select Xcode 27.")
+    /// The chosen control is not a text field that typing can be bound to: another kind of control,
+    /// or a field with neither a unique ID nor a native object AXe can single out.
+    static let fieldNotTypeable = AgentModeFailure("fieldNotTypeable", "AXe cannot type into that control: it is not a text field, or AXe cannot tell it from another field on screen, so nothing was sent. Choose a text-field row from the capture in this reply, or run describe-ui --agent if it has none.")
+    /// The focus tap was delivered and the field is still not the focused one.
+    static let fieldNotFocused = AgentModeFailure("fieldNotFocused", "The focus tap was sent, but the field did not take focus, so nothing was typed. Some fields take focus only where their text is: tap that point with -x and -y, then type once the field's row advertises typeText. Do not repeat this command unchanged.")
     /// The next step after a batch stops early: what stands, and how to plan the rest.
     static let batchRest = "Completed steps are in the receipt and were not undone. Plan the rest from the capture in this reply; do not resend the batch."
 }

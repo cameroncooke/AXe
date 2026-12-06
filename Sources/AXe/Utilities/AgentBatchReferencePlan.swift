@@ -24,6 +24,12 @@ struct AgentBatchReferencePlan: Sendable {
         var completed = false
     }
 
+    /// A step refused while the plan was being bound, before any step ran. `step` counts from 1.
+    struct StepRefusal: Error, Sendable {
+        let step: Int
+        let failure: AgentModeFailure
+    }
+
     private let context: SelectedHIDContext
     private let expectedPID: Int32
     private let layout: String
@@ -41,17 +47,22 @@ struct AgentBatchReferencePlan: Sendable {
         self.context = context
         expectedPID = pid
         layout = try Self.layoutFingerprint(snapshot, display: Self.display(of: context))
-        targets = try request.steps.map { step in
-            guard let ref = step.ref else {
-                throw AgentModeFailure("mixedBatchTargets", "Reference batches cannot contain native ID steps.")
+        targets = try request.steps.enumerated().map { offset, step in
+            do {
+                guard let ref = step.ref else {
+                    throw AgentModeFailure("mixedBatchTargets", "Reference batches cannot contain native ID steps.")
+                }
+                let focus = step.action == .type && step.focuses
+                let action: RuntimeElementAction = step.action == .tap || focus ? .tap : .typeText
+                let node = try snapshot.node(ref: ref, requiredAction: action)
+                let nativeTarget = try snapshot.target(ref: ref)
+                try Self.validateField(node, focus: focus, action: action, pid: pid, nativeTarget: nativeTarget)
+                return Target(action: action, identity: try AgentModeTarget(node, nativeTarget: nativeTarget),
+                    nativeTarget: nativeTarget, focus: focus, observedIdentity: node.nativeIdentity)
+            } catch let failure as AgentModeFailure {
+                // Every step is bound before the first input, so the refusal names its own step.
+                throw StepRefusal(step: offset + 1, failure: failure)
             }
-            let focus = step.action == .type && step.focuses
-            let action: RuntimeElementAction = step.action == .tap || focus ? .tap : .typeText
-            let node = try snapshot.node(ref: ref, requiredAction: action)
-            let nativeTarget = try snapshot.target(ref: ref)
-            try Self.validateField(node, focus: focus, action: action, pid: pid, nativeTarget: nativeTarget)
-            return Target(action: action, identity: try AgentModeTarget(node, nativeTarget: nativeTarget),
-                nativeTarget: nativeTarget, focus: focus, observedIdentity: node.nativeIdentity)
         }
     }
 

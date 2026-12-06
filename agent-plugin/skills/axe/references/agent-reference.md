@@ -133,6 +133,9 @@ Branch on `error.code`. A refusal that sent no input (`enqueuedEventCount` 0, no
 | `displayChanged` | The display or screen changed as the input began. | Act from the capture. |
 | `waitTimedOut`, `waitCancelled` | The control did not become ready, or the wait was cancelled. | Check the capture for the control, then act again. |
 | `unsupportedReference`, `targetMissing`, `targetAmbiguous` | The ref or selector names no single current control offering the action. | Choose again from the capture. |
+| `fieldNotTypeable` | The ref given to `type` is not a text field, or AXe cannot tell the field from another one. Nothing was sent. In a batch the message names the step and no step ran. | Choose a text-field row from the capture. |
+| `fieldNotFocused` | `type --focus` sent its tap, but the field did not take focus, so no key was sent. Some fields take focus only where their text is (a Reminders note that already has text). | Tap that point with `-x` and `-y`, then type once the row advertises `typeText`. |
+| `focusTypeNotStarted`, `batchNotStarted` | AXe could not prepare the command. Nothing was sent, and there are no receipts to read. | Act again from the capture in the reply, or run `describe-ui --agent`. |
 | `snapshotMissing`, `snapshotExpired` | The snapshot ID is no longer current. | Use your latest capture, or run `describe-ui --agent`. |
 | `inputIncomplete` | Input started but did not finish. | Do not repeat it. Read the screen and check `enqueuedEventCount`. |
 | `cleanupUncertain` | AXe could not confirm the touch or key was released. | Send no input until you have followed the quarantine recovery steps. |
@@ -297,7 +300,7 @@ Opaque (native identity) input:
 - A displayed frame or path never substitutes for native identity.
 - Does not authorize slider adjustments, AXPress or pinch. Scrolling needs an advertised scroll ref with fresh hit/ancestry checks.
 - Native-ID batch steps need real app IDs, never object UIDs.
-- Typing: an anonymous focused field can use its unique native object; a present duplicated or malformed field ID keeps its refusal. AXe reads the exact current field and checks focus before the first key DOWN, before the key after any key that can move focus (Return, Tab, Escape, arrows, a key pressed with Command, Control or Option) or after a delay, and every 16th key otherwise. A focus change in the middle of plain text stops within 16 keys; the returned capture shows what the field holds. No implicit focus is added. `--focus-id` is exact-ID only.
+- Typing: a field with a unique ID is known by that ID; a field with no ID, or with an ID it shares with another field (the Notes fields of two Reminders rows), is known by its own native object, which needs a complete read of the tree. AXe reads the exact current field and checks focus before the first key DOWN, before the key after any key that can move focus (Return, Tab, Escape, arrows, a key pressed with Command, Control or Option) or after a delay, and every 16th key otherwise. A focus change in the middle of plain text stops within 16 keys; the returned capture shows what the field holds. No implicit focus is added. `--focus-id` is exact-ID only.
 
 Opaque `tap --tap-style physical`:
 
@@ -458,7 +461,7 @@ Use on a current tap-capable native TextField with a unique typed field ID or co
 - Before the tap: all text is checked (a key for every character on the simulator's keyboard layout, 1...256 UTF-8 bytes, a complete bounded key sequence), plus the snapshot, owner, display, pose, fresh target and point-hit guards.
 - The field's frame may change when the keyboard appears; the new frame must be finite, positive and inside the same display. The tap may change value or selection; the actual post-focus value becomes the exact typing baseline.
 - Sibling index and parent-container changes do not change field identity; parent paths and container object IDs are not typing-recipient authority. Still bound: the chosen field authority (semantic or opaque, kept by the broker), observed field object ID/PID, type, actual focus, uniqueness, full display context and other identity/state facts.
-- No label or coordinate fallback, no typing through a tap-only alias. Duplicated or malformed field IDs refuse.
+- No label or coordinate fallback, no typing through a tap-only alias. A field whose ID is shared or malformed types through its own native object, and refuses when the tree read cannot tell the objects apart.
 - Native object ID/PID evidence is kept across the pre-tap and post-focus (full rebaseline) reads when available. Later semantic focus reads check the exact typed ID, owner, focus and context but not the incidental object ID; anonymous fields keep native identity checks. The first key accepts the field at a new frame (the keyboard scrolls it into place) but not a new value.
 - Advanced, not for normal use: `--focus-check-interval <1...256>` sets how many keys pass between focus reads (default 16). Lower it only when text went to another field partway through; `1` reads before every key and makes long text several times slower.
 - One broker reservation spans the command; native input leases are per phase.

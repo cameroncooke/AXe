@@ -62,8 +62,12 @@ struct AgentFocusAndTypeTests {
             {"snapshotID":"\(table)","steps":[{"action":"tap","ref":"e3"},{"action":"type","ref":"e3","text":"x"}]}
             """.utf8))
         let batch = AgentBatchRequest(expectedPID: nil, snapshotID: document.snapshotID, steps: document.steps)
-        #expect(throws: (any Error).self) {
+        do {
             _ = try AgentBatchReferencePlan(request: batch, snapshotID: table, snapshot: snapshot, context: context(), pid: 1234)
+            Issue.record("An unfocused type step was admitted.")
+        } catch let refusal as AgentBatchReferencePlan.StepRefusal {
+            // The refusal names the step it belongs to, so the reply can attribute it.
+            #expect(refusal.step == 2 && refusal.failure.code == "unsupportedReference")
         }
     }
 
@@ -145,8 +149,9 @@ struct AgentFocusAndTypeTests {
         case "missingFocus": field.focused = nil
         case "outside": field.frame?.y = 790
         case "negativeWidth": field.frame?.width = -20
-        case "duplicateID": nodes.append(fixture(id: "field", label: "Other", key: 102))
-        case "labelOnly": field.identifier = " bad "
+        // A shared or malformed ID identifies no field: without complete object evidence it refuses.
+        case "duplicateID": nodes.append(fixture(id: "field", label: "Other", key: 102)); complete = false
+        case "labelOnly": field.identifier = " bad "; complete = false
         case "alias": field.identifier = nil; nodes.append(field)
         default: field.identifier = nil; complete = false
         }
@@ -154,6 +159,57 @@ struct AgentFocusAndTypeTests {
         #expect(throws: (any Error).self) {
             _ = try AgentFocusAndTypePlan(snapshot: make(nodes, complete: complete), ref: "e2", context: context(), pid: 1234)
         }
+    }
+
+    @Test("A field whose ID is shared or malformed focuses and types through its native object",
+          arguments: ["duplicateID", "malformedID"])
+    func sharedIDUsesTheObject(variant: String) throws {
+        var field = fixture(id: "Notes text view", key: 101)
+        var nodes: [AXNodeFixture] = []
+        if variant == "duplicateID" { nodes.append(fixture(id: "Notes text view", key: 102)) } else { field.identifier = " bad " }
+        nodes.insert(field, at: 0)
+        let plan = try AgentFocusAndTypePlan(snapshot: make(nodes), ref: "e2", context: context(), pid: 1234)
+        #expect(plan.fieldTarget.nativeIdentity?.objectID == 101)
+        nodes[0].focused = true
+        let focused = try make(nodes)
+        let baseline = try plan.focusedBaseline(snapshot: focused, context: context(), pid: 1234)
+        #expect(try baseline.focusedReference(snapshot: focused, context: context(), pid: 1234) == "e2")
+        // Another object in its place is not the field, whatever ID it has.
+        nodes[0].nativeObjectID = 103
+        #expect(throws: (any Error).self) {
+            _ = try plan.focusedBaseline(snapshot: make(nodes), context: context(), pid: 1234)
+        }
+    }
+
+    @Test("A ref that is no text field refuses with its own code, and an unfocused field says the tap was sent")
+    func typedRefusals() throws {
+        var button = fixture(id: "save", key: 101); button.type = "Button"; button.role = "AXButton"
+        do {
+            _ = try AgentFocusAndTypePlan(snapshot: make([button]), ref: "e2", context: context(), pid: 1234)
+            Issue.record("A button was admitted as a text field.")
+        } catch let failure as AgentModeFailure { #expect(failure.code == "fieldNotTypeable") }
+        let field = fixture(id: "field", key: 101)
+        let plan = try AgentFocusAndTypePlan(snapshot: make([field]), ref: "e2", context: context(), pid: 1234)
+        do {
+            _ = try plan.focusedBaseline(snapshot: make([field]), context: context(), pid: 1234)
+            Issue.record("An unfocused field was admitted for typing.")
+        } catch let failure as AgentModeFailure {
+            #expect(failure.code == "fieldNotFocused" && !failure.message.contains("Nothing was sent"))
+        }
+    }
+
+    @Test("A stop with no typed reason never points at receipts that do not exist")
+    func untypedStops() {
+        struct Unknown: Error {}
+        let before = AgentModeController.focusAndTypeStop(Unknown(), sentInput: false)
+        #expect(before.code == "focusTypeNotStarted" && before.message.contains("nothing was sent")
+            && !before.message.contains("receipt"))
+        #expect(AgentModeController.focusAndTypeStop(Unknown(), sentInput: true).code == "focusTypeStopped")
+        #expect(AgentModeController.focusAndTypeStop(CancellationError(), sentInput: false).code == "focusTypeCancelled")
+        let batch = AgentModeController.batchStop(Unknown(), sentInput: false)
+        #expect(batch.code == "batchNotStarted" && batch.message.contains("nothing was sent"))
+        #expect(AgentModeController.batchStop(Unknown(), sentInput: true).code == "batchStopped")
+        #expect(AgentModeController.batchStop(CancellationError(), sentInput: true).code == "batchCancelled")
     }
 
     @Test("Post-focus identity, owner, focus and state changes stop typing",
