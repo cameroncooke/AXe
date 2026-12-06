@@ -149,6 +149,83 @@ def quiet_mac(seconds=150):
         time.sleep(3)
 
 
+def cpu_idle():
+    """How much of the Mac's processors sat idle over one second, in percent."""
+    found = re.findall(r'([\d.]+)% idle', run(['top', '-l', '2', '-n', '0', '-s', '1'], 30).stdout)
+    return float(found[-1]) if found else 100.0
+
+
+def wait_settled(idle=cpu_idle, limit=300, pause=2):
+    """Waits until the Mac has been at least half idle three times in a row; False when the limit passes
+    first. The load average is no use here: it is still in the hundreds minutes after the work has ended."""
+    deadline, calm = time.time() + limit, 0
+    while calm < 3:
+        if time.time() > deadline:
+            return False
+        calm = calm + 1 if idle() >= 50 else 0
+        if calm < 3:
+            time.sleep(pause)
+    return True
+
+
+def answers(axe, udid, seconds):
+    """Whether `axe displays` succeeds on the simulator within the time: its screens can be read."""
+    deadline = time.time() + seconds
+    while True:
+        if run([axe, 'displays', '--udid', udid], 60).returncode == 0:
+            return True
+        if time.time() > deadline:
+            return False
+        time.sleep(2)
+
+
+def boot_together(axe, udids):
+    """Boots every simulator of the run that is shut down, at once, and waits for the Mac to settle before
+    any check starts. Six simulators booting together keep this 18-core Mac busy for about two and a half
+    minutes (load average past 800), and a simulator that is still starting up answers slowly however idle
+    the Mac was before: sliders that take 9 s took 13 to 27 s, and on 6 Dec a run started from shut-down
+    simulators failed its sliders and quarantined the iPhone for that reason alone.
+
+    One simulator in six or seven comes out of such a boot unable to report its screens, and stays so: the
+    Mirror viewer still could not twelve minutes later, on a calm Mac, and every read on it took a minute
+    to fail. Booted again by itself it answers, so each simulator is asked once and booted again if not."""
+    listed = json.loads(must(['xcrun', 'simctl', 'list', '-j', 'devices']))['devices']
+    down = [d for rows in listed.values() for d in rows if d['udid'] in udids and d['state'] != 'Booted']
+    if not down:
+        return
+    print(f'Booting {len(down)} simulators: ' + ', '.join(d['name'] for d in down), flush=True)
+    started = time.time()
+    boots = [spawn(['xcrun', 'simctl', 'bootstatus', d['udid'], '-b'], stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL) for d in down]
+    for boot in boots:
+        try:
+            boot.wait(300)
+        except subprocess.TimeoutExpired:
+            boot.kill()
+        with CHILDREN_LOCK:
+            CHILDREN.discard(boot)
+    settled = wait_settled()
+    print(f'Booted, and the Mac {"is calm again" if settled else "is still busy"} after {time.time() - started:.0f} s',
+          flush=True)
+    for device in down:
+        if not answers(axe, device['udid'], 20):
+            print(f'{device["name"]} came up unable to report its screens; booting it again', flush=True)
+            run(['xcrun', 'simctl', 'shutdown', device['udid']])
+            run(['xcrun', 'simctl', 'bootstatus', device['udid'], '-b'], 300)
+            if not answers(axe, device['udid'], 120):
+                print(f'{device["name"]} still cannot report its screens; its checks will fail', flush=True)
+
+
+def mirror_simulators():
+    """The simulators scripts/e2e-mirror.py uses, where they exist already; it creates the missing ones."""
+    names = {'AXe E2E Mirror Host': 'AXE_MIRROR_E2E_HOST_UDID', 'AXe E2E Mirror Viewer': 'AXE_MIRROR_E2E_VIEWER_UDID',
+             'AXe E2E Mirror Viewer 2': 'AXE_MIRROR_E2E_VIEWER2_UDID'}
+    listed = json.loads(must(['xcrun', 'simctl', 'list', '-j', 'devices', 'available']))['devices']
+    found = {d['name']: d['udid'] for rows in listed.values() for d in rows if d['name'] in names}
+    return [os.environ.get(variable) or found.get(name) for name, variable in names.items()
+            if os.environ.get(variable) or found.get(name)]
+
+
 def tree_hash(folder, skip=()):
     digest = hashlib.sha256()
     for file in sorted(Path(folder).rglob('*')):
@@ -955,9 +1032,10 @@ def main():
     CACHE.mkdir(parents=True, exist_ok=True)
     out = Path(args.out or ROOT / 'e2e-results' / time.strftime('smoke-%Y%m%dT%H%M%S'))
     out.mkdir(parents=True, exist_ok=True)
-    load = os.getloadavg()[0]
-    if load > os.cpu_count() / 2:
-        print(f'Warning: load average {load:.1f}; timing-sensitive checks may fail on a busy Mac.', flush=True)
+    idle = cpu_idle()
+    if idle < 50:
+        print(f'Warning: the Mac is busy ({100 - idle:.0f}% of its processors in use); timing-sensitive checks '
+              'may fail.', flush=True)
     os.environ['DEVELOPER_DIR'] = os.environ.get('DEVELOPER_DIR') or run(['xcode-select', '-p']).stdout.strip()
     chosen = {name: udid for name, udid in simulators(args).items() if udid and picked(name)}
     held = [device['name'] for _, device in e2e_cleanup.quarantines(e2e_cleanup.simulators())
@@ -987,6 +1065,8 @@ def main():
     print(f'AXe {must([axe, "--version"]).strip()}  Xcode {os.environ["DEVELOPER_DIR"]}', flush=True)
     for target in targets:
         print(f'  {target.name:14} {target.udid}', flush=True)
+    boot_together(axe, [t.udid for t in targets if not t.device]
+                  + (mirror_simulators() if not args.no_mirror and picked('mirror') else []))
     started = time.time()
     # Daemon threads: a second Ctrl-C, during the tidy-up, leaves at once.
     threads = [threading.Thread(target=t.go, args=(device_app if t.device else playground, stub_url), daemon=True)

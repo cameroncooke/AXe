@@ -94,6 +94,54 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(json.loads((results.out / 'results.json').read_text())['interrupted'])
 
 
+class SettleTests(unittest.TestCase):
+    def test_it_waits_for_three_calm_readings_in_a_row(self):
+        readings = iter([10, 80, 80, 20, 60, 70, 90, 5])
+        self.assertTrue(smoke.wait_settled(idle=lambda: next(readings), limit=30, pause=0))
+        self.assertEqual(next(readings), 5)
+
+    def test_it_gives_up_at_the_limit(self):
+        self.assertFalse(smoke.wait_settled(idle=lambda: 3, limit=0.2, pause=0.05))
+
+    def test_cpu_idle_reads_the_last_sample_top_prints(self):
+        output = 'CPU usage: 80.0% user, 15.0% sys, 5.0% idle \nCPU usage: 20.5% user, 9.25% sys, 70.25% idle \n'
+        with mock.patch.object(smoke, 'run', return_value=subprocess.CompletedProcess([], 0, output, '')):
+            self.assertEqual(smoke.cpu_idle(), 70.25)
+
+
+class BootTests(unittest.TestCase):
+    LISTED = json.dumps(dict(devices={'runtime': [dict(udid='A', name='One', state='Shutdown'),
+                                                  dict(udid='B', name='Two', state='Shutdown'),
+                                                  dict(udid='C', name='Three', state='Booted')]}))
+
+    def boot(self, wedged):
+        calls = []
+
+        def run(command, timeout=120, **options):
+            calls.append([str(part) for part in command])
+            return subprocess.CompletedProcess(command, 0, '', '')
+
+        class Booting:
+            def wait(self, timeout=None):
+                return 0
+
+        with mock.patch.object(smoke, 'must', return_value=self.LISTED), mock.patch.object(smoke, 'run', run), \
+                mock.patch.object(smoke, 'spawn', lambda command, **options: calls.append(command) or Booting()), \
+                mock.patch.object(smoke, 'wait_settled', return_value=True), \
+                mock.patch.object(smoke, 'answers', lambda axe, udid, seconds: udid not in wedged or seconds > 60), \
+                mock.patch('builtins.print'):
+            smoke.boot_together('axe', ['A', 'B', 'C'])
+        return calls
+
+    def test_only_the_simulators_that_are_shut_down_are_booted(self):
+        self.assertEqual(self.boot(wedged=[]), [['xcrun', 'simctl', 'bootstatus', 'A', '-b'],
+                                                ['xcrun', 'simctl', 'bootstatus', 'B', '-b']])
+
+    def test_a_simulator_that_cannot_report_its_screens_is_booted_again(self):
+        self.assertEqual(self.boot(wedged=['B'])[2:], [['xcrun', 'simctl', 'shutdown', 'B'],
+                                                       ['xcrun', 'simctl', 'bootstatus', 'B', '-b']])
+
+
 class StopTests(unittest.TestCase):
     def tearDown(self):
         smoke.STOP.clear()
