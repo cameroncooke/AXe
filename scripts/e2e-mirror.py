@@ -833,10 +833,11 @@ def main():
     open_simulators(viewer)
     wait_for("the list of simulators", lambda: viewer.find(identifier="chooser.new"), 40)
     # It was running a moment ago, so it is the first of the recent ones. A swipe shows Delete.
-    wait_for("the simulator among the recent ones", lambda: viewer.find(identifier="chooser.simulator." + created["udid"]), 15)
+    # The running simulators are listed first. With seven or more of them on this Mac the recent
+    # ones start below the screen, and a row down there is not in the tree until the list is
+    # scrolled: so it is scrolled to, not waited for.
+    row = wait_for("the simulator among the recent ones", lambda: viewer.scroll_to("chooser.simulator." + created["udid"]), 30)
     run(["xcrun", "simctl", "io", viewer_udid, "screenshot", os.path.join(work, "viewer-recent.png")], check=False)
-    # Other simulators running on this Mac can push it down under the search bar at the bottom.
-    row = viewer.scroll_to("chooser.simulator." + created["udid"])
     frame = row["frame"]
     middle = float(frame["y"]) + float(frame["height"]) / 2
     viewer.axe_run("swipe", "--start-x", str(float(frame["x"]) + float(frame["width"]) - 30), "--start-y", str(middle),
@@ -927,6 +928,13 @@ def main():
     viewer.tap_id("home.demo")
     wait_for("the demo to stream", lambda: event(demo_log, "streaming"), 60)
     time.sleep(3.0)     # the sample app has been started afresh and seen in front
+    # Where macOS closes this Mac's own network to the host, a viewer on that network is moved to
+    # the relay: it arrives a second time, and every arrival starts the sample app afresh. Safari
+    # is started only after that, or the sample app is started over it and the lock sees nothing.
+    if "moving to the relay only" in text_of(demo_err):
+        wait_for("the demo to stream again over the relay",
+                 lambda: sum(1 for entry in events(demo_log) if entry.get("event") == "streaming") >= 2, 60)
+        time.sleep(3.0)
     menu = wait_for("the sample app's demo menu", lambda: host.find(label="Gesture Presets"), 20)
     check("a demo visitor gets the sample app's demo mode", menu is not None and host.find(label="Text Input") is None)
     run(["xcrun", "simctl", "launch", host_udid, "com.apple.mobilesafari"])
