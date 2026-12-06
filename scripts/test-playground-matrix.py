@@ -60,6 +60,7 @@ def planned_suites(kind, args, config):
 
 
 BOOT_READY_SECONDS = 180
+PLAYGROUND_BUNDLE = 'com.cameroncooke.AxePlayground'
 
 
 def wait_for_displays(run, name, axe, identifier):
@@ -78,6 +79,26 @@ def wait_for_displays(run, name, axe, identifier):
                 raise RuntimeError('AXe could not read the displays after boot: ' + identifier)
 
 
+def wait_for_launch(run, name, identifier):
+    # For about two seconds after a boot reports ready, `simctl launch` fails at once ("did not return
+    # a process handle") where a moment earlier it would have waited: a suite that starts its app then
+    # fails in half a second (3 of 3 second tries on 6 Dec). One launch that succeeds ends that: every
+    # launch after it works. The app is stopped again, so the suite starts it as it always does.
+    deadline = time.monotonic() + BOOT_READY_SECONDS
+    attempts = 0
+    while True:
+        attempts += 1
+        try:
+            run(name + '-launch-ready-' + str(attempts), ['xcrun', 'simctl', 'launch', identifier, PLAYGROUND_BUNDLE], timeout=60)
+            break
+        except RuntimeError:
+            if time.monotonic() >= deadline:
+                raise RuntimeError('The Playground could not be started after boot: ' + identifier)
+            time.sleep(0.5)
+    run(name + '-launch-ready-stop', ['xcrun', 'simctl', 'terminate', identifier, PLAYGROUND_BUNDLE], timeout=60)
+    return attempts
+
+
 def reboot(run, name, axe, identifier):
     # A long run slows the Duo's CoreDevice services until hinge reads time out and guest barriers
     # go unanswered; a reboot clears it. A fresh boot per group gives every group the same start.
@@ -91,7 +112,8 @@ def reboot(run, name, axe, identifier):
     run(name + '-boot', ['xcrun', 'simctl', 'boot', identifier])
     run(name + '-boot-ready', ['xcrun', 'simctl', 'bootstatus', identifier, '-b'], timeout=BOOT_READY_SECONDS)
     attempts = wait_for_displays(run, name, axe, identifier)
-    return dict(shutdownObserved=True, bootObserved=True, displayReadAttempts=attempts,
+    launches = wait_for_launch(run, name, identifier)
+    return dict(shutdownObserved=True, bootObserved=True, displayReadAttempts=attempts, launchAttempts=launches,
                 seconds=round(time.time() - started, 2))
 
 
