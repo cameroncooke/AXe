@@ -28,6 +28,13 @@ class SimulatorTests(unittest.TestCase):
         self.assertEqual([d['name'] for d in cleanup.orphaned(devices)],
                          ['AXe E2E Mirror Scratch', 'AXe E2E Mirror Late', 'AXe E2E iPhone iOS 27.2'])
 
+    def test_the_dedicated_simulators_are_the_ones_all_adds_and_nothing_else(self):
+        devices = [device('AXe E2E Mirror Scratch'), device('AXe E2E iPhone iOS 27.3'), device('AXe E2E Duo iOS 27.3'),
+                   device('AXe E2E Mirror Viewer 2'), device('AXe Mirror Duo'), device('iPhone 18 Pro'),
+                   device('SimMirror 120Hz'), device('Trips Demo')]
+        self.assertEqual([d['name'] for d in cleanup.standing(devices)],
+                         ['AXe E2E iPhone iOS 27.3', 'AXe E2E Duo iOS 27.3', 'AXe E2E Mirror Viewer 2'])
+
     def test_every_simulator_the_scripts_name_is_standing_or_temporary(self):
         named = set()
         for script in list(SCRIPTS.glob('*.py')) + list(SCRIPTS.glob('*.sh')):

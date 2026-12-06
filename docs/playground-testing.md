@@ -65,7 +65,7 @@ Ctrl-C stops the run once. The commands in flight end, the summary is written fr
 - an input quarantine on an "AXe E2E" simulator: it shuts the simulator down, which lifts every touch, and deletes the record. A smoke run that finds such a record at its start stops and says to run `make cleanup`;
 - an input broker left for a simulator that is not booted, a Mirror host a stopped test left running, and the Mirror tests' temporary folders.
 
-It deletes no other simulator, and the dedicated simulators stay as they are, booted or not.
+It deletes no other simulator, and the dedicated simulators ("AXe E2E iPhone", "iPad", "Duo", "Mirror Host", "Mirror Viewer" and "Mirror Viewer 2") stay as they are, booted or not: every run uses them again, and a new one costs a first boot. `make cleanup ALL=1` deletes those too, and the next smoke or E2E run creates the ones it needs. A simulator the test scripts did not name is never touched, whatever it is called.
 
 It gives up depth for speed: interruptions, races, long and Unicode text, landscape, and every combination of position and action stay in the full suite, which still runs before a release.
 

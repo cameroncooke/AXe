@@ -8,7 +8,9 @@ It removes only what the test scripts made:
     and the record is deleted;
   - an input broker left for a simulator that is not booted, and a Mirror host a stopped test left running;
   - the temporary folders of the Mirror tests.
-The dedicated simulators in STANDING stay, booted or not. --dry-run lists without removing."""
+The dedicated simulators in STANDING stay, booted or not: every run uses them again, and making one costs
+a first boot of a minute or two. --all deletes those too (`make cleanup ALL=1`); the next smoke or E2E run
+creates the ones it needs. No other simulator is ever touched. --dry-run lists without removing."""
 import argparse, glob, json, os, re, shutil, subprocess, sys, tempfile
 
 PREFIX = 'AXe E2E '
@@ -34,6 +36,11 @@ def simulators():
 def orphaned(devices):
     """Simulators to delete: a test's own temporary ones, and dedicated ones whose runtime has gone."""
     return [d for d in devices if d['name'] in TEMPORARY or (d['name'].startswith(PREFIX) and not d['available'])]
+
+
+def standing(devices):
+    """The dedicated simulators that are kept between runs."""
+    return [d for d in devices if d['name'] not in TEMPORARY and any(d['name'].startswith(name) for name in STANDING)]
 
 
 def hid_folders():
@@ -87,7 +94,7 @@ def folders(rows, root=None):
             if os.path.isdir(path) and path not in commands]
 
 
-def clean(dry_run=False, say=print):
+def clean(dry_run=False, say=print, everything=False):
     """Does the clean-up and returns how many things it removed (or would remove)."""
     devices = simulators()
     count = 0
@@ -100,7 +107,8 @@ def clean(dry_run=False, say=print):
             if device and device['state'] != 'Shutdown':
                 run(['xcrun', 'simctl', 'shutdown', device['udid']])
             os.remove(path)
-    for device in orphaned(devices):
+    gone = orphaned(devices)
+    for device in gone + ([d for d in standing(devices) if d not in gone] if everything else []):
         count += 1
         say(('Would delete' if dry_run else 'Deleted') + f' simulator "{device["name"]}" ({device["udid"]})')
         if not dry_run:
@@ -124,12 +132,14 @@ def clean(dry_run=False, say=print):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--dry-run', action='store_true', help='list what would be removed')
+    parser.add_argument('--all', action='store_true', help='also delete the dedicated "AXe E2E" simulators')
     args = parser.parse_args()
-    if not clean(args.dry_run):
+    if not clean(args.dry_run, everything=args.all):
         print('Nothing to clean up.')
-    kept = [d for d in simulators() if any(d['name'].startswith(name) for name in STANDING) and d['name'] not in TEMPORARY]
-    if kept:
-        print('Kept: ' + ', '.join(f'{d["name"]} ({d["state"].lower()})' for d in kept))
+    kept = standing(simulators())
+    if kept and not args.all:
+        print('Kept for the next run: ' + ', '.join(f'{d["name"]} ({d["state"].lower()})' for d in kept)
+              + '. `make cleanup ALL=1` deletes these too.')
 
 
 if __name__ == '__main__':

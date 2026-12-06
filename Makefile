@@ -11,7 +11,8 @@ help:
 	@echo "  make e2e-devices  Opt-in E2E checks on connected physical iPhones and iPads; fails if none are paired"
 	@echo "  make bench-quick  Quick A/B timing against a baseline payload (AXE_BENCH_UDID, AXE_BENCH_BASELINE)"
 	@echo "  make cleanup      Remove what a stopped smoke or E2E run left: its temporary simulators, processes"
-	@echo "                   and folders, and an input quarantine on a test simulator (DRY_RUN=1 only lists)"
+	@echo "                   and folders, and an input quarantine on a test simulator (DRY_RUN=1 only lists;"
+	@echo "                   ALL=1 also deletes the dedicated \"AXe E2E\" simulators, which the next run recreates)"
 	@echo "  make clean        Clean Swift build artifacts"
 
 build:
@@ -38,7 +39,7 @@ bench-quick:
 	scripts/run-bench-quick.sh
 
 cleanup:
-	scripts/e2e_cleanup.py $(if $(DRY_RUN),--dry-run)
+	scripts/e2e_cleanup.py $(if $(DRY_RUN),--dry-run) $(if $(ALL),--all)
 
 clean:
 	swift package clean
