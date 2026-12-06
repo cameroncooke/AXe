@@ -342,7 +342,7 @@ struct SelectedAXRejectedHit: Codable, Sendable {
     }
 }
 struct SelectedAXResult: Codable, Sendable {
-    let schemaVersion = 1
+    private(set) var schemaVersion = 1
     let kind: SelectedAXRequest.Kind
     var expectedPID: Int32?
     var failure: SelectedAXFailure?

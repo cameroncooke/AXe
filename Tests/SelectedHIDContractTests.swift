@@ -47,6 +47,7 @@ struct SelectedHIDContractTests {
         var press = try JSONDecoder().decode(FBSimulatorAXPressReceipt.self, from: Data("""
             {"outcome": "buttonPressAccepted", "delivery": "nativeReplyAccepted", "targetRole": "Button",
              "translatorCallAttempted": true, "callbackCount": 1, "sendCount": 1,
+             "guestEffectProved": false, "hidEventCount": 0,
              "reply": {"nativeResponsePresent": true, "error": "0", "valueKind": "boolean", "value": true},
              "target": {"identifier": "row", "pid": 42, "objectID": "9", "frame": [[0, 0], [1, 1]],
                         "contextID": 1, "displayID": 1}}

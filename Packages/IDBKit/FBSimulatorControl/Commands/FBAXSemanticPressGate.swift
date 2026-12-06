@@ -42,8 +42,8 @@ public struct FBSimulatorAXPressReceipt: Codable, Sendable {
   public var stateBefore: Bool?
   public var stateAfter: Bool?
   public var readbackCount: Int?
-  public let guestEffectProved = false
-  public let hidEventCount = 0
+  public private(set) var guestEffectProved = false
+  public private(set) var hidEventCount = 0
 }
 
 /// Decode only the Boolean forms already returned for a native CheckBox.

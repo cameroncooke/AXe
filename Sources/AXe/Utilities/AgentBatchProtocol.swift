@@ -134,4 +134,7 @@ struct AgentBatchReceipt: Codable, Sendable {
     let stoppedAt: Int?
     let replayed = false
     let rolledBack = false
+    /// Named in full so that the two constants are written and never read back: a receipt without
+    /// them still decodes. Every other property has no default, so one left out here does not compile.
+    private enum CodingKeys: String, CodingKey { case totalSteps, completedSteps, steps, stoppedAt, replayed, rolledBack }
 }

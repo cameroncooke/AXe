@@ -51,6 +51,12 @@ struct SelectedSliderResult: Codable, Sendable {
     let samples: [Sample]
     let actions: [Action]
     let physicalGeometry = "unknown"
+    /// Named in full so that the constant is written and never read back: a result without it
+    /// still decodes. Every other property has no default, so one left out here does not compile.
+    private enum CodingKeys: String, CodingKey {
+        case outcome, reason, reasonTruncated, delivery, endpoint, actionAttempts, actionsReturned
+        case startedUptime, deadlineUptime, elapsedSeconds, samples, actions, physicalGeometry
+    }
     init(_ source: FBSimulatorSliderEndpointReceipt) {
         outcome = source.outcome; delivery = source.delivery; endpoint = source.endpoint
         reason = source.reason.map { String($0.prefix(1024)) }

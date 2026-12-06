@@ -47,6 +47,12 @@ public struct FBSimulatorHingeReceipt: Codable, Sendable {
   public let finishedUptime: Double
   public let guestWriteAcknowledged: Bool = false
   public let outcome = "observedMechanicalTarget"
+  /// Named in full so that the two constants are written and never read back: a receipt without
+  /// them still decodes. Every other property has no default, so one left out here does not compile.
+  private enum CodingKeys: String, CodingKey {
+    case requestedDegrees, expectedBootIdentity, toleranceDegrees, before, matchingSamples
+    case wasAlreadyWithinTolerance, startedUptime, finishedUptime, guestWriteAcknowledged, outcome
+  }
 }
 
 /// One backend owns one vendor connection. Native reads must honor cancellation.
