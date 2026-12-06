@@ -206,6 +206,10 @@ def agent_mode():
         except ValueError:
             raise RuntimeError(' '.join(arguments) + ': ' + (done.stderr or done.stdout).strip()[-300:])
         if reply.get('didError'):
+            # The whole reply, with its receipts, for whoever has to find out why.
+            os.makedirs(options.out, exist_ok=True)
+            with open(f'{options.out}/{options.label}-agent-errors.jsonl', 'a') as errors:
+                errors.write(json.dumps(dict(arguments=arguments, reply=reply)) + '\n')
             raise RuntimeError(' '.join(arguments) + ': ' + reply['error']['code'] + ' ' + reply['error']['message'][:200])
         return reply['data']
 
