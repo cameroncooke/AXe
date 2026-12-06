@@ -7,6 +7,10 @@
 @preconcurrency import CoreSimulator
 import Foundation
 
+/// Named here, outside any async function: inside one the compiler takes the name for a call it
+/// would rather see awaited. It is only asked whether the adapter responds to it.
+private let enumerateScreensSelector = #selector(SimScreenAdapter.enumerateScreens(withCompletionQueue:completionHandler:))
+
 /// One host screen-properties snapshot. This does not identify the active panel.
 public struct FBSimulatorDisplayInfo: Sendable {
   public let screenID: UInt32
@@ -66,7 +70,7 @@ public enum FBSimulatorDisplayDiscovery {
     var foundAdapter = false
     for port in ports {
       guard let adapter = port.descriptor as? any SimScreenAdapter else { continue }
-      guard adapter.responds(to: #selector(SimScreenAdapter.enumerateScreens(withCompletionQueue:completionHandler:))) else {
+      guard adapter.responds(to: enumerateScreensSelector) else {
         throw FBSimulatorError.describe("Screen adapter does not support enumeration").build()
       }
       foundAdapter = true
@@ -112,7 +116,7 @@ public enum FBSimulatorDisplayDiscovery {
     }
     for port in ports {
       guard let adapter = port.descriptor as? any SimScreenAdapter,
-        adapter.responds(to: #selector(SimScreenAdapter.enumerateScreens(withCompletionQueue:completionHandler:)))
+        adapter.responds(to: enumerateScreensSelector)
       else { continue }
       let remaining = deadline - ProcessInfo.processInfo.systemUptime
       guard remaining > 0 else { throw FBSimulatorError.describe("Screen orientation read timed out").build() }

@@ -246,7 +246,7 @@ struct DuoPlaygroundSession {
                   let received = readback.sample.receivedUptime, received.isFinite,
                   timestamp > previousTimestamp, received >= timestamp,
                   received <= ProcessInfo.processInfo.systemUptime,
-                  deadline.map { ProcessInfo.processInfo.systemUptime < $0 } ?? true else {
+                  deadline.map({ ProcessInfo.processInfo.systemUptime < $0 }) ?? true else {
                 throw TestError.unexpectedState("External fold lacks distinct fresh native samples after input release.")
             }
             previousTimestamp = timestamp

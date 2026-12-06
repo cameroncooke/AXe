@@ -71,9 +71,6 @@ targets:
         DEFINES_MODULE: YES
         # Mixed-language workaround: see FBControlCore for rationale.
         HEADER_SEARCH_PATHS: $(inherited) $(SRCROOT)/PrivateHeaders $(OBJECT_FILE_DIR_normal)/$(CURRENT_ARCH)
-        # CoreSimulator and SimulatorKit are private Apple frameworks living in
-        # $(DEVELOPER_DIR)/Library/PrivateFrameworks; they're not on the public SDK search path.
-        FRAMEWORK_SEARCH_PATHS: $(inherited) $(DEVELOPER_DIR)/Library/PrivateFrameworks
         # Wrap the reverse-engineered headers under PrivateHeaders/<Name>/ as Clang
         # modules so Swift can `import CoreSimulator`, `import SimulatorKit`, etc.
         OTHER_SWIFT_FLAGS: $(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/PrivateHeaders/CoreSimulator/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/PrivateHeaders/SimulatorApp/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/PrivateHeaders/SimulatorKit/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/PrivateHeaders/AXRuntime/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/PrivateHeaders/AccessibilityPlatformTranslation/module.modulemap

@@ -4,7 +4,7 @@ import ArgumentParser
 struct SliderReadWorkerCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(commandName: "slider-read-worker", shouldDisplay: false)
 
-    @Argument(parsing: .unconditionalRemaining)
+    @Argument(parsing: .captureForPassthrough)
     var arguments: [String] = []
 
     func run() async {

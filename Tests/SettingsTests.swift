@@ -111,7 +111,7 @@ struct SettingsTests {
             "--text-size", "extra-large", "--color-filter", "off"])
         for size in SettingTextSize.allCases {
             let arguments = SettingsChange(textSize: size).appearanceArguments(device: "D") ?? []
-            let index = try? #require(arguments.firstIndex(of: "--larger-accessibility-sizes"))
+            let index = arguments.firstIndex(of: "--larger-accessibility-sizes")
             #expect(index.map { arguments[$0 + 1] } == (size.isAccessibility ? "on" : "off"), "\(size)")
         }
         #expect(SettingsChange(appearance: .dark).appearanceArguments(device: "D")?

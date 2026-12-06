@@ -125,7 +125,7 @@ struct AgentReferenceTapAdmissionTests {
     @Test("A ticking ordinary label neither refuses a ref tap nor lets a read return its old text")
     func tickingTextAdmitsInput() async throws {
         let harness = try Harness()
-        let (snapshot, ref) = try await harness.describe()
+        let (snapshot, _) = try await harness.describe()
         var ticked = harness.fixture.controls
         ticked[1].label = "8"
         harness.state.ownedRoots = try harness.fixture.roots(ticked)

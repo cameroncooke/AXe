@@ -24,7 +24,7 @@
 @property (nonatomic, readonly) struct CGSize displaySize;
 
 // Added in Xcode 9 as -[SimDeviceIOClient attachConsumer:] methods have been removed.
-- (void)unregisterDamageRectanglesCallbackWithUUID:(NSUUID *)arg1;
-- (void)registerCallbackWithUUID:(NSUUID *)arg1 damageRectanglesCallback:(void (^)(NSArray * _Nullable))arg2;
+- (void)unregisterDamageRectanglesCallbackWithUUID:(NSUUID * _Null_unspecified)arg1;
+- (void)registerCallbackWithUUID:(NSUUID * _Null_unspecified)arg1 damageRectanglesCallback:(void (^ _Null_unspecified)(NSArray * _Nullable))arg2;
 
 @end

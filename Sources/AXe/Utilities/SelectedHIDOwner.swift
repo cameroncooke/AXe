@@ -400,7 +400,7 @@ final class SelectedHIDOwner {
         if request.plainRoute == true {
             // The same rule the client applies before it measures a screen itself. A refused simulator
             // gets the client's own refusal, which says why, before any input.
-            guard try await OrdinaryBrokerInput.brokerTakesPlainInput(on: simulator) else {
+            guard try OrdinaryBrokerInput.brokerTakesPlainInput(on: simulator) else {
                 throw SelectedHIDFailure.invalid("This simulator's plain input does not use the shared input owner")
             }
         }
