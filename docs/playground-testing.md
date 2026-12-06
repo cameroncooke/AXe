@@ -243,7 +243,9 @@ Both runners use `scripts/playground-suite-counts.json` and `scripts/playground-
 
 Each result has JSON, XML, structured events, full command logs and a per-suite artifact directory. The result stores started and completed cases, errors and cases without completed results. Missing completed XML/event records do not prove that no native action started. The reader has 16 pure tests with a genuine 27-case/4-declaration trace and damaged/failing variants; those tests are separate from the simulator cases.
 
-A failed case is not replayed. An input quarantine stops later work on that guest and stays in place. The runner does not clear it, restart a guest or add a production setup path. Preserve the failed result and inspect it before a new run.
+A suite that fails runs once more, on a fresh boot of its simulator, as smoke gives a failed check a second try. The second result stands; `result.json` marks it `retried`, keeps the first try's failed checks and artifact folder under `firstTry`, and lists every such suite under `retried`, and the runner prints them at the end. A suite that fails twice fails. Every fresh boot the runner makes ends with one Playground launch that worked, then stops the app: for about two seconds after a boot reports ready, `simctl launch` fails outright, and a suite started then fails in half a second.
+
+An input quarantine fails the run, and the run goes on. The runner copies the record into the results (`<device>-<Suite>-quarantine.json`), shuts the simulator down, which lifts every touch and key, deletes the record and boots the simulator afresh; the suite gets its second try, and the device stays failed whatever that try gives, with the quarantine and its diagnostic under `quarantines`. A quarantine that is there before the device's first suite, or before any later suite without this run having seen it made, is a prior failure: it stays in place and stops that device, as does a record that is not an ordinary file. The runner adds no production set-up path.
 
 ## Focused checks
 

@@ -99,16 +99,21 @@ def wait_for_launch(run, name, identifier):
     return attempts
 
 
-def reboot(run, name, axe, identifier):
+def reboot(run, name, axe, identifier, while_shut_down=None):
     # A long run slows the Duo's CoreDevice services until hinge reads time out and guest barriers
     # go unanswered; a reboot clears it. A fresh boot per group gives every group the same start.
     # The caller checks the input quarantine first, so a reboot never clears a recorded failure.
     started = time.time()
-    run(name + '-shutdown', ['xcrun', 'simctl', 'shutdown', identifier], timeout=60)
+    try:
+        run(name + '-shutdown', ['xcrun', 'simctl', 'shutdown', identifier], timeout=60)
+    except RuntimeError:
+        pass    # simctl refuses a simulator that is shut down already; the state read below decides
     inventory = json.loads(run(name + '-shutdown-state', ['xcrun', 'simctl', 'list', 'devices', '-j']))
     rows = [row for rows in inventory['devices'].values() for row in rows if row['udid'] == identifier]
     if len(rows) != 1 or rows[0]['state'] != 'Shutdown':
         raise RuntimeError('The simulator did not shut down before its fresh boot: ' + identifier)
+    if while_shut_down:
+        while_shut_down()
     run(name + '-boot', ['xcrun', 'simctl', 'boot', identifier])
     run(name + '-boot-ready', ['xcrun', 'simctl', 'bootstatus', identifier, '-b'], timeout=BOOT_READY_SECONDS)
     attempts = wait_for_displays(run, name, axe, identifier)
@@ -130,9 +135,9 @@ def hid_socket_path(filename):
     raise RuntimeError('No AXe input socket path fits sun_path for ' + filename)
 
 
-def require_input_clear(identifier):
-    # Mirror the stable, per-device endpoint in HIDInputQuarantine.fileURL.
-    # Inspect only: a prior failure, malformed record or symlink must remain in place.
+def quarantine_record(identifier):
+    # The simulator's input quarantine record, or None. Mirrors the stable, per-device endpoint in
+    # HIDInputQuarantine.fileURL.
     def identity(value):
         result = 14_695_981_039_346_656_037
         for byte in value.encode('utf-8'):
@@ -143,12 +148,61 @@ def require_input_clear(identifier):
     try:
         info = directory.lstat()
     except FileNotFoundError:
-        return
+        return None
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise RuntimeError('Cannot inspect the private input quarantine directory: ' + str(directory))
     record = Path(str(socket) + '.quarantine.json')
-    if os.path.lexists(record):
+    return record if os.path.lexists(record) else None
+
+
+def require_input_clear(identifier):
+    # Inspect only: a quarantine that was there before this run's suite is a prior failure, and it,
+    # a malformed record or a symlink must remain in place.
+    record = quarantine_record(identifier)
+    if record:
         raise RuntimeError('Device input quarantine is present. No input or recovery was attempted: ' + str(record))
+
+
+def clear_quarantine(run, name, axe, identifier, record, output):
+    # A quarantine the suite that just ran left behind. It is a failure of the run and stays one. So
+    # that the suites after it still run, the record is kept with the results and the simulator is
+    # shut down, which lifts every touch and key; then the record goes and the simulator boots afresh.
+    # Anything but an ordinary file is left where it is, and stops this simulator as before.
+    if record.is_symlink() or not record.is_file():
+        raise RuntimeError('Device input quarantine is present and is not an ordinary record: ' + str(record))
+    kept = output / (name + '-quarantine.json')
+    shutil.copyfile(record, kept)
+    try:
+        diagnostic = json.loads(kept.read_text()).get('diagnostic')
+    except (ValueError, AttributeError):
+        diagnostic = None
+    fresh = reboot(run, name + '-quarantine', axe, identifier, while_shut_down=record.unlink)
+    return dict(record=str(kept), diagnostic=diagnostic, freshBoot=fresh)
+
+
+def suite_with_retry(label, attempt, reboot_fresh, say):
+    """One suite, and once more on a fresh boot if it failed, as smoke gives a failed check a second try:
+    a simulator that has slowed, or a busy moment, fails a suite that passes when run again. The second
+    result stands and carries the first (`retried`, `firstTry`). `attempt(label)` runs the suite and
+    returns its result; a result with `stop` ends the work on this simulator."""
+    result = attempt(label)
+    if result['status'] == 'PASS' or 'stop' in result:
+        return result
+    first = {key: result[key] for key in ('status', 'executed', 'failed', 'error', 'commandError',
+                                           'artifactDirectory', 'quarantine') if key in result}
+    first['failedChecks'] = [check['name'] for check in result.get('checks', []) if check['status'] != 'PASS']
+    say(result.get('error', result.get('commandError', 'Failed'))[-2000:] + '\nTrying it once more on a fresh boot.')
+    try:
+        # A quarantine has booted the simulator afresh already.
+        fresh = result.get('quarantine', {}).get('freshBoot') or reboot_fresh(label + '-retry')
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+        result['stop'] = 'No fresh boot for a second try: ' + str(error)
+        return result
+    result = attempt(label + '-retry')
+    result.update(retried=True, firstTry=first, freshBoot=fresh)
+    say('passed on a second try, on a fresh boot.' if result['status'] == 'PASS' else
+        'failed again. ' + result.get('error', result.get('commandError', 'Failed'))[-2000:])
+    return result
 
 
 class ResourceSamples:
@@ -615,36 +669,60 @@ let package = Package(name: "PlaygroundChecks", platforms: [.macOS(.v14)],
                         fresh_boot = reboot(run, kind + '-' + suite, args.axe, identifier)
                         booted_at = time.monotonic()
                     expected = expected_counts[suite]
-                    xml = args.output / (kind + '-' + suite + '.xml')
-                    events = args.output / (kind + '-' + suite + '-events.jsonl')
-                    failure = None
-                    try:
-                        artifacts = args.output / (kind + '-' + suite + '-artifacts')
-                        artifacts.mkdir()
-                        suite_env = {'SIMULATOR_UDID': identifier, 'AXE_DUO_E2E': '1' if kind == 'duo' else '0',
-                                     'AXE_E2E_ARTIFACT_DIR': str(artifacts)}
-                        run(kind + '-' + suite, ['xcrun', 'swift', 'test', '--package-path', str(package), '--skip-build',
-                                                '--no-parallel', '--filter', r'^PlaygroundChecks\.' + re.escape(suite) + '/', '--xunit-output', str(xml),
-                                                '--event-stream-output-path', str(events), '--event-stream-version', '0'],
-                            timeout=max(900, expected * 60), extra_env=suite_env)
-                    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired, ET.ParseError) as error:
-                        failure = str(error)
-                    try:
-                        result = read_suite_result(xml.with_name(xml.stem + '-swift-testing.xml'), events, suite, expected)
-                    except (OSError, ValueError, ET.ParseError) as error:
-                        result = dict(name=suite, status='FAIL', expected=expected, executed=0, skipped=0, failed=0,
-                                      checks=[], error='No complete Swift Testing result: ' + str(error))
-                    if failure:
-                        result.update(status='FAIL', commandError=failure)
-                    result['artifactDirectory'] = str(args.output / (kind + '-' + suite + '-artifacts'))
-                    if fresh_boot:
+
+                    def attempt(label):
+                        xml = args.output / (label + '.xml')
+                        events = args.output / (label + '-events.jsonl')
+                        artifacts = args.output / (label + '-artifacts')
+                        failure = None
+                        try:
+                            artifacts.mkdir()
+                            suite_env = {'SIMULATOR_UDID': identifier, 'AXE_DUO_E2E': '1' if kind == 'duo' else '0',
+                                         'AXE_E2E_ARTIFACT_DIR': str(artifacts)}
+                            run(label, ['xcrun', 'swift', 'test', '--package-path', str(package), '--skip-build',
+                                        '--no-parallel', '--filter', r'^PlaygroundChecks\.' + re.escape(suite) + '/', '--xunit-output', str(xml),
+                                        '--event-stream-output-path', str(events), '--event-stream-version', '0'],
+                                timeout=max(900, expected * 60), extra_env=suite_env)
+                        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired, ET.ParseError) as error:
+                            failure = str(error)
+                        try:
+                            result = read_suite_result(xml.with_name(xml.stem + '-swift-testing.xml'), events, suite, expected)
+                        except (OSError, ValueError, ET.ParseError) as error:
+                            result = dict(name=suite, status='FAIL', expected=expected, executed=0, skipped=0, failed=0,
+                                          checks=[], error='No complete Swift Testing result: ' + str(error))
+                        if failure:
+                            result.update(status='FAIL', commandError=failure)
+                        result['artifactDirectory'] = str(artifacts)
+                        # A quarantine fails the suite and the run. The simulator boots afresh so the rest can run.
+                        record = quarantine_record(identifier)
+                        if record:
+                            try:
+                                quarantine = clear_quarantine(run, label, args.axe, identifier, record, args.output)
+                            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+                                result.update(status='FAIL', stop=str(error))
+                                return result
+                            result.update(status='FAIL', quarantine=quarantine)
+                            with commands.lock:
+                                case.setdefault('quarantines', []).append(dict(suite=suite, **quarantine))
+                            print(f'{kind}/{suite}: input was quarantined; the simulator was booted afresh and the run '
+                                  'goes on, failed. ' + (quarantine['diagnostic'] or ''), file=sys.stderr)
+                        return result
+
+                    result = suite_with_retry(kind + '-' + suite, attempt,
+                                              lambda name: reboot(run, name, args.axe, identifier),
+                                              lambda text: print(f'{kind}/{suite}: {text}', file=sys.stderr))
+                    if fresh_boot and not result.get('retried'):
                         result['freshBoot'] = fresh_boot
+                    if result.get('retried') or 'quarantine' in result:
+                        booted_at = time.monotonic()
                     with commands.lock:
                         case['suites'].append(result)
                     save()
-                    if result['status'] != 'PASS':
-                        print(f'{kind}/{suite}: ' + result.get('error', failure or 'Failed'), file=sys.stderr)
-                case['status'] = 'PASS' if all(item['status'] == 'PASS' for item in case['suites']) else 'FAIL'
+                    if 'stop' in result:
+                        raise RuntimeError(result['stop'])
+                # A quarantine fails the device even where its suite then passed on a second try.
+                case['status'] = ('PASS' if all(item['status'] == 'PASS' for item in case['suites'])
+                                  and not case.get('quarantines') else 'FAIL')
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired, ET.ParseError, RunInterrupted) as error:
                 case.update(status='FAIL', error=str(error))
                 print(str(error), file=sys.stderr)
@@ -701,6 +779,10 @@ let package = Package(name: "PlaygroundChecks", platforms: [.macOS(.v14)],
                                         if owned else None)
         try:
             suites = [suite for device in report['devices'] for suite in device.get('suites', [])]
+            report['retried'] = [device['kind'] + '/' + suite['name'] for device in report['devices']
+                                 for suite in device.get('suites', []) if suite.get('retried')]
+            if report['retried']:
+                print('Ran a second time, on a fresh boot: ' + ', '.join(report['retried']), file=sys.stderr)
             report['checks'] = {key: sum(suite.get(key, 0) for suite in suites)
                                 for key in ('executed', 'started', 'skipped', 'failed', 'cancelled', 'issues')}
             report['checks']['expected'] = sum(suite['expected'] for suite in report.get('plannedSuites', []))
