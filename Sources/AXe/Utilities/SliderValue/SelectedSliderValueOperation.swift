@@ -54,14 +54,14 @@ enum SliderValuePathPlan {
         let seconds = min(max(firstChangeReadLatencySeconds / remainingPixels, floor), firstChangeReadLatencySeconds)
         return UInt64(seconds * 1_000_000_000)
     }
-    /// The whole operation's time. A runtime before iOS 27 has no DTUHID, and its reads and Indigo input
-    /// are slower: 40 to 90 on an iPhone 17 Pro took 14.6 s on Xcode 26.5 against 10.2 s on Xcode 27,
-    /// and about one long move in five ran out of the 15 s (3 December 2026). Raising iOS 27 to 25 s
-    /// when four busy simulators made long moves run out did not help (5 December 2026): the finger
-    /// stays down for the whole budget, and the longer holds still met interrupted, uncertain releases.
-    static func budgetSeconds(runtimeMajorVersion: Int) -> Double {
-        runtimeMajorVersion < 27 ? 25 : 15
-    }
+    /// The whole operation's time, on every route and runtime. A long move takes 9 to 10 s on a quiet
+    /// Mac (iOS 27) and 14.6 s on a runtime before iOS 27, whose reads and Indigo input are slower. On a
+    /// busy Mac the same moves took 13 to 27 s and ended correctly when allowed to; at the 15 s this
+    /// was, they stopped part-way (boot storm of six simulators, 6 December 2026). The finger stays
+    /// down for the whole of it, so a longer budget needs the display feed's age limit and the release
+    /// confirmation to tolerate a busy Mac too: with those at 0.5 s and 100 ms, 25 s only brought more
+    /// interrupted, uncertain releases (5 December 2026).
+    static let budgetSeconds = 30.0
 
     /// One MOVE to an adjacent pixel and one back before UP.
     static let releaseMoves = 2
@@ -133,7 +133,7 @@ final class SelectedSliderValueOperation {
 
     func run(percent: Double) async -> SelectedSliderValueExecution {
         started = ProcessInfo.processInfo.systemUptime
-        deadline = started + SliderValuePathPlan.budgetSeconds(runtimeMajorVersion: simulator.osVersion.version.majorVersion)
+        deadline = started + SliderValuePathPlan.budgetSeconds
         var failure: String?
         var valueOutcome = "failed"
         do {

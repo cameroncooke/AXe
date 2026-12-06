@@ -35,7 +35,7 @@ public actor FBSimulatorSliderEndpointController {
     }
   }
   public func run(endpoint: FBSimulatorSliderEndpoint,
-    backend: any FBSimulatorSliderEndpointBackend, budgetSeconds: Double = 15, maximumActions: Int = 20,
+    backend: any FBSimulatorSliderEndpointBackend, budgetSeconds: Double = 30, maximumActions: Int = 20,
     observer: (@Sendable (FBSimulatorSliderSample) async throws -> Void)? = nil
   ) async -> FBSimulatorSliderEndpointReceipt {
     let start = ProcessInfo.processInfo.systemUptime
@@ -60,7 +60,7 @@ public actor FBSimulatorSliderEndpointController {
     running = true
     defer { running = false }
     do {
-      guard budgetSeconds.isFinite, budgetSeconds > 0, budgetSeconds <= 15,
+      guard budgetSeconds.isFinite, budgetSeconds > 0, budgetSeconds <= 30,
             maximumActions > 0, maximumActions <= 20 else { throw FBSimulatorSliderError.invalidDomain }
       try Self.check(deadline)
       phase("setup-start")

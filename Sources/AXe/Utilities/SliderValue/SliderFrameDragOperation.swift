@@ -66,7 +66,7 @@ final class SliderFrameDragOperation {
 
     func run(percent: Double) async -> SelectedSliderValueExecution {
         started = ProcessInfo.processInfo.systemUptime
-        deadline = started + 15
+        deadline = started + SliderValuePathPlan.budgetSeconds
         var failure: String?
         var outcome = "failed"
         do { outcome = try await PhaseTimer.measure("slider.frameDrag") { try await perform(fraction: percent / 100) } }

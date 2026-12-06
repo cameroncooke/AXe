@@ -860,7 +860,7 @@ public actor FBSimulatorHIDSession {
       } catch { await race.finish(.uncertain, error: String(describing: error)) }
     }
     let timeoutTask = Task {
-      do { try await Task.sleep(nanoseconds: 2_000_000_000) }
+      do { try await Task.sleep(nanoseconds: UInt64(Self.cleanupSeconds * 1_000_000_000)) }
       catch { return }
       await race.finish(.uncertain, timedOut: true)
     }
@@ -876,8 +876,15 @@ public actor FBSimulatorHIDSession {
     return result
   }
 
-  /// The 100 ms read budget reserves cleanup time for the owned release. It is not a delay or
-  /// freshness relaxation. Timeout cancels the read and forces uncertain classification.
+  /// The whole release: both identity reads, the releases and their drain. Past it the outcome is
+  /// uncertain, which quarantines input on the simulator.
+  private static let cleanupSeconds: TimeInterval = 5
+  /// Each of the two identity reads that confirm a release. A read that fails or runs out cannot hold
+  /// the release back, and makes the outcome uncertain. It is not a delay: a read that answers ends
+  /// at once, in a few milliseconds on a quiet Mac. At 100 ms, on a Mac booting six simulators, both
+  /// reads ran out around a release that was sent and drained in 0.6 s, and the simulator was
+  /// quarantined with every finger lifted (6 December 2026).
+  private static let cleanupIdentityReadSeconds: TimeInterval = 1
   private static func readCleanupIdentity(_ provider: any FBSimulatorHIDCleanupIdentityProvider) async throws -> FBSimulatorHIDCleanupIdentity {
     let result = FBSimulatorBoundedResult<FBSimulatorHIDCleanupIdentity>()
     let read = Task {
@@ -885,7 +892,7 @@ public actor FBSimulatorHIDSession {
       catch { result.finish(.failure(error)) }
     }
     defer { read.cancel() }
-    return try await result.value(timeout: 0.1, operation: "Cleanup identity read") { _ in }
+    return try await result.value(timeout: cleanupIdentityReadSeconds, operation: "Cleanup identity read") { _ in }
   }
 
   private func dispatch(_ event: FBSimulatorHIDEvent) async throws {

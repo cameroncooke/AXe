@@ -184,7 +184,7 @@ enum SelectedAXOperation {
                     throw SelectedHIDFailure.invalid("Selected slider requires an ID or label")
                 }
                 let receipt = await FBSimulatorSliderEndpointController().run(endpoint: endpoint,
-                    backend: backend, budgetSeconds: 15, maximumActions: 20)
+                    backend: backend, budgetSeconds: SliderValuePathPlan.budgetSeconds, maximumActions: 20)
                 // A slider with no native value range has no semantic endpoint; it is dragged along its frame.
                 if receipt.outcome == "failed", receipt.reason == "unsupportedValueDomain", receipt.actionAttempts == 0,
                    receipt.delivery == "notDispatched", let selectorKind = ax.selectorKind {

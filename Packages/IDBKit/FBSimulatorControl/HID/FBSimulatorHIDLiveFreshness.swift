@@ -40,9 +40,16 @@ public final class FBSimulatorHIDNativeFreshnessProvider: FBSimulatorHIDLiveFres
     self.renewal = renewal
   }
 
+  /// How old the newest display or motion reading may be while input is held. Readings arrive every
+  /// 0.1 s; a change they carry stops input at once, whatever this is. This is only how long a late
+  /// reading is waited for. At 0.5 s a busy Mac stopped input with nothing changed: the readings were
+  /// 0.51, 0.54 and 0.57 s old (iPhone Duo simulator, iOS 27.3, load average 40 to 800, November and
+  /// December 2026), and two of the three stops ended in an input quarantine.
+  public static let maximumFeedAge: TimeInterval = 1
+
   /// Preferred entry point: native full context reads plus the native change feed.
   public static func start(for simulator: FBSimulator, screenID: UInt32,
-                           screenUniqueID: UUID, maximumFeedAge: TimeInterval = 0.5) async throws -> FBSimulatorHIDNativeFreshnessProvider {
+                           screenUniqueID: UUID, maximumFeedAge: TimeInterval = FBSimulatorHIDNativeFreshnessProvider.maximumFeedAge) async throws -> FBSimulatorHIDNativeFreshnessProvider {
     let reader = FBSimulatorNativeContextReader(simulator: simulator,
       screenID: screenID, screenUniqueID: screenUniqueID)
     return try await start(for: simulator, authoritativeProvider: reader, maximumFeedAge: maximumFeedAge)
@@ -50,7 +57,7 @@ public final class FBSimulatorHIDNativeFreshnessProvider: FBSimulatorHIDLiveFres
 
   public static func start(for simulator: FBSimulator,
                            authoritativeProvider: any FBSimulatorHIDFreshnessProvider,
-                           maximumFeedAge: TimeInterval = 0.5) async throws -> FBSimulatorHIDNativeFreshnessProvider {
+                           maximumFeedAge: TimeInterval = FBSimulatorHIDNativeFreshnessProvider.maximumFeedAge) async throws -> FBSimulatorHIDNativeFreshnessProvider {
     guard maximumFeedAge.isFinite, maximumFeedAge >= 0.1, maximumFeedAge <= 3 else {
       throw FBSimulatorHIDSessionError.invalidObservation("Feed maximum age must be in [0.1, 3] seconds")
     }
