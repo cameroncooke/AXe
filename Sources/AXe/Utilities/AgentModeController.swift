@@ -33,6 +33,9 @@ final class AgentModeController {
     private(set) var isBusy = false
     /// Whether this request's reads also read hosted web pages. Set per request by `perform`.
     var readsWebContent = false
+    /// How long, and how often, a replacement capture is read again for an app taking the screen over.
+    var handOverTimeLimit = AgentAppHandOver.timeLimit
+    var handOverInterval = AgentAppHandOver.interval
 
     init(simulatorUDID: String, logger: AxeLogger, owner: any AgentModeInputOwner,
          discoverDisplay: DisplayDiscovery? = nil) {
@@ -526,51 +529,94 @@ final class AgentModeController {
                                     result: SelectedHIDResponse, action: AgentModeActionReceipt,
                                     context: SelectedHIDContext, pid: Int32) async -> SelectedHIDResponse {
         do {
-            let afterContext: SelectedHIDContext
-            let afterSnapshot: AgentModeSnapshot
-            do {
-                let refreshed = try await PhaseTimer.measure("agent.refresh") {
-                    () async throws -> (SelectedHIDContext, AgentModeSnapshot) in
-                    func read() async throws -> (SelectedHIDContext, AgentModeSnapshot) {
-                        let after = try await observeReplacement(request, context: context, pid: pid)
-                        guard let observedContext = after.context, let afterRoots = after.ax?.roots else {
-                            throw AgentModeFailure("refreshFailed", "The action completed, but its replacement snapshot is unavailable.")
-                        }
-                        let snapshot = try PhaseTimer.measureSync("agent.snapshotBuild") {
-                            try AgentModeSnapshot(roots: afterRoots,
-                                nativeIdentityMetadata: after.ax?.nativeIdentityMetadata, context: observedContext,
-                                web: Self.webControls(after))
-                        }
-                        return (observedContext, snapshot)
-                    }
-                    // One read, published at once, after every action including a swipe. A screen
-                    // still in transition, or content still decelerating, is caught by the next
-                    // action's admission, which re-reads and retries inside its own call. Typing is
-                    // read again until the field has the text: see `AgentTypedTextSettle`.
-                    var latest = try await read()
-                    if mode.kind == .typeText, let typed = mode.text, !typed.isEmpty {
-                        let deadline = now + AgentTypedTextSettle.timeLimit(for: typed)
-                        var previous: String?? = nil
-                        var value = AgentTypedTextSettle.focusedValue(in: latest.1, pid: pid)
-                        while !AgentTypedTextSettle.isSettled(typed: typed, previous: previous, current: value),
-                              now < deadline {
-                            try await Task.sleep(for: AgentTypedTextSettle.interval)
-                            latest = try await PhaseTimer.measure("agent.typeSettle") { try await read() }
-                            previous = .some(value)
-                            value = AgentTypedTextSettle.focusedValue(in: latest.1, pid: pid)
-                        }
-                    }
-                    return (latest.0, latest.1)
-                }
-                afterContext = refreshed.0
-                afterSnapshot = refreshed.1
+            struct Replacement {
+                let context: SelectedHIDContext
+                let snapshot: AgentModeSnapshot
+                let pid: Int32
+                /// SpringBoard is still answering for an app that fills the screen.
+                let awaitsApp: Bool
             }
-            let stored = store(afterSnapshot, context: afterContext, pid: pid)
+            let refreshed = try await PhaseTimer.measure("agent.refresh") { () async throws -> Replacement in
+                /// Pinned to the application that was acted on, or read for whichever is in front.
+                @MainActor func read(pinned: Bool = true) async throws -> Replacement {
+                    let after = pinned ? try await observeReplacement(request, context: context, pid: pid)
+                        : try await observe(display: try Self.display(of: context), pid: nil)
+                    guard let observedContext = after.context, let afterRoots = after.ax?.roots else {
+                        throw AgentModeFailure("refreshFailed", "The action completed, but its replacement snapshot is unavailable.")
+                    }
+                    let snapshot = try PhaseTimer.measureSync("agent.snapshotBuild") {
+                        try AgentModeSnapshot(roots: afterRoots,
+                            nativeIdentityMetadata: after.ax?.nativeIdentityMetadata, context: observedContext,
+                            web: Self.webControls(after))
+                    }
+                    return Replacement(context: observedContext, snapshot: snapshot,
+                        pid: after.ax?.expectedPID ?? pid, awaitsApp: AgentAppHandOver.isAwaitingApp(afterRoots))
+                }
+                /// The app that takes the screen over, or nil when none answered in time. Only a
+                /// quarantine is thrown: it is never followed by another read.
+                @MainActor func appAfterHandOver() async throws -> Replacement? {
+                    let deadline = now + handOverTimeLimit
+                    var reads = 0
+                    while now < deadline {
+                        try? await Task.sleep(for: handOverInterval)
+                        reads += 1
+                        do {
+                            let next = try await PhaseTimer.measure("agent.appHandOver") { try await read(pinned: false) }
+                            guard next.awaitsApp else {
+                                logger.info().log("Agent replacement read the application that took over: pid \(pid) to \(next.pid) after \(reads) reads")
+                                return next
+                            }
+                        } catch {
+                            if let native = error as? AgentModeNativeFailure {
+                                if native.response.quarantine != nil { throw error }
+                                let outcome = native.response.ax?.acquisition?.outcome
+                                guard outcome == .processChanged || outcome == .notReady else { return nil }
+                            } else if (error as? AgentModeFailure)?.code != "processEvidenceMissing" {
+                                return nil
+                            }
+                        }
+                    }
+                    logger.info().log("Agent replacement: no application took the screen over within the limit after \(reads) reads")
+                    return nil
+                }
+                // One read, published at once, after every action including a swipe. A screen
+                // still in transition, or content still decelerating, is caught by the next
+                // action's admission, which re-reads and retries inside its own call. Two cases
+                // are read again here: an app that has not taken the screen over yet (see
+                // `AgentAppHandOver`), and typing, until the field has the text (see
+                // `AgentTypedTextSettle`).
+                let follows = AgentAppHandOver.follows(assertedPID: mode.expectedPID,
+                    splitView: (result.splitView ?? splitView)?.isEmpty == false)
+                var latest: Replacement
+                do {
+                    latest = try await read()
+                    if follows, latest.awaitsApp, let app = try await appAfterHandOver() { latest = app }
+                } catch {
+                    guard follows, AgentAppHandOver.frontApplicationChanged(error, udid: simulatorUDID),
+                          let app = try await appAfterHandOver() else { throw error }
+                    latest = app
+                }
+                if latest.pid == pid, mode.kind == .typeText, let typed = mode.text, !typed.isEmpty {
+                    let deadline = now + AgentTypedTextSettle.timeLimit(for: typed)
+                    var previous: String?? = nil
+                    var value = AgentTypedTextSettle.focusedValue(in: latest.snapshot, pid: pid)
+                    while !AgentTypedTextSettle.isSettled(typed: typed, previous: previous, current: value),
+                          now < deadline {
+                        try await Task.sleep(for: AgentTypedTextSettle.interval)
+                        latest = try await PhaseTimer.measure("agent.typeSettle") { try await read() }
+                        previous = .some(value)
+                        value = AgentTypedTextSettle.focusedValue(in: latest.snapshot, pid: pid)
+                    }
+                }
+                return latest
+            }
+            let stored = store(refreshed.snapshot, context: refreshed.context, pid: refreshed.pid)
             let capture = stored.snapshot.capture(id: stored.id, sequence: stored.sequence,
                 udid: simulatorUDID, request: mode, applicationPID: stored.expectedPID, context: stored.context,
                 unchanged: false, expiresIn: Self.timeToLive)
             return success(request, native: result, capture: capture, action: action,
-                cache: AgentModeCacheState(status: "refreshed", reason: "inputCompleted", requiresRefresh: false))
+                cache: AgentModeCacheState(status: "refreshed", reason: "inputCompleted", requiresRefresh: false),
+                nextSteps: refreshed.awaitsApp ? [AgentAppHandOver.notAnsweredStep] : [])
         } catch {
             let nativeFailure = error as? AgentModeNativeFailure
             if let nativeFailure, nativeFailure.response.quarantine != nil {

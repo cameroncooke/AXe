@@ -27,7 +27,7 @@ axe describe-ui --agent --view navigation --udid <UDID>
 - Use a booted simulator's UDID.
 - `data.capture` has a `snapshotID` and rows `ref|actions|role|label|value`, for example `e12|tap|button|Save|`.
 - Use only the actions a row advertises: `tap`, `typeText`, `swipe`, `sliderEndpoint`, `pinchWithin`.
-- Refs belong to one snapshot and expire after 60 seconds. After Home or an app switch, capture again; refs never carry over to another app.
+- Refs belong to one snapshot and expire after 60 seconds. After Home or an app switch, capture again; refs never carry over to another app. An agent action that itself opens an app (an app icon, a system alert's button) already returns that app's capture.
 - `--view navigation`: controls and values, for operating the app. `--view reading` (default): adds visible text, for reading or verifying. `--view full`: complete schema with IDs; large, rarely needed.
 - `--view` works on `describe-ui`, `tap`, `type`, `swipe` and `batch`. Put `--view reading` on the action whose result you will check instead of reading again.
 

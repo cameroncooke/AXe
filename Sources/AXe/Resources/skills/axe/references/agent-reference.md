@@ -190,7 +190,9 @@ Gesture and path guards have their own typed codes (for example `swipeHitChanged
 - Without `--expected-pid`, a new capture selects the frontmost app, or SpringBoard on Home, from the same native app/display observation.
 - A ref action, snapshot validation and snapshot reuse use the PID saved in the snapshot.
 - `--expected-pid <PID>` adds an assertion: it must be positive and match that owner; zero and negative reject. It does not launch an app or retarget an old ref.
-- After Home or opening another app, capture again. Never transfer an old ref to the new owner. App, layout and field-focus changes keep their refusal rules.
+- An agent action that brings another app to the front (an app icon on the Home screen, the button of a system alert shown over an app, a link that opens another app) returns that app's capture, with its PID and its own refs. iOS takes about a second to hand the screen over, a cold launch 3 to 4 s, and AXe reads again until the app answers. If none has after about 3 s, the reply is what was read, and for a capture that is still SpringBoard's `nextSteps` says the app has not shown its screen yet: run `describe-ui --agent` then.
+- With `--expected-pid`, and in split view, the reply stays with the app that was acted on.
+- After a plain command that changes the app (Home, `simctl launch`), capture again. Never transfer an old ref to the new owner. App, layout and field-focus changes keep their refusal rules.
 
 ### Split view on the iPhone Duo
 

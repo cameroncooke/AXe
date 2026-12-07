@@ -437,6 +437,85 @@ struct AgentReferenceTapAdmissionTests {
         #expect(harness.state.discoveries == 2)
     }
 
+    @Test("A capture read while SpringBoard still answers for an opening app is read again for that app")
+    func replacementFollowsOpeningApp() async throws {
+        let harness = try Harness()
+        harness.controller.handOverInterval = .zero
+        let (snapshot, ref) = try await harness.describe()
+        let app = try Fixture.roots([node(type: "Button", label: "General", pid: 77)], appPID: 77)
+        harness.state.describeAnswers = [.tree(pid: 1234, roots: try Fixture.cardOnly()),
+            .tree(pid: 1234, roots: try Fixture.cardOnly()), .tree(pid: 77, roots: app)]
+        let response = await harness.controller.perform(harness.tap(snapshot: snapshot, ref: ref))
+        let result = try #require(response.agent)
+        let capture = try #require(result.data.capture)
+        #expect(!result.didError && result.data.cache.status == "refreshed" && result.nextSteps.isEmpty)
+        #expect(capture.applicationPID == 77 && capture.targets.contains { $0.contains("|tap|button|General|") })
+        #expect(harness.controller.record?.expectedPID == 77 && harness.controller.record?.id == capture.snapshotID)
+        // The first read stays with the application that was acted on; the others take whichever is in front.
+        #expect(harness.state.describePIDs.suffix(3) == [1234, nil, nil])
+        #expect(harness.state.kinds == [.describe, .tap, .describe, .describe, .describe])
+    }
+
+    @Test("A replacement read refused because another app took the screen is read again for that app")
+    func replacementFollowsChangedFrontApp() async throws {
+        let harness = try Harness()
+        harness.controller.handOverInterval = .zero
+        let (snapshot, ref) = try await harness.describe()
+        let app = try Fixture.roots([node(type: "Button", label: "General", pid: 77)], appPID: 77)
+        // Pinned to 1234 the read is refused; a read that straddles the change is refused once more.
+        harness.state.describeAnswers = [.frontChanged(to: 77), .frontChanged(to: 77), .tree(pid: 77, roots: app)]
+        let response = await harness.controller.perform(harness.tap(snapshot: snapshot, ref: ref))
+        let result = try #require(response.agent)
+        #expect(!result.didError && result.data.cache.status == "refreshed" && result.data.observation == nil)
+        #expect(result.data.capture?.applicationPID == 77 && harness.controller.record?.expectedPID == 77)
+        #expect(harness.state.describePIDs.suffix(3) == [1234, nil, nil])
+    }
+
+    @Test("With no app answering in time the capture is SpringBoard's, with a next step saying so")
+    func replacementLimitPublishesWhatItHas() async throws {
+        let harness = try Harness()
+        harness.controller.handOverInterval = .zero
+        let (snapshot, ref) = try await harness.describe()
+        harness.state.describeCost = 1
+        harness.state.describeAnswers = try (0..<8).map { _ in .tree(pid: 1234, roots: try Fixture.cardOnly()) }
+        let response = await harness.controller.perform(harness.tap(snapshot: snapshot, ref: ref))
+        let result = try #require(response.agent)
+        #expect(!result.didError && result.data.cache.status == "refreshed")
+        #expect(result.data.capture?.applicationPID == 1234 && harness.controller.record?.expectedPID == 1234)
+        #expect(result.nextSteps == [AgentAppHandOver.notAnsweredStep])
+        // One pinned read, then one a second for the three-second limit.
+        #expect(harness.state.kinds == [.describe, .tap, .describe, .describe, .describe, .describe])
+    }
+
+    @Test("A front application that never becomes readable leaves the reply as it was: no capture, capture again")
+    func replacementLimitKeepsRefusal() async throws {
+        let harness = try Harness()
+        harness.controller.handOverInterval = .zero
+        let (snapshot, ref) = try await harness.describe()
+        harness.state.describeCost = 1
+        harness.state.describeAnswers = (0..<8).map { _ in .frontChanged(to: 77) }
+        let response = await harness.controller.perform(harness.tap(snapshot: snapshot, ref: ref))
+        let result = try #require(response.agent)
+        #expect(!result.didError && result.data.capture == nil)
+        #expect(result.data.cache.reason == "postActionRefreshFailed" && result.data.observation?.observedPID == 77)
+        #expect(result.nextSteps.contains { $0.contains("frontmost application changed") })
+    }
+
+    @Test("An asserted PID keeps the capture with the application that was acted on")
+    func assertedPIDIsNotFollowed() async throws {
+        let harness = try Harness()
+        let (snapshot, ref) = try await harness.describe()
+        harness.state.describeAnswers = [.tree(pid: 1234, roots: try Fixture.cardOnly())]
+        var request = harness.tap(snapshot: snapshot, ref: ref)
+        var mode = AgentModeRequest(kind: .tap, snapshotID: snapshot, ref: ref)
+        mode.expectedPID = 1234
+        request.payload = .agent(mode)
+        let response = await harness.controller.perform(request)
+        let result = try #require(response.agent)
+        #expect(result.data.capture?.applicationPID == 1234)
+        #expect(harness.state.kinds == [.describe, .tap, .describe] && harness.state.describePIDs.last == 1234)
+    }
+
     /// A fake owner that answers descriptions from fixture trees and runs owned taps through
     /// the supplied admission, as the native operation does.
     @MainActor
@@ -446,6 +525,12 @@ struct AgentReferenceTapAdmissionTests {
             var ownedTaps = 0
             var discoveries = 0
             var failNextDescribes = 0
+            /// What each describe was pinned to, and scripted answers that are used up first.
+            var describePIDs: [Int32?] = []
+            var describeAnswers: [DescribeAnswer] = []
+            /// The owner's clock, and how far one describe moves it.
+            var time = 0.0
+            var describeCost = 0.0
             var ownedRoots: [FBSimulatorAXNode] = []
             var describeRoots: [FBSimulatorAXNode] = []
             var describeContext: SelectedHIDContext
@@ -461,6 +546,11 @@ struct AgentReferenceTapAdmissionTests {
                 activePanel = ActivePanelIdentity(displayID: context.screenID, uniqueID: UUID(uuidString: context.screenUUID)!)
             }
         }
+        enum DescribeAnswer {
+            case tree(pid: Int32, roots: [FBSimulatorAXNode])
+            /// Refused as the native read refuses it: another application was in front.
+            case frontChanged(to: Int32)
+        }
         let fixture: Fixture
         let state: State
         let owner: SelectedHIDOwner
@@ -473,9 +563,6 @@ struct AgentReferenceTapAdmissionTests {
             state.ownedRoots = try fixture.roots(fixture.controls)
             state.describeRoots = state.ownedRoots
             self.state = state
-            let acquisition = try JSONDecoder().decode(SelectedAXAcquisition.self, from: Data("""
-            {"outcome":"ready","attempts":[{"index":1,"startUptime":0,"endUptime":1,"rootPID":1234,"outcome":"ready"}],"phases":[]}
-            """.utf8))
             let dependencies = SelectedAXDependencies(execute: { request, _, broker, _, batchTap in
                 guard let ax = request.ax else {
                     Issue.record("Only AX requests are expected")
@@ -485,13 +572,29 @@ struct AgentReferenceTapAdmissionTests {
                 switch ax.kind {
                 case .describe:
                     #expect(batchTap == nil)
+                    state.describePIDs.append(ax.expectedPID)
+                    state.time += state.describeCost
                     if state.failNextDescribes > 0 {
                         state.failNextDescribes -= 1
                         return Self.failed(request, broker: broker, error: "Context read failed", agent: nil)
                     }
-                    var result = SelectedAXResult(kind: .describe, expectedPID: 1234)
-                    result.acquisition = acquisition
-                    result.roots = state.describeRoots
+                    var pid: Int32 = 1234
+                    var roots = state.describeRoots
+                    if !state.describeAnswers.isEmpty {
+                        switch state.describeAnswers.removeFirst() {
+                        case let .tree(owner, tree): pid = owner; roots = tree
+                        case let .frontChanged(owner): pid = owner; roots = []
+                        }
+                    }
+                    if roots.isEmpty || (ax.expectedPID != nil && ax.expectedPID != pid) {
+                        var response = Self.failed(request, broker: broker,
+                            error: "Selected AX acquisition ended with processChanged", agent: nil, failure: .acquisitionFailed)
+                        response.ax?.acquisition = Self.acquisition("processChanged", pid: pid)
+                        return response
+                    }
+                    var result = SelectedAXResult(kind: .describe, expectedPID: pid)
+                    result.acquisition = Self.acquisition("ready", pid: pid)
+                    result.roots = roots
                     return SelectedHIDResponse(version: SelectedHIDRequest.version, requestID: request.requestID,
                         brokerID: broker, outcome: "ready", token: nil, enqueuedEventCount: 0,
                         cleanup: "notNeeded", error: nil, context: state.describeContext, ax: result)
@@ -527,7 +630,7 @@ struct AgentReferenceTapAdmissionTests {
                     Issue.record("Unexpected AX kind \(ax.kind)")
                     return Self.failed(request, broker: broker, error: "unexpected", agent: nil)
                 }
-            }, persist: { _, _, _ in Issue.record("No quarantine expected") }, now: { 0 })
+            }, persist: { _, _, _ in Issue.record("No quarantine expected") }, now: { state.time })
             owner = SelectedHIDOwner(simulatorUDID: UUID().uuidString, logger: AxeLogger(), dependencies: dependencies)
             controller = AgentModeController(simulatorUDID: UUID().uuidString, logger: AxeLogger(), owner: owner,
                 discoverDisplay: { _ in
@@ -577,6 +680,12 @@ struct AgentReferenceTapAdmissionTests {
             return request
         }
 
+        private static func acquisition(_ outcome: String, pid: Int32) -> SelectedAXAcquisition? {
+            try? JSONDecoder().decode(SelectedAXAcquisition.self, from: Data("""
+            {"outcome":"\(outcome)","attempts":[{"index":1,"startUptime":0,"endUptime":1,"rootPID":\(pid),"outcome":"\(outcome)"}],"phases":[]}
+            """.utf8))
+        }
+
         private static func failed(_ request: SelectedHIDRequest, broker: UUID, error: String,
                                    agent: AgentModeResult?, failure: SelectedAXFailure = .setupFailed) -> SelectedHIDResponse {
             var ax = request.ax.map { SelectedAXResult(kind: $0.kind, expectedPID: $0.expectedPID) }
@@ -617,6 +726,15 @@ struct AgentReferenceTapAdmissionTests {
             let root = node(type: "Application", label: "Example",
                 frame: frame(width: 390, height: 844), children: controls, pid: appPID)
             return try AXNodeFixture.decode([root])
+        }
+
+        /// SpringBoard (here the acted-on application) answering with only an app's full-screen card.
+        static func cardOnly() throws -> [FBSimulatorAXNode] {
+            try roots([node(type: "Group", label: "", frame: frame(width: 390, height: 844), children: [
+                node(type: "Group", label: "Example", frame: frame(width: 390, height: 844),
+                     identifier: "card:com.example.app:sceneID:com.example.app-default"),
+                node(type: "StaticText", label: "9:41", frame: frame(x: 30, y: 20, width: 40, height: 16))],
+                identifier: "SBSwitcherWindow:Main")])
         }
 
         static func context(boot: String = "boot", screen: Int = 1, rotation: Int = 0,
