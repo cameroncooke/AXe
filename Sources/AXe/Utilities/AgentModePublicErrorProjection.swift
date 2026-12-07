@@ -129,7 +129,7 @@ enum AgentModePublicErrorProjection {
                 return "Another control is at the tap point (yours is covered or has moved), so nothing was sent. Check the capture in this reply, then scroll it into view, close what covers it, or choose it again."
             case .sliderFailed where native.map(sliderSentNothing) == true:
                 if native?.ax?.sliderValue?.reason == SliderFrameDragOperation.noReadableValue {
-                    return "This control gives no value AXe can read as a number or a percentage (a page control reads \"Page 1 of 2\"), so slider cannot set it and nothing was sent. Do not retry slider on it: use the gesture it takes, such as a swipe on the area it pages."
+                    return "This control gives no value AXe can read as a number or a percentage (a page control reads like \"Page 1 of 2\"), so slider cannot set it and nothing was sent. Do not retry slider on it: use the gesture it takes, such as a swipe on the area it pages."
                 }
                 return "AXe could not start the slider change, so nothing was sent. The slider may have moved, be covered or be disabled: check it in the capture in this reply, then act again."
             case .pressFailed, .sliderFailed, .inputFailed:
