@@ -251,12 +251,16 @@ extension FBSimulatorAXWorker {
         phase("attempt-\(index)-\(ready ? "ready" : "notReady")")
         handle.close()
         if ready { snapshot = candidate; outcome = .ready; break }
-        if index == 1, policy.maximumAttempts > 1,
+        if index < policy.maximumAttempts,
            candidate.roots.count == 1, let root = candidate.roots.first,
            root.pid == expectedPID, root.type == "Application",
            root.frame == .zero, root.children.isEmpty {
           // Both root reads and the current display context matched before preparation.
           // The next read is an existing policy attempt, not a hidden extra request.
+          // Preparation switches application Accessibility on for about 0.4 s. An application
+          // that has only just been launched can miss that and then keeps an empty tree until
+          // something prepares again (eight attempts over 4.6 s stayed empty, iOS 27.3), so
+          // every empty read but the last prepares again.
           phase("empty-root-preparation-start")
           try prepareAccessibility(for: simulator, budget: budget)
           phase("empty-root-preparation-finished")
