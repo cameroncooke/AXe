@@ -133,6 +133,84 @@ struct FBSimulatorAXElementTypeTests {
     }
   }
 
+  /// Reminders' empty Notes field: "Add Note" is listed inside the field and again beside it,
+  /// a fraction of a point off the field's frame, and the point read answers with that text.
+  private func notesRow(value: String = "", beside: String = "Add Note", inside: String? = "Add Note",
+                        extra: String = "", fieldType: String = "TextField") -> String {
+    let text = { (label: String) in
+      #"{"type":"StaticText","AXLabel":"\#(label)","pid":42,"frame":{"x":54,"y":203.949,"width":332,"height":18}}"#
+    }
+    let children = ([inside.map(text)] + [#"{"type":"Slider","AXLabel":"Vertical scroll bar, 1 page","pid":42,"frame":{"x":383,"y":204,"width":3,"height":18}}"#])
+      .compactMap { $0 }.joined(separator: ",")
+    return #"{"type":"Group","AXLabel":"Incomplete","pid":42,"frame":{"x":0,"y":168,"width":402,"height":110},"children":["#
+      + #"{"type":"TextField","AXLabel":"Title","AXValue":"Buy milk","pid":42,"frame":{"x":54,"y":178,"width":298,"height":22}},"#
+      + text(beside) + ","
+      + #"{"type":"\#(fieldType)","AXUniqueId":"Notes text view","AXLabel":"Notes","AXValue":"\#(value)","pid":42,"frame":{"x":54,"y":204,"width":332,"height":18},"children":[\#(children)]}"#
+      + extra + "]}"
+  }
+  private func placeholderHit(_ hit: String, row: String, pid: Int32 = 42) throws -> FBSimulatorAXNode {
+    let root = try node(row)
+    let field = try #require(root.flattened.first { $0.identifier == "Notes text view" })
+    return try FBAXTargetValidationRules.placeholderHit([node(hit)], freshRoots: [root], expected: field,
+      selector: .identifier("Notes text view"), expectedPID: 42, hitPID: pid, point: CGPoint(x: 220, y: 213))
+  }
+  private let addNote = #"{"type":"StaticText","AXLabel":"Add Note","pid":42,"frame":{"x":54,"y":203.949,"width":332,"height":18}}"#
+
+  @Test func duplicatePlaceholderSiblingWithIdenticalFrameIsNotACover() throws {
+    #expect(try placeholderHit(addNote, row: notesRow()).identifier == "Notes text view")
+    // The copy inside the field alone is enough; the one beside it is optional.
+    let insideOnly = notesRow().replacingOccurrences(of: #"\#(addNote),{"type":"TextField","AXUniqueId""#,
+      with: #"{"type":"TextField","AXUniqueId""#)
+    #expect(insideOnly != notesRow())
+    #expect(try placeholderHit(addNote, row: insideOnly).identifier == "Notes text view")
+  }
+
+  @Test func realStaticTextOverlayIsStillACover() throws {
+    let banner = #"{"type":"StaticText","AXLabel":"Syncing","pid":42,"frame":{"x":54,"y":203.949,"width":332,"height":18}}"#
+    let wide = #"{"type":"StaticText","AXLabel":"Add Note","pid":42,"frame":{"x":0,"y":190,"width":402,"height":60}}"#
+    let button = addNote.replacingOccurrences(of: "StaticText", with: "Button")
+    let third = "," + addNote
+    let cases: [(hit: String, row: String)] = [
+      (banner, notesRow()),                           // other text over the field
+      (banner, notesRow(beside: "Syncing")),          // other text beside the field, none inside it
+      (wide, notesRow()),                             // the same words in a larger element
+      (addNote, notesRow(value: "Semi-skimmed")),     // a field with text shows no placeholder
+      (addNote, notesRow(inside: nil)),               // the field does not list the text itself
+      (addNote, notesRow(extra: third)),              // a third copy somewhere else
+      (button, notesRow()),                           // a control, not passive text
+      (addNote, notesRow(fieldType: "Button")),       // only text fields have placeholders
+    ]
+    for item in cases {
+      #expect(throws: (any Error).self) { _ = try placeholderHit(item.hit, row: item.row) }
+    }
+    #expect(throws: (any Error).self) { _ = try placeholderHit(addNote, row: notesRow(), pid: 43) }
+  }
+
+  /// The row and the point answer as read from Reminders on iOS 27.3 while the field was refused.
+  @Test func recordedRemindersNotesRowAdmitsItsOwnPlaceholder() throws {
+    let root = try node([
+    #"{"type":"Group","AXLabel":"Incomplete","pid":94054,"frame":{"x":0,"y":168,"width":402,"height":110},"children":["#,
+    #"{"type":"Button","AXLabel":"Circle","pid":94054,"frame":{"x":7,"y":166.33333333333334,"width":44,"height":44}},"#,
+    #"{"type":"Button","AXLabel":"Edit Details","pid":94054,"frame":{"x":355,"y":168,"width":44,"height":44}},"#,
+    #"{"type":"TextField","AXLabel":"Title","AXValue":"Buy milk","pid":94054,"frame":{"x":54,"y":178,"width":298,"height":22},"children":[{"type":"Group","AXUniqueId":"_UITextSelectionRangeAdjustmentContainerView","pid":94054,"frame":{"x":54,"y":178,"width":0,"height":0}}]},"#,
+    #"{"type":"StaticText","AXLabel":"Add Note","pid":94054,"frame":{"x":54,"y":203.94889322916666,"width":332,"height":18}},"#,
+    #"{"type":"TextField","AXUniqueId":"Notes text view","AXLabel":"Notes","AXValue":"","pid":94054,"frame":{"x":54,"y":204,"width":332,"height":18},"children":[{"type":"StaticText","AXLabel":"Add Note","pid":94054,"frame":{"x":54,"y":203.94889322916666,"width":332,"height":18}},{"type":"Group","AXUniqueId":"_UITextSelectionRangeAdjustmentContainerView","pid":94054,"frame":{"x":54,"y":204,"width":0,"height":0}},{"type":"Slider","AXLabel":"Vertical scroll bar, 1 page","AXValue":"0%","pid":94054,"frame":{"x":353,"y":204,"width":30,"height":18}}]},"#,
+    #"{"type":"Button","AXLabel":"Date","pid":94054,"frame":{"x":54,"y":230,"width":36,"height":36}},"#,
+    #"{"type":"Button","AXLabel":"Location","pid":94054,"frame":{"x":98,"y":230,"width":36,"height":36}}]}"#
+    ].joined())
+    let hit = try node(#"{"type":"StaticText","AXLabel":"Add Note","pid":94054,"frame":{"x":54,"y":203.94889322916666,"width":332,"height":18},"children":[]}"#)
+    let field = try #require(root.flattened.first { $0.identifier == "Notes text view" })
+    let point = CGPoint(x: 220, y: 213)
+    let target = try FBAXTargetValidationRules.placeholderHit([hit], freshRoots: [root], expected: field,
+      selector: .identifier("Notes text view"), expectedPID: 94054, hitPID: 94054, point: point)
+    #expect(target.identifier == "Notes text view" && target.type == "TextField")
+    // The same answer for the Title field above it, which has text, is a cover.
+    let title = try #require(root.flattened.first { $0.label == "Title" })
+    #expect(throws: (any Error).self) {
+      _ = try FBAXTargetValidationRules.placeholderHit([hit], freshRoots: [root], expected: title,
+        selector: .labelWithType("Title", elementType: "TextField"), expectedPID: 94054, hitPID: 94054, point: point)
+    }
+  }
 
   @Test func simulatorTokenRejectsInvalidIdentityBeforeNativeUse() throws {
     let bytes: [UInt8] = [42,0,0,0, 1,0,0,0,0,0,0,0, 2,0,0,0,0,0,0,0]

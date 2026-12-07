@@ -340,6 +340,55 @@ enum FBAXTargetValidationRules {
     guard descendants.count == 1, globalMatches.count == 1 else { throw FBSimulatorAXTargetError.targetMismatch }
     return target
   }
+
+  static let placeholderOwnerTypes: Set<String> = ["TextField", "TextView", "SecureTextField", "SearchField", "TextArea"]
+
+  /// An empty text field can list its placeholder as a text element of its own, and a point
+  /// read at the field then answers with that text (Reminders' "Add Note"). The text is the
+  /// field's own only when the fresh tree lists it once inside the field and every other copy
+  /// sits directly beside the field. Any other text over the field still covers it.
+  static func placeholderHit(_ roots: [FBSimulatorAXNode], freshRoots: [FBSimulatorAXNode],
+                             expected: FBSimulatorAXNode, selector: FBSimulatorAXSelector,
+                             expectedPID: Int32, hitPID: Int32, point: CGPoint) throws -> FBSimulatorAXNode {
+    guard hitPID == expectedPID else { throw FBSimulatorAXTargetError.wrongPID(expected: expectedPID, actual: hitPID) }
+    guard roots.count == 1, let actual = roots.first, actual.pid == expectedPID,
+          actual.type == "StaticText", actual.children.isEmpty, actual.identifier?.isEmpty != false,
+          let text = actual.label, !text.isEmpty else { throw FBSimulatorAXTargetError.targetMismatch }
+    try selector.validate()
+    if case .nativeObject(let identity, let type) = selector {
+      _ = try FBAXNativeObjectSelection.uniqueNode(in: freshRoots, identity: identity, elementType: type)
+    }
+    let all = freshRoots.flatMap(\.flattened)
+    let targets = all.filter { selector.matches($0) }
+    guard !targets.isEmpty else { throw FBSimulatorAXSnapshotError.notFound }
+    guard targets.count == 1 else { throw FBSimulatorAXSnapshotError.ambiguous(count: targets.count) }
+    let target = targets[0]
+    guard (selector.usesNativeIdentity ? sameOpaqueNode(target, expected) : sameSignature(target, expected)),
+          target.pid == expectedPID, placeholderOwnerTypes.contains(target.type ?? ""),
+          showsPlaceholder(target.value, text: text),
+          let frame = target.frame, let textFrame = actual.frame, validFrame(frame), validFrame(textFrame),
+          frame.contains(point), textFrame.contains(point),
+          // The placeholder is drawn a fraction of a point off the field's own frame.
+          frame.insetBy(dx: -1, dy: -1).contains(textFrame) else {
+      throw FBSimulatorAXTargetError.targetMismatch
+    }
+    let isCopy: (FBSimulatorAXNode) -> Bool = { $0.children.isEmpty && sameSignature($0, actual) }
+    let inside = target.children.flatMap(\.flattened).filter(isCopy)
+    let beside = all.first { $0.children.contains { selector.matches($0) } }?.children.filter(isCopy) ?? []
+    guard inside.count == 1, beside.count <= 1,
+          all.filter({ sameSignature($0, actual) }).count == inside.count + beside.count else {
+      throw FBSimulatorAXTargetError.targetMismatch
+    }
+    return target
+  }
+  /// A field with text in it shows no placeholder, so text over it is something else.
+  private static func showsPlaceholder(_ value: FBSimulatorAXValue?, text: String) -> Bool {
+    switch value {
+    case nil, .null?: return true
+    case .string(let shown)?: return shown.isEmpty || shown == text
+    default: return false
+    }
+  }
   /// This only selects the candidate. Native token ancestry must prove the
   /// relationship; frame containment alone never admits a switch tap.
   static func nativeSwitchTarget(_ roots: [FBSimulatorAXNode], freshRoots: [FBSimulatorAXNode],
@@ -489,6 +538,7 @@ extension FBSimulatorAXWorker {
     var nativeSwitch: FBAXNativeSwitchClient?
     var nativeSwitchPoint: FBAXSimulatorDeviceToken?
     var nativeSwitchProof: FBSimulatorAXNativeSwitchProof?
+    var ownPlaceholder = false
     defer { nativeSwitch?.close() }
     do {
       do {
@@ -537,6 +587,10 @@ extension FBSimulatorAXWorker {
           nativeSwitch = client
           nativeSwitchPoint = pointToken
           nativeSwitchProof = try client.validate(pointToken: pointToken, point: point)
+        } else if FBAXTargetValidationRules.placeholderOwnerTypes.contains(reference.node.type ?? "") {
+          target = try FBAXTargetValidationRules.placeholderHit(result.roots, freshRoots: tree.roots,
+            expected: reference.node, selector: selector, expectedPID: expectedPID, hitPID: hitPID, point: point)
+          ownPlaceholder = true
         } else {
           target = try FBAXTargetValidationRules.descendantHit(result.roots, freshRoots: tree.roots,
             expected: reference.node, selector: selector, expectedPID: expectedPID, hitPID: hitPID, point: point)
@@ -568,6 +622,10 @@ extension FBSimulatorAXWorker {
           }
           nativeSwitchProof = try nativeSwitch.validate(pointToken: initial, point: point)
           matchKind = "nativeCheckBoxAncestor"
+        } else if ownPlaceholder {
+          _ = try FBAXTargetValidationRules.placeholderHit(confirmation.roots, freshRoots: tree.roots,
+            expected: reference.node, selector: selector, expectedPID: expectedPID, hitPID: confirmedPID, point: point)
+          matchKind = "ownPlaceholderText"
         } else {
           _ = try FBAXTargetValidationRules.descendantHit(confirmation.roots, freshRoots: tree.roots,
             expected: reference.node, selector: selector, expectedPID: expectedPID, hitPID: confirmedPID, point: point)
