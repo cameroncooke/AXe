@@ -198,6 +198,39 @@ struct AgentFocusAndTypeTests {
         }
     }
 
+    @Test("A focused text area takes keys as one native object, and only then")
+    func focusedTextArea() throws {
+        var area = fixture(type: "TextArea", role: "AXTextArea", value: "https://example.com", key: 201)
+        // Without focus it is tapped as before and offers no typing.
+        let unfocused = try make([area])
+        #expect(try unfocused.target(ref: "e2").nativeIdentity == nil)
+        #expect(throws: (any Error).self) { _ = try unfocused.node(ref: "e2", requiredAction: .typeText) }
+        #expect(throws: (any Error).self) {
+            _ = try AgentFocusAndTypePlan(snapshot: unfocused, ref: "e2", context: context(), pid: 1234)
+        }
+        area.focused = true
+        let snapshot = try make([area])
+        let node = try snapshot.node(ref: "e2", requiredAction: .typeText)
+        let target = try snapshot.target(ref: "e2")
+        #expect(target.nativeIdentity?.objectID == 201)
+        try SelectedKeyboardFocusPolicy.validate(node, expectedPID: 1234, fieldTarget: target)
+        try SelectedKeyboardRequest(expectedPID: 1234, fieldTarget: target, events: [.down(4), .up(4)]).validate()
+        // An ID or a label is never a text area's authority: no object evidence, no typing.
+        var named = area; named.identifier = "url"
+        #expect(throws: (any Error).self) {
+            _ = try make([named], complete: false).node(ref: "e2", requiredAction: .typeText)
+        }
+        #expect(throws: (any Error).self) {
+            try SelectedKeyboardFocusPolicy.validate(try make([named]).node(ref: "e2", requiredAction: .tap),
+                expectedPID: 1234, fieldTarget: .semantic(kind: .id, value: "url", elementType: "TextArea"))
+        }
+        // The object's type is part of the target: a text field target never admits a text area.
+        #expect(throws: (any Error).self) {
+            try SelectedKeyboardFocusPolicy.validate(node, expectedPID: 1234,
+                fieldTarget: .nativeObject(identity: .init(pid: 1234, objectID: 201), elementType: "TextField"))
+        }
+    }
+
     @Test("A stop with no typed reason never points at receipts that do not exist")
     func untypedStops() {
         struct Unknown: Error {}

@@ -156,6 +156,21 @@ struct FBSimulatorAXNativeFocusedFieldTests {
     try selection.validate(field.node(), expectedPID: 42, logicalSize: CGSize(width: 400, height: 800))
   }
 
+  @Test func aFocusedTextAreaIsReadByItsObjectAndOnlyWithItsOwnRole() throws {
+    var area = fixture()
+    area.type = "TextArea"; area.role = "AXTextArea"
+    var selection = FBAXFocusedNativeTextFieldSelection(identity: area.key)
+    #expect(try selection.include(identity: area.key))
+    try selection.validate(area.node(), expectedPID: 42, logicalSize: CGSize(width: 400, height: 800))
+    var mixed = area; mixed.role = "AXTextField"
+    var other = area; other.type = "TextView"; other.role = "AXTextView"
+    for field in [mixed, other] {
+      #expect(throws: (any Error).self) {
+        try selection.validate(field.node(), expectedPID: 42, logicalSize: CGSize(width: 400, height: 800))
+      }
+    }
+  }
+
   @Test(arguments: ["key", "pid", "type", "role", "focus", "missing-focus", "hidden",
     "missing-hidden", "disabled", "missing-enabled", "negative-width", "negative-height", "zero-width", "outside"])
   func currentFocusedFieldCannotRelaxOwnerIdentityStateOrDisplayBounds(change: String) throws {

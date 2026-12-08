@@ -38,8 +38,10 @@ struct FBAXFocusedTextFieldSelection {
 /// Opaque uniqueness is counted before any role, focus, owner or state filter.
 /// The field's ID plays no part here: a field that shares its ID with another field (both notes
 /// fields of two Reminders rows are "Notes text view") is still one object. The caller compares
-/// the ID, label and type with the field it admitted.
+/// the ID, label and type with the field it admitted. The object may be a TextField or a TextArea:
+/// Safari's focused address field is an unnamed TextArea on iOS 27.3.
 struct FBAXFocusedNativeTextFieldSelection {
+  static let fieldRoles = ["TextField": "AXTextField", "TextArea": "AXTextArea"]
   let identity: FBSimulatorAXNativeIdentity
   private(set) var matchingCount = 0
 
@@ -53,7 +55,7 @@ struct FBAXFocusedNativeTextFieldSelection {
   func validate(_ field: FBSimulatorAXNode, expectedPID: Int32, logicalSize: CGSize) throws {
     try identity.validate()
     guard matchingCount == 1, identity.pid == expectedPID, field.nativeIdentity == identity,
-          field.pid == expectedPID, field.type == "TextField", field.role == "AXTextField",
+          field.pid == expectedPID, let role = field.type.flatMap({ Self.fieldRoles[$0] }), field.role == role,
           field.focused == true, field.enabled == true, field.hidden == false,
           logicalSize.width.isFinite, logicalSize.height.isFinite, logicalSize.width > 0, logicalSize.height > 0,
           let frame = field.frame, frame.origin.x.isFinite, frame.origin.y.isFinite,

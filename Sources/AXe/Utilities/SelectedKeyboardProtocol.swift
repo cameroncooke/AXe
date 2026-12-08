@@ -55,8 +55,9 @@ struct SelectedKeyboardRequest: Codable, Sendable {
                 throw SelectedHIDFailure.invalid("Selected keyboard requires an exact nonempty focus ID")
             }
         case let .nativeObject(identity, type):
-            guard expectedPID != nil, identity.pid == expectedPID, type == "TextField" else {
-                throw SelectedHIDFailure.invalid("Selected keyboard requires an exact native TextField in the expected process")
+            guard expectedPID != nil, identity.pid == expectedPID,
+                  SelectedKeyboardFocusPolicy.nativeObjectFieldTypes.contains(type) else {
+                throw SelectedHIDFailure.invalid("Selected keyboard requires an exact native TextField or TextArea in the expected process")
             }
         }
         try KeyboardPrimitives.validate(events, limits: .selected)
@@ -166,11 +167,16 @@ enum SelectedKeyboardPrimitive: Codable, Sendable {
 
 /// These checks admit one observed field, not an atomic OS keyboard recipient.
 enum SelectedKeyboardFocusPolicy {
+    /// What one exact native object may be to take keys. A TextArea has no ID route. Safari's address
+    /// field is a TextField "Address" until it has focus and an unnamed TextArea holding the URL while
+    /// it has (iPhone 16, iOS 27.3); on iOS 26.5 it stays a TextField.
+    static let nativeObjectFieldTypes: Set<String> = ["TextField", "TextArea"]
+
     static func validate(_ node: FBSimulatorAXNode, expectedPID: Int32,
                          fieldTarget: SelectedNativeTarget) throws {
         try validateIdentity(node, expectedPID: expectedPID, fieldTarget: fieldTarget)
         guard node.focused == true, node.enabled == true, node.hidden == false else {
-            throw SelectedHIDFailure.invalid("Selected keyboard requires the exact focused, enabled, non-hidden TextField in the expected process")
+            throw SelectedHIDFailure.invalid("Selected keyboard requires the exact focused, enabled, non-hidden field in the expected process")
         }
     }
 
@@ -185,10 +191,12 @@ enum SelectedKeyboardFocusPolicy {
         switch fieldTarget {
         case let .semantic(kind, value, type):
             matches = kind == .id && node.identifier == value && (type == nil || type == "TextField")
+                && node.type == "TextField"
         case let .nativeObject(identity, type):
-            matches = identity.pid == expectedPID && node.nativeIdentity == identity && type == "TextField"
+            matches = identity.pid == expectedPID && node.nativeIdentity == identity
+                && nativeObjectFieldTypes.contains(type) && node.type == type
         }
-        guard matches, node.pid == expectedPID, node.type == "TextField" else {
+        guard matches, node.pid == expectedPID else {
             throw AgentModeFailure.fieldNotTypeable
         }
     }

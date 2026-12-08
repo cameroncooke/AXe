@@ -7,7 +7,7 @@ import Foundation
 /// on two reads in a row (autocorrect, a formatter or a secure field can make it differ), or a limit
 /// that grows with the text runs out. A few words are complete on the first read.
 enum AgentTypedTextSettle {
-    static let textTypes: Set<String> = ["TextField", "TextView", "SecureTextField"]
+    static let textTypes: Set<String> = ["TextField", "TextArea", "TextView", "SecureTextField"]
     static let interval: Duration = .milliseconds(50)
 
     /// The value of the application's focused text field, or nil when none has focus.

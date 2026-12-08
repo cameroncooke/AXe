@@ -38,7 +38,8 @@ enum SelectedKeyboardEditingTargetPolicy {
             identityMatches = original.nativeIdentity == identity && field.nativeIdentity == identity &&
                 original.identifier == field.identifier && original.label == field.label
         }
-        guard identityMatches, original.type == "TextField", original.pid == expectedPID,
+        // The field's own type was admitted for this target above; the original must be that same type.
+        guard identityMatches, original.pid == expectedPID,
               original.type == field.type, original.identifier == field.identifier,
               original.pid == field.pid else {
             throw AgentModeFailure("targetChanged", "The focused field changed while typing, so typing stopped. Check the event count in the action receipt and the field's value in the capture before typing the rest; do not resend text already typed.")

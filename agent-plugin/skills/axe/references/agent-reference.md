@@ -164,7 +164,7 @@ Gesture and path guards have their own typed codes (for example `swipeHitChanged
    ```
 4. Type and scroll:
    - Already focused field: `type <TEXT>` with its current `typeText` ref.
-   - Current tap-capable TextField: `type <TEXT> --agent --focus --snapshot-id <UUID> --ref <REF>` focuses and types in one command. Inspect both phase receipts and use the replacement capture.
+   - Current tap-capable text field: `type <TEXT> --agent --focus --snapshot-id <UUID> --ref <REF>` focuses and types in one command. Inspect both phase receipts and use the replacement capture.
    - Typing does not clear existing text. The keys come from the simulator's keyboard layout (`type --layout`, `auto` by default); the 256-byte bound and per-key focus checks apply.
    - Scroll area: `swipe --agent --udid <UDID> --snapshot-id <UUID> --ref <REF> --direction up --distance 0.5`. Direction is finger movement. Agent swipes (ref or coordinates) slow to rest before lift-off, so the content moves about that distance without a fling; the reply carries the settled screen.
 5. After input, use the replacement capture or read again.
@@ -224,7 +224,7 @@ For nested scrolling, use the innermost scroll area that receives the gesture.
 - Use only actions the current ref advertises.
 - Rows do not repeat implied gestures: a `tap` row also accepts a ref hold (`touch --agent`), `gesture double-tap` and `drag`; a `swipe` scroll row also accepts `drag`.
 - A tap-only alias of a duplicated native object accepts only `tap`.
-- Typing needs an already focused, enabled, visible native `TextField` with `typeText` (or `--focus`).
+- Typing needs an already focused, enabled, visible native `TextField` or `TextArea` with `typeText` (or `--focus`).
 - A Group alone does not prove a scroll area.
 
 ### Versions
@@ -303,7 +303,7 @@ Opaque (native identity) input:
 - A displayed frame or path never substitutes for native identity.
 - Does not authorize slider adjustments, AXPress or pinch. Scrolling needs an advertised scroll ref with fresh hit/ancestry checks.
 - Native-ID batch steps need real app IDs, never object UIDs.
-- Typing: a field with a unique ID is known by that ID; a field with no ID, or with an ID it shares with another field (the Notes fields of two Reminders rows), is known by its own native object, which needs a complete read of the tree. AXe reads the exact current field and checks focus before the first key DOWN, before the key after any key that can move focus (Return, Tab, Escape, arrows, a key pressed with Command, Control or Option) or after a delay, and every 16th key otherwise. A focus change in the middle of plain text stops within 16 keys; the returned capture shows what the field holds. No implicit focus is added. `--focus-id` is exact-ID only.
+- Typing: a field with a unique ID is known by that ID; a field with no ID, or with an ID it shares with another field (the Notes fields of two Reminders rows), is known by its own native object, which needs a complete read of the tree. A `TextArea` takes keys only while it has focus and only as its own native object, never by an ID or a label (Safari's focused address field on iOS 27 is an unnamed `TextArea`). AXe reads the exact current field and checks focus before the first key DOWN, before the key after any key that can move focus (Return, Tab, Escape, arrows, a key pressed with Command, Control or Option) or after a delay, and every 16th key otherwise. A focus change in the middle of plain text stops within 16 keys; the returned capture shows what the field holds. No implicit focus is added. `--focus-id` is exact-ID only.
 
 Opaque `tap --tap-style physical`:
 
@@ -496,7 +496,7 @@ A web page (WKWebView in any app, Safari, SFSafariViewController, an ASWebAuthen
 
 ## Keys on a focused field
 
-All three commands take a current `typeText` ref for an already focused, enabled, visible native TextField and do not focus it. A web field ref (`wN`) is the exception: AXe taps it first, see [Web pages](#web-pages). Keycodes are HID codes in 0...255, not Unicode characters ([common keycodes](cli-quick-reference.md#common-keycodes)).
+All three commands take a current `typeText` ref for an already focused, enabled, visible native TextField or TextArea and do not focus it. A web field ref (`wN`) is the exception: AXe taps it first, see [Web pages](#web-pages). Keycodes are HID codes in 0...255, not Unicode characters ([common keycodes](cli-quick-reference.md#common-keycodes)).
 
 ```bash
 axe key 42 --agent --udid <UDID> --snapshot-id <UUID> --ref <REF>                        # Backspace
@@ -512,7 +512,7 @@ axe key-sequence --keycodes 42,42 --agent --udid <UDID> --snapshot-id <UUID> --r
 
 - `key` adds no retained keys or sequences. `key-sequence` holds no modifiers across keys. Use `key-combo` for shortcuts.
 - AXe rechecks the snapshot, app, display and field, then checks focus, PID and context before key down through the keyboard owner, within the 8-second admission budget and focused-field read bounds. A stale ref sends no input.
-- The exact observed field is the target before the first owned key. Its value and editing frame may change during one keyboard operation (for example when a clear button appears). Before each later key down, AXe reads the current uniquely identified, focused TextField and requires the same chosen field identity, type, label and PID, explicit enabled, non-hidden focus state, and positive finite bounds inside the selected display. This rule supplies no coordinates and does not change tap, drag or slider checks.
+- The exact observed field is the target before the first owned key. Its value and editing frame may change during one keyboard operation (for example when a clear button appears). Before each later key down, AXe reads the current uniquely identified, focused field and requires the same chosen field identity, type, label and PID, explicit enabled, non-hidden focus state, and positive finite bounds inside the selected display. This rule supplies no coordinates and does not change tap, drag or slider checks.
 - Key up and cleanup can still release owned keys after focus loss or a context change.
 
 ## Move a slider to its minimum or maximum
@@ -618,7 +618,7 @@ Capture first and copy its snapshot ID and refs (the values below are placeholde
 
 Type steps in the ref form:
 
-- Plain `type`: the ref must be an already focused native TextField with `typeText`.
+- Plain `type`: the ref must be an already focused native TextField or TextArea with `typeText`.
 - `"focus": true`: the ref is the field's `tap` ref, and the step makes the guarded focus tap of [`type --focus`](#focus-a-field-and-type-in-one-command) before typing. The field needs a unique typed field ID or unique anonymous native identity, and is found by that identity wherever earlier steps moved it, with only its position changed.
 - A completed focus step is a declared layout change. Every later target must be the same control on the new screen (type, ID, label, value, process and any native identity) with only its position changed, still enabled, shown and inside the display. That screen, read until two reads in a row match (at most four reads), becomes the layout later steps must keep.
 - Its receipt has kind `focusAndType` and counts both phases' events.

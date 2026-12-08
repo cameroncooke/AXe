@@ -148,6 +148,9 @@ struct AgentModeSnapshot: Sendable {
             if node.type == "TextField", !identities.hasUniqueTextFieldID(for: node), let native {
                 return native
             }
+            // A text area takes keys only while it has focus, and only as that one object. Without
+            // focus it keeps the target it always had, so tapping one is unchanged.
+            if node.type == "TextArea", node.focused == true, let native { return native }
             return semantic ?? native
         }
         self.selectedTargets = selectedTargets
@@ -167,11 +170,11 @@ struct AgentModeSnapshot: Sendable {
         let projected = baseElements.enumerated().map { index, element in
             let node = nodes[index]
             let hidden = inheritedHidden[index]
-            let canType = node.type == "TextField" && node.focused == true && node.enabled == true
-                && node.hidden == false
-                && (identities.hasUniqueTextFieldID(for: node)
-                    || (selectedTargets[index]?.nativeIdentity != nil
-                        && node.nativeIdentity.map { !aliasTapKeys.contains($0) } == true))
+            let nativeField = selectedTargets[index]?.nativeIdentity != nil
+                && node.nativeIdentity.map { !aliasTapKeys.contains($0) } == true
+            let canType = node.focused == true && node.enabled == true && node.hidden == false
+                && ((node.type == "TextField" && (identities.hasUniqueTextFieldID(for: node) || nativeField))
+                    || (node.type == "TextArea" && nativeField))
             let state = RuntimeElementState(enabled: element.state.enabled, visible: element.state.visible && !hidden)
             let aliasTapOnly = selectedTargets[index]?.nativeIdentity.map { aliasTapKeys.contains($0) } == true
             let actions = hidden ? [] : element.actions.filter {
