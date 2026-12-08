@@ -61,7 +61,7 @@ axe batch --agent --view navigation --udid <UDID> --steps-json '{"snapshotID":"<
 axe type 'London' --agent --view navigation --focus --udid <UDID> --snapshot-id <SNAPSHOT_ID> --ref e7
 ```
 
-- `--focus` taps the field, checks it took focus and types. Without it, the field must already be focused. Several fields on one screen: one batch of focus steps.
+- `--focus` taps the field, checks it took focus and types. Without it, the field must already be focused. Several fields on one screen: one batch of focus steps. Where the app swaps the tapped field for another as it takes focus (Safari's address field), `--focus` types into that one.
 - Typing does not clear existing text. At most 256 UTF-8 bytes per call.
 - AXe picks the keys from the simulator's own keyboard layout (German, French, British and so on), so pass the text as it should read. A character that keyboard has no key for fails before anything is typed. If text arrives as other characters, the app was already typing when the simulator's keyboard changed: relaunch the app, or name the layout with `--layout <name>` on a non-agent `type`. `--layout us` sends US key positions.
 - Return, Backspace and shortcuts on a focused field: `key 40`, `key 42`, `key-sequence --keycodes ...` or `key-combo`, with `--agent --snapshot-id <SNAPSHOT_ID> --ref <FIELD_REF>`. Codes: [cli-quick-reference.md](references/cli-quick-reference.md#common-keycodes).

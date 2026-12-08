@@ -42,6 +42,35 @@ struct AgentFocusAndTypePlan: Sendable {
         try resolve(snapshot: snapshot, context: context, pid: pid, requiringFocus: true).ref
     }
 
+    /// The baseline on the field an app put in place of the tapped one, or nil when there is none.
+    /// Tapping Safari's address field (a TextField "Address") removes it and shows an unnamed focused
+    /// TextArea holding the URL (iPhone 16, iOS 27.3). The plan moves only when the tapped field is
+    /// gone, the app had no focused text field before the tap, and it has exactly one now, which
+    /// offers typing. `before` is the table the plan was made from.
+    func replacementBaseline(before: AgentModeSnapshot, after: AgentModeSnapshot,
+                             context: SelectedHIDContext, pid: Int32) -> AgentFocusAndTypePlan? {
+        guard self.context == context, pid == expectedPID, after.hasNativeOwner(expectedPID),
+              Self.focusedFields(in: before, pid: expectedPID).isEmpty else { return nil }
+        do {
+            _ = try after.reference(target: fieldTarget)
+            return nil
+        } catch let refusal as AgentModeFailure where refusal.code == "targetMissing" {
+        } catch { return nil }
+        let focused = Self.focusedFields(in: after, pid: expectedPID)
+        guard focused.count == 1, let ref = focused.first,
+              let plan = try? AgentFocusAndTypePlan(snapshot: after, ref: ref, context: context, pid: pid)
+        else { return nil }
+        return try? plan.focusedBaseline(snapshot: after, context: context, pid: pid)
+    }
+
+    /// Every focused text input of the app, typeable or not: a second one of any kind is ambiguity.
+    private static func focusedFields(in snapshot: AgentModeSnapshot, pid: Int32) -> [String] {
+        snapshot.elements.indices.compactMap { index in
+            let node = snapshot.nodes[index], element = snapshot.elements[index]
+            return element.role == .textField && node.focused == true && node.pid == pid ? element.ref : nil
+        }
+    }
+
     private func resolve(snapshot: AgentModeSnapshot, context: SelectedHIDContext, pid: Int32,
                          requiringFocus: Bool, allowingFocusValueChange: Bool = false) throws -> (node: FBSimulatorAXNode, ref: String) {
         _ = try AgentModePIDPolicy.verifiedPID(pid, expected: expectedPID)

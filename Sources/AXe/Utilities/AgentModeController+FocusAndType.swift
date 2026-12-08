@@ -74,15 +74,26 @@ extension AgentModeController {
             guard var focused = record, last?.agent?.data.cache.requiresRefresh == false else {
                 throw AgentModeFailure("focusObservationFailed", "The focus input completed without a usable field observation. Typing was stopped; do not repeat the focus input.")
             }
-            var baselineResult = Result { try plan.focusedBaseline(snapshot: focused.snapshot,
-                context: focused.context, pid: focused.expectedPID) }
+            // The tapped field, now focused, or the one field the app put in its place.
+            func focusedBaseline(on table: Record) -> Result<AgentFocusAndTypePlan, any Error> {
+                Result {
+                    do {
+                        return try plan.focusedBaseline(snapshot: table.snapshot, context: table.context,
+                            pid: table.expectedPID)
+                    } catch {
+                        guard let replacement = plan.replacementBaseline(before: initial.snapshot,
+                            after: table.snapshot, context: table.context, pid: table.expectedPID) else { throw error }
+                        return replacement
+                    }
+                }
+            }
+            var baselineResult = focusedBaseline(on: focused)
             for _ in 0..<5 {
                 guard case .failure = baselineResult else { break }
                 try await PhaseTimer.measure("agent.focusWait") { try await Task.sleep(for: .milliseconds(100)) }
                 guard let next = await refreshTable(context: focused.context, pid: focused.expectedPID) else { break }
                 focused = next
-                baselineResult = Result { try plan.focusedBaseline(snapshot: focused.snapshot,
-                    context: focused.context, pid: focused.expectedPID) }
+                baselineResult = focusedBaseline(on: focused)
             }
             var baseline = try baselineResult.get()
             var focusedRef = try baseline.focusedReference(snapshot: focused.snapshot,
@@ -109,7 +120,7 @@ extension AgentModeController {
                 try await PhaseTimer.measure("agent.focusWait") { try await Task.sleep(for: .milliseconds(300)) }
                 guard let next = await refreshTable(context: focused.context, pid: focused.expectedPID) else { break }
                 focused = next
-                guard let settled = try? plan.focusedBaseline(snapshot: focused.snapshot,
+                guard let settled = try? baseline.focusedBaseline(snapshot: focused.snapshot,
                           context: focused.context, pid: focused.expectedPID),
                       let ref = try? settled.focusedReference(snapshot: focused.snapshot,
                           context: focused.context, pid: focused.expectedPID) else { continue }

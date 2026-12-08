@@ -458,6 +458,8 @@ axe type 'Hello' --agent --focus --udid <UDID> --snapshot-id <UUID> --ref <REF>
 
 Use on a current tap-capable native TextField with a unique typed field ID or complete unique anonymous native identity usable by the keyboard path. Without `--focus`, agent `type`, `--focus-id` and batch type steps without `"focus": true` need the field already focused.
 
+Some apps put another field in place of the one tapped: Safari's address field on iOS 27 is a `TextField` "Address" until it is tapped, and then an unnamed focused `TextArea` holding the URL. `--focus` types into that field when the tapped one is gone, the app had no focused text field before the tap, and it has exactly one now, which offers `typeText`. Otherwise it stops as before and nothing is typed; tap the field, then type into the `typeText` row of the capture that comes back.
+
 - One guarded physical focus tap, a read of the same field's actual focus and new value/frame baseline, then typing.
 - The keyboard can take a second or two to report focus after the tap (seen with a search field in a sheet). A typing phase refused for that sent no key; AXe reads and sends it again up to three more times before failing.
 - Can open the keyboard and move the insertion point. Does not clear or replace text, and does not promise to append.

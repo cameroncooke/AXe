@@ -231,6 +231,70 @@ struct AgentFocusAndTypeTests {
         }
     }
 
+    @Test("Focus and type follows the one field an app puts in place of the tapped one",
+          arguments: ["textArea", "textField"])
+    func replacementField(variant: String) throws {
+        // Safari on iOS 27.3: the tapped "Address" TextField is gone and an unnamed TextArea has focus.
+        let address = fixture(id: "TabBarItemTitle", label: "Address", value: "example.com", key: 101)
+        let before = try make([fixture(type: "Button", id: "reload", role: "AXButton", key: 100), address])
+        let plan = try AgentFocusAndTypePlan(snapshot: before, ref: "e3", context: context(), pid: 1234)
+        var field = variant == "textArea"
+            ? fixture(type: "TextArea", role: "AXTextArea", value: "https://example.com", key: 201,
+                frame: frame(x: 8, y: 495, width: 321, height: 48))
+            : fixture(id: "search", key: 201)
+        field.focused = true
+        let after = try make([field])
+        do {
+            _ = try plan.focusedBaseline(snapshot: after, context: context(), pid: 1234)
+            Issue.record("The tapped field was found after it had gone.")
+        } catch let failure as AgentModeFailure { #expect(failure.code == "targetMissing") }
+        let baseline = try #require(plan.replacementBaseline(before: before, after: after, context: context(), pid: 1234))
+        if variant == "textArea" {
+            #expect(baseline.fieldTarget.nativeIdentity?.objectID == 201)
+        } else {
+            #expect(baseline.fieldTarget.semanticID == "search")
+        }
+        #expect(try baseline.focusedReference(snapshot: after, context: context(), pid: 1234) == "e2")
+        // The new baseline is as strict as any other: another object in its place is not the field.
+        field.nativeObjectID = 202; field.identifier = variant == "textArea" ? nil : "other"
+        #expect(throws: (any Error).self) {
+            _ = try baseline.focusedReference(snapshot: make([field]), context: context(), pid: 1234)
+        }
+    }
+
+    @Test("A replacement is taken only when the tapped field is gone and exactly one new field has focus",
+          arguments: ["stillThere", "focusedBefore", "twoFocused", "secure", "unfocused", "incomplete", "otherApp",
+                      "otherContext", "otherPID"])
+    func replacementRefuses(variant: String) throws {
+        let address = fixture(id: "address", key: 101)
+        var earlier = [address]
+        var area = fixture(type: "TextArea", role: "AXTextArea", key: 201)
+        area.focused = true
+        var later = [area]
+        var complete = true
+        var fresh = try context()
+        var pid: Int32 = 1234
+        switch variant {
+        case "stillThere": later.append(address)
+        case "focusedBefore":
+            var other = fixture(id: "other", key: 102); other.focused = true
+            earlier.append(other)
+        case "twoFocused":
+            var other = fixture(id: "other", key: 102); other.focused = true
+            later.append(other)
+        case "secure": later[0].type = "SecureTextField"; later[0].role = "AXSecureTextField"
+        case "unfocused": later[0].focused = false
+        case "incomplete": complete = false
+        case "otherApp": later[0].pid = 9999
+        case "otherContext": fresh = try context(rotation: 90)
+        default: pid = 9999
+        }
+        let before = try make(earlier)
+        let plan = try AgentFocusAndTypePlan(snapshot: before, ref: "e2", context: context(), pid: 1234)
+        let after = try make(later, complete: complete, context: fresh)
+        #expect(plan.replacementBaseline(before: before, after: after, context: fresh, pid: pid) == nil)
+    }
+
     @Test("A stop with no typed reason never points at receipts that do not exist")
     func untypedStops() {
         struct Unknown: Error {}
