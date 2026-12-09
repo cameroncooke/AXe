@@ -187,7 +187,8 @@ public struct RuntimeSnapshotElement: Codable, Equatable, Sendable {
         return RuntimeSnapshotBuilder.roundedCentre(of: frame)
     }
 
-    /// Logical swipe points inside this element, matching rs/1 `swipe --within-element-ref`.
+    /// Logical swipe points inside this element, matching rs/1 `swipe --within-element-ref` at the
+    /// default distance. A smaller distance is that fraction of the element, held inside the insets.
     public func swipePoints(
         direction: RuntimeSwipeDirection,
         distance: Double = 1
@@ -670,11 +671,15 @@ public enum RuntimeSnapshotBuilder {
         let top = jsRound(frame.y + verticalInset)
         let bottom = jsRound(frame.y + frame.height - verticalInset)
 
+        // `distance` is a fraction of the frame's own width or height, and the stroke never reaches
+        // into the insets. It used to be a fraction of what the insets leave, so 0.7 across a 393 pt
+        // frame moved 193 pt, under half of it, and a Home screen page fell back (iOS 27.3). The
+        // default of 1 is the same stroke as before.
         let stroke = min(max(distance, 0), 1)
         let horizontalCentre = (left + right) / 2
         let verticalCentre = (top + bottom) / 2
-        let horizontalHalfStroke = ((right - left) * stroke) / 2
-        let verticalHalfStroke = ((bottom - top) * stroke) / 2
+        let horizontalHalfStroke = min(frame.width * stroke, right - left) / 2
+        let verticalHalfStroke = min(frame.height * stroke, bottom - top) / 2
 
         let from: AgentPoint
         let to: AgentPoint

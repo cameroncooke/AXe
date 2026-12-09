@@ -166,7 +166,7 @@ Gesture and path guards have their own typed codes (for example `swipeHitChanged
    - Already focused field: `type <TEXT>` with its current `typeText` ref.
    - Current tap-capable text field: `type <TEXT> --agent --focus --snapshot-id <UUID> --ref <REF>` focuses and types in one command. Inspect both phase receipts and use the replacement capture.
    - Typing does not clear existing text. The keys come from the simulator's keyboard layout (`type --layout`, `auto` by default); the 256-byte bound and per-key focus checks apply.
-   - Scroll area: `swipe --agent --udid <UDID> --snapshot-id <UUID> --ref <REF> --direction up --distance 0.5`. Direction is finger movement. Agent swipes (ref or coordinates) slow to rest before lift-off, so the content moves about that distance without a fling; the reply carries the settled screen.
+   - Scroll area: `swipe --agent --udid <UDID> --snapshot-id <UUID> --ref <REF> --direction up --distance 0.5`. Direction is finger movement. Agent swipes (ref or coordinates) slow to rest before lift-off, so the content moves about that distance without a fling; the reply carries the settled screen. `--distance` is the fraction of the area's width or height the finger crosses (default 1). The stroke keeps 15% clear of each edge, so on most areas 0.7 and above are the same stroke, the longest there is. Turning a page (the Home screen, a paged carousel) needs more than half the width: leave `--distance` out there.
 5. After input, use the replacement capture or read again.
    - Treat changed UI, boot, PID, display, hinge, rotation or geometry as stale, including changes made outside AXe; refresh and resolve again.
    - A refusal before input that carries a capture is already the fresh read; plan from it.

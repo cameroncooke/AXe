@@ -57,7 +57,7 @@ struct Swipe: PhysicalDeviceCommand {
     @Option(name: .customLong("direction"), help: "Agent only: swipe up, down, left or right inside the --ref element.")
     var agentDirection: RuntimeSwipeDirection?
 
-    @Option(name: .customLong("distance"), help: "Agent only: fraction of the element to cross, above 0 to 1 (default 1).")
+    @Option(name: .customLong("distance"), help: "Agent only: fraction of the element's width or height to cross, above 0 to 1 (default 1). The stroke stays clear of the element's edges, so 0.7 and above are usually the same stroke.")
     var agentDistance: Double?
 
     func validate() throws {

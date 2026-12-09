@@ -151,6 +151,30 @@ struct RuntimeSnapshotTests {
         #expect(down.to == up.from)
     }
 
+    @Test("A swipe distance is a fraction of the frame, held inside the insets")
+    func swipeDistanceIsAFractionOfTheFrame() throws {
+        let area = RuntimeSnapshotElement(ref: "e1", role: .scrollView, frame: viewport, actions: [.swipeWithin])
+        let full = try #require(area.swipePoints(direction: .up))
+
+        // Half of 844 points is 422, centred where the full stroke is.
+        let half = try #require(area.swipePoints(direction: .up, distance: 0.5))
+        #expect(half.from == AgentPoint(x: 195, y: 633) && half.to == AgentPoint(x: 195, y: 211))
+
+        // 0.7 of the frame is all the insets leave, so it is the full stroke; so is anything above it.
+        for distance in [0.7, 0.85, 1] {
+            let stroke = try #require(area.swipePoints(direction: .up, distance: distance))
+            #expect(stroke.from == full.from && stroke.to == full.to)
+        }
+
+        // Across a 393 point frame, 0.7 crosses 275 points: more than half of it, which a page needs.
+        let page = RuntimeSnapshotElement(ref: "e2", role: .scrollView,
+            frame: AgentFrame(x: 0, y: 0, width: 393, height: 852), actions: [.swipeWithin])
+        let left = try #require(page.swipePoints(direction: .left, distance: 0.7))
+        #expect(left.from.x == 334 && left.to.x == 59)
+        let right = try #require(page.swipePoints(direction: .right, distance: 0.3))
+        #expect(right.from.x == 138 && right.to.x == 255)
+    }
+
     @Test("Display labels and field values keep exact whitespace", arguments: [
         " leading", "trailing ", " repeated  spaces ", "line one\nline two\t\r", "left|right\\literal",
     ])

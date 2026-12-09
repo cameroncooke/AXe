@@ -910,8 +910,9 @@ func layoutPageSwipeDistance(page: UIElement.Frame, record: PlaygroundControlsDo
     let x = round(page.x + page.width / 2)
     let nested = ["feature.pad", "feature.list", "feature.canvas"].compactMap { record.geometry[$0] }
     return [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].first { distance in
-        let start = (x, round((top + bottom) / 2 + (bottom - top) * distance / 2))
-        return (bottom - top) * distance >= 60 && !nested.contains { rect in
+        let stroke = min(page.height * distance, bottom - top)
+        let start = (x, round((top + bottom) / 2 + stroke / 2))
+        return stroke >= 60 && !nested.contains { rect in
             start.0 >= rect.x - 4 && start.0 <= rect.x + rect.width + 4 && start.1 >= rect.y - 8 && start.1 <= rect.y + rect.height + 8
         }
     }
