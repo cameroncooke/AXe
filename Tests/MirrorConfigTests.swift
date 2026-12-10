@@ -127,12 +127,15 @@ struct MirrorConfigTests {
         #expect(MirrorViewerRules.problemShows(for: build, build: nil, app: nil))                     // the list of every app
     }
 
-    @Test("A build iOS never came for is said to be one, and one it fetched is left to iOS's own question")
+    @Test("A build iOS never fetched is said to be one, with whether iOS never connected or connected and hung up")
     func handOver() {
-        #expect(MirrorViewerRules.handOverProblem(fetched: true) == nil)
-        let problem = MirrorViewerRules.handOverProblem(fetched: false)
-        #expect(problem?.title == "iOS did not come for the build")
-        #expect(problem?.message.contains("Try again") == true)
+        // Fetched: iOS asks the person itself, whatever else called.
+        #expect(MirrorViewerRules.handOverProblem(fetched: true, hungUp: false) == nil)
+        #expect(MirrorViewerRules.handOverProblem(fetched: true, hungUp: true) == nil)
+        let never = MirrorViewerRules.handOverProblem(fetched: false, hungUp: false)
+        #expect(never?.title == "iOS did not come for the build" && never?.message.contains("never connected") == true)
+        let hungUp = MirrorViewerRules.handOverProblem(fetched: false, hungUp: true)
+        #expect(hungUp?.title == "iOS would not take the build from this device" && hungUp?.message.contains("Certificate Trust Settings") == true)
         // Long enough for iOS to fetch a manifest from the device itself, short enough to still be watching.
         #expect(MirrorViewerRules.handOverLimit >= 5 && MirrorViewerRules.handOverLimit <= 20)
     }

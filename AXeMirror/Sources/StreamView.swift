@@ -1057,6 +1057,8 @@ final class StreamSession {
     @ObservationIgnored private var installServer: LocalInstallServer?
     /// The build whose hand-over to iOS is being made ready (`hand`), so that a second tap makes no second one.
     @ObservationIgnored private var handing: String?
+    /// Whether a caller of the server has gone away without asking for anything since a build was last offered to iOS.
+    @ObservationIgnored private var hungUpOn = false
     /// Waits to see whether iOS comes for the build it was offered (`open`).
     @ObservationIgnored private var handWatch: Task<Void, Never>?
     @ObservationIgnored private var askedForIdentity = false
@@ -1096,7 +1098,7 @@ final class StreamSession {
         installIdentity = identity
         installServer?.stop()
         installServer = LocalInstallServer(identity: identity)
-        installServer?.onFetched = { [weak self] id, what in self?.takenByIOS = (id, what) }
+        watchInstallServer()
         localInstall = installServer == nil ? .unavailable : .notTrusted
         checkLocalInstall()
     }
@@ -1108,6 +1110,12 @@ final class StreamSession {
         Task { @MainActor [weak self] in await self?.refreshLocalInstall() }
     }
 
+    /// Has the server say what iOS's installer does with it: what it fetched, and that it hung up.
+    private func watchInstallServer() {
+        installServer?.onFetched = { [weak self] id, what in self?.takenByIOS = (id, what) }
+        installServer?.onHungUp = { [weak self] in self?.hungUpOn = true }
+    }
+
     /// The same, for a caller that waits for the answer: `localInstall` says it when this returns.
     private func refreshLocalInstall() async {
         guard let identity = installIdentity, let server = installServer else { return }
@@ -1116,7 +1124,7 @@ final class StreamSession {
         if await !server.isAlive(), installServer === server {
             server.stop()
             installServer = LocalInstallServer(identity: identity)
-            installServer?.onFetched = { [weak self] id, what in self?.takenByIOS = (id, what) }
+            watchInstallServer()
         }
         guard let port = installServer?.securePort else {
             // No server could be started in the old one's place. It went on saying it was ready.
@@ -1388,6 +1396,7 @@ final class StreamSession {
                 self.lastHanded = build.id
                 self.agreedTo = nil
                 self.takenByIOS = nil
+                self.hungUpOn = false
                 self.stayAwake()
                 self.open(build, link)
             case .notTrusted:
@@ -1510,7 +1519,7 @@ final class StreamSession {
                 try? await Task.sleep(nanoseconds: UInt64(MirrorViewerRules.handOverLimit * 1_000_000_000))
                 // Only while the person is still waiting on this build: not over a fetch or a problem of another.
                 guard !Task.isCancelled, let self, self.lastHanded == build.id, self.fetching == nil, self.installProblem == nil,
-                      let problem = MirrorViewerRules.handOverProblem(fetched: self.takenByIOS?.id == build.id) else { return }
+                      let problem = MirrorViewerRules.handOverProblem(fetched: self.takenByIOS?.id == build.id, hungUp: self.hungUpOn) else { return }
                 self.installStarted = nil
                 self.installProblem = (build, problem.title, problem.message)
             }

@@ -105,12 +105,18 @@ enum MirrorViewerRules {
     /// anything; the rest is allowance for a busy device.
     static let handOverLimit: Double = 12
 
-    /// What to say when that time is up: nothing when iOS fetched the manifest, as it then asks
-    /// the person itself, and otherwise that it never came, with what has been seen to clear it.
-    static func handOverProblem(fetched: Bool) -> (title: String, message: String)? {
+    /// What to say when that time is up. Nothing when iOS fetched the manifest, as it then asks the
+    /// person itself. When it connected and went away without asking for anything, that: it is
+    /// what iOS does when it does not trust the certificate (measured on an iPhone, iOS 27.3).
+    /// Otherwise that it never came, with what has been seen to clear it.
+    static func handOverProblem(fetched: Bool, hungUp: Bool) -> (title: String, message: String)? {
         guard !fetched else { return nil }
+        if hungUp {
+            return ("iOS would not take the build from this device",
+                    "iOS connected for the build and hung up before asking for it, as it does when it does not trust your Mac’s certificate. Check that the certificate is still switched on in Settings, under General, About, Certificate Trust Settings, then try again.")
+        }
         return ("iOS did not come for the build",
-                "This device offered it to iOS, which never fetched it, so it will not ask to install it. Try again. If it happens again, close AXe Mirror in the app switcher and open it, or restart this device.")
+                "This device offered it to iOS, which never connected to fetch it, so it will not ask to install it. Try again. If it happens again, close AXe Mirror in the app switcher and open it, or restart this device.")
     }
 
     /// Whether a caller of the app's own build server is the device itself: its address is a

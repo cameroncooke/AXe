@@ -31,6 +31,9 @@ final class LocalInstallServer: @unchecked Sendable {
     private var builds: [String: Served] = [:]
     /// Called on the main queue when iOS's installer has fetched something: "manifest", "package".
     var onFetched: ((_ build: String, _ what: String) -> Void)?
+    /// Called on the main queue when a caller of the HTTPS server went away before it asked for
+    /// anything. iOS's installer does that when it does not trust the certificate.
+    var onHungUp: (() -> Void)?
 
     private(set) var securePort: UInt16 = 0
     private(set) var plainPort: UInt16 = 0
@@ -139,12 +142,18 @@ final class LocalInstallServer: @unchecked Sendable {
 
     private func read(_ connection: NWConnection, so far: Data, secure: Bool) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { [weak self] data, _, finished, error in
-            guard let self, error == nil else { connection.cancel(); return }
+            guard let self else { connection.cancel(); return }
             var received = far
             if let data { received.append(data) }
+            guard error == nil else {
+                if secure, received.isEmpty { self.hungUp() }
+                connection.cancel()
+                return
+            }
             if let end = received.range(of: Data("\r\n\r\n".utf8)) {
                 self.answer(connection, head: String(decoding: received[..<end.lowerBound], as: UTF8.self), secure: secure)
             } else if finished || received.count > 16 * 1024 {
+                if secure, received.isEmpty { self.hungUp() }
                 connection.cancel()
             } else {
                 self.read(connection, so: received, secure: secure)
@@ -195,6 +204,10 @@ final class LocalInstallServer: @unchecked Sendable {
         default:
             send(connection, status: "404 Not Found", type: "text/plain", body: Data(), bodiless: bodiless)
         }
+    }
+
+    private func hungUp() {
+        DispatchQueue.main.async { [weak self] in self?.onHungUp?() }
     }
 
     private func fetched(_ id: String, _ what: String) {

@@ -42,6 +42,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sys
 import tempfile
 import time
@@ -84,6 +85,14 @@ def all_nodes(tree):
         elif isinstance(node, dict):
             yield node
             stack.extend(node.get("children") or [])
+
+
+def listening(udid):
+    """The ports the AXe Mirror app on this simulator listens on: its server for builds, HTTPS and plain."""
+    listed = run(["xcrun", "simctl", "spawn", udid, "launchctl", "list"]).stdout
+    pid = next(line.split()[0] for line in listed.splitlines() if BUNDLE in line and line.split()[0].isdigit())
+    found = run(["lsof", "-nP", "-a", "-p", pid, "-iTCP", "-sTCP:LISTEN"], check=False).stdout
+    return sorted({int(match) for match in re.findall(r":(\d+) \(LISTEN\)", found)})
 
 
 def texts(node):
@@ -317,6 +326,22 @@ def main():
             check("Try Again offers the copy the device already holds to iOS again", again.get("build") == "4" and sending("Held App 2.0 (4)") == 1,
                   f"{sending('Held App 2.0 (4)')} fetches from the start")
             wait_for("the app to say so a second time", lambda: viewer.find(identifier="builds.problem"), 25)
+            # A caller that connects to the app's server and goes away without asking for anything,
+            # as iOS's installer does when it does not trust the certificate. The simulator shares
+            # this Mac's loopback, so the check plays that caller itself.
+            seen = len(events(host_log))
+            viewer.tap_id("builds.problem.retry")
+            wait_for("the build to be handed to iOS a third time", lambda: event(host_log, "installRequested", after=seen), 40)
+            ports = listening(udid)
+            for port in ports:
+                with socket.create_connection(("127.0.0.1", port), timeout=5):
+                    pass
+            dropped = wait_for("the app to say iOS hung up", lambda: viewer.find(identifier="builds.problem"), 25)
+            time.sleep(0.6)
+            shot(udid, "02a-ios-hung-up")
+            said = texts(dropped)
+            check("a caller that connects for the build and hangs up is said to be one, with where the certificate is switched on",
+                  "iOS would not take the build from this device" in said and "Certificate Trust Settings" in said and len(ports) == 2, f"{said}; ports {ports}")
             viewer.tap_id("builds.problem.dismiss")
             time.sleep(0.8)
             open_app(viewer, "com.example.other")
