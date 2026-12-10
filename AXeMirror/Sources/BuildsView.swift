@@ -57,6 +57,10 @@ struct BuildsList: View {
     /// The build a row opened, and the app whose builds one opened, by its bundle ID.
     @State private var shown: MirrorBuild?
     @State private var shownApp: String?
+    /// The group whose row for the rest of its builds was tapped.
+    @State private var shownGroup: MirrorBuildGroupPlace?
+    /// The order of an app's groups, chosen from the menu over them and remembered.
+    @AppStorage(MirrorBuildGroup.orderKey) private var groupOrder = MirrorBuildGroup.Order.latest
 
     var body: some View {
         list(BuildApp.group(session.builds))
@@ -67,6 +71,7 @@ struct BuildsList: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $shown) { BuildsPlace(session: session, macName: macName, app: nil, build: $0.id) }
             .navigationDestination(item: $shownApp) { BuildsPlace(session: session, macName: macName, app: $0, build: nil) }
+            .navigationDestination(item: $shownGroup) { BuildsPlace(session: session, macName: macName, app: $0.app, build: nil, only: $0) }
             .navigationDestination(isPresented: $showsSetup) { LocalInstallSetup(session: session, macName: macName) }
             .onAppear {
                 // Only as the screen opens, for an Install tapped on the notice that led here: coming
@@ -111,16 +116,30 @@ struct BuildsList: View {
                     .padding(.vertical, 18)
                 }
             } else if apps.count == 1 {
-                // One app: nothing to choose between, so its builds are the list.
-                Section {
-                    ForEach(apps[0].builds) { build in
-                        BuildRow(build: build, session: session, picked: nil, install: { install(build) }) { shown = build }
+                // One app: nothing to choose between, so its builds are the list, under the
+                // names of the groups they were published in when they were.
+                let groups = MirrorBuildGroup.groups(of: apps[0].builds, order: groupOrder)
+                let flat = MirrorBuildGroup.isFlat(groups)
+                ForEach(groups) { group in
+                    Section {
+                        ForEach(flat ? group.builds : group.listed()) { build in
+                            BuildRow(build: build, session: session, picked: nil, install: { install(build) }) { shown = build }
+                        }
+                        if !flat, group.hasMore {
+                            BuildGroupMore(group: group) { shownGroup = MirrorBuildGroupPlace(app: apps[0].id, name: group.name) }
+                        }
+                    } header: {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if group.id == groups.first?.id { AppHeader(app: apps[0]) }
+                            if !flat, group.id == groups.first?.id { BuildGroupOrderMenu(order: $groupOrder) }
+                            if !flat { BuildGroupHeader(group: group) }
+                        }
+                    } footer: {
+                        if group.id == groups.last?.id {
+                            Text(route)
+                                .accessibilityIdentifier("builds.route")
+                        }
                     }
-                } header: {
-                    AppHeader(app: apps[0])
-                } footer: {
-                    Text(route)
-                        .accessibilityIdentifier("builds.route")
                 }
             } else {
                 Section {
@@ -305,6 +324,8 @@ struct HubApps: View {
     let session: StreamSession
     let macName: String
     @Binding var path: [HubPlace]
+    /// The order of an app's groups, chosen from the menu over them and remembered.
+    @AppStorage(MirrorBuildGroup.orderKey) private var groupOrder = MirrorBuildGroup.Order.latest
 
     var body: some View {
         let apps = BuildApp.group(session.builds)
@@ -340,10 +361,27 @@ struct HubApps: View {
                     // One app: nothing to choose between, so its builds are listed.
                     AppHeader(app: apps[0])
                         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 2)
-                    ForEach(apps[0].builds) { build in
-                        if build.id != apps[0].builds.first?.id { line }
-                        BuildRow(build: build, session: session, picked: nil, install: { install(build) }) { path.append(.build(build.id)) }
-                            .padding(.horizontal, 16).padding(.vertical, 6)
+                    let groups = MirrorBuildGroup.groups(of: apps[0].builds, order: groupOrder)
+                    let flat = MirrorBuildGroup.isFlat(groups)
+                    if !flat {
+                        BuildGroupOrderMenu(order: $groupOrder)
+                            .padding(.horizontal, 16).padding(.top, 12)
+                    }
+                    ForEach(groups) { group in
+                        if !flat {
+                            BuildGroupHeader(group: group)
+                                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
+                        }
+                        ForEach(flat ? group.builds : group.listed()) { build in
+                            if build.id != group.builds.first?.id { line }
+                            BuildRow(build: build, session: session, picked: nil, install: { install(build) }) { path.append(.build(build.id)) }
+                                .padding(.horizontal, 16).padding(.vertical, 6)
+                        }
+                        if !flat, group.hasMore {
+                            line
+                            BuildGroupMore(group: group) { path.append(.group(MirrorBuildGroupPlace(app: apps[0].id, name: group.name))) }
+                                .padding(.horizontal, 16).padding(.vertical, 12)
+                        }
                     }
                 } else {
                     ForEach(apps) { app in
@@ -383,14 +421,21 @@ struct BuildsPlace: View {
     let app: String?
     /// The build, by its ID, when it is one build.
     let build: String?
+    /// One of the app's groups, when it is all of that group's builds that were asked for: the
+    /// app's own list shows each group's newest few (`MirrorBuildGroup.listed`).
+    var only: MirrorBuildGroupPlace?
     /// Beside the list: the build chosen from it.
     @State private var chosen: String?
     @State private var showsSetup = false
+    /// The group whose row for the rest of its builds was tapped.
+    @State private var shownGroup: MirrorBuildGroupPlace?
+    /// The order of an app's groups, chosen from the menu over them and remembered.
+    @AppStorage(MirrorBuildGroup.orderKey) private var groupOrder = MirrorBuildGroup.Order.latest
 
     var body: some View {
         let asked = build.flatMap { id in session.builds.first { $0.id == id } }
         let bundleID = app ?? asked?.bundleID
-        let builds = session.builds.filter { $0.bundleID == bundleID }
+        let builds = only?.builds(in: session.builds) ?? session.builds.filter { $0.bundleID == bundleID }
         let current = builds.first { $0.id == chosen } ?? asked ?? builds.first
         Group {
             if let current {
@@ -399,17 +444,36 @@ struct BuildsPlace: View {
                     // the two stand side by side, the same distance from everything around them.
                     ScrollView {
                         VStack(spacing: 0) {
-                            ForEach(builds) { build in
-                                if build.id != builds.first?.id { Divider().overlay(Color.white.opacity(0.06)).padding(.leading, 16) }
-                                BuildRow(build: build, session: session, picked: build.id == current.id, install: {
-                                    // What comes of it is said with the build, so the build is shown.
-                                    chosen = build.id
-                                    install(build)
-                                }) {
-                                    withAnimation(.easeOut(duration: 0.2)) { chosen = build.id }
+                            let groups = MirrorBuildGroup.groups(of: builds, order: groupOrder)
+                            // One group on a screen of its own is all of its builds, under its name.
+                            let flat = MirrorBuildGroup.isFlat(groups) && only == nil
+                            let whole = flat || only != nil
+                            if !whole {
+                                BuildGroupOrderMenu(order: $groupOrder)
+                                    .padding(.horizontal, 16).padding(.top, 14)
+                            }
+                            ForEach(groups) { group in
+                                if !flat {
+                                    BuildGroupHeader(group: group)
+                                        .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 6)
                                 }
-                                .padding(.horizontal, 16).padding(.vertical, 8)
-                                .background(build.id == current.id ? Color.accentColor.opacity(0.26) : Color.clear)
+                                ForEach(whole ? group.builds : group.listed(with: current.id)) { build in
+                                    if build.id != group.builds.first?.id { Divider().overlay(Color.white.opacity(0.06)).padding(.leading, 16) }
+                                    BuildRow(build: build, session: session, picked: build.id == current.id, install: {
+                                        // What comes of it is said with the build, so the build is shown.
+                                        chosen = build.id
+                                        install(build)
+                                    }) {
+                                        withAnimation(.easeOut(duration: 0.2)) { chosen = build.id }
+                                    }
+                                    .padding(.horizontal, 16).padding(.vertical, 8)
+                                    .background(build.id == current.id ? Color.accentColor.opacity(0.26) : Color.clear)
+                                }
+                                if !whole, group.hasMore {
+                                    Divider().overlay(Color.white.opacity(0.06)).padding(.leading, 16)
+                                    BuildGroupMore(group: group) { shownGroup = MirrorBuildGroupPlace(app: bundleID ?? "", name: group.name) }
+                                        .padding(.horizontal, 16).padding(.vertical, 12)
+                                }
                             }
                         }
                         .background(Color.white.opacity(0.06))
@@ -430,7 +494,7 @@ struct BuildsPlace: View {
                     if let asked {
                         BuildDetail(build: asked, session: session, macName: macName)
                     } else {
-                        AppBuilds(bundleID: bundleID ?? "", session: session, macName: macName)
+                        AppBuilds(bundleID: bundleID ?? "", only: only, session: session, macName: macName)
                     }
                 }
             } else {
@@ -445,6 +509,7 @@ struct BuildsPlace: View {
         // screens bring their own.
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $showsSetup) { LocalInstallSetup(session: session, macName: macName) }
+        .navigationDestination(item: $shownGroup) { BuildsPlace(session: session, macName: macName, app: $0.app, build: nil, only: $0) }
     }
 
     /// Side by side: the room between the pair and the screen's edges, and between the two.
@@ -492,6 +557,35 @@ private struct AppHeader: View {
         .padding(.bottom, 4)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("builds.app.header")
+    }
+}
+
+/// A group's name over its builds, with what the group is about: the builds of one feature or
+/// branch, apart from the app's other builds. The builds published in no group come under a name
+/// of their own. Only an app with a group among its builds has these.
+private struct BuildGroupHeader: View {
+    let group: MirrorBuildGroup
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if group.name != nil {
+                    Image(systemName: "square.stack.3d.up.fill").font(.footnote).foregroundStyle(.tint)
+                }
+                Text(group.name ?? "Other builds").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                Spacer(minLength: 4)
+                Text(group.builds.count == 1 ? "1 build" : "\(group.builds.count) builds").font(.footnote).foregroundStyle(.secondary)
+            }
+            if let description = group.description {
+                Text(description).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textCase(nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("builds.group.\(group.name ?? "")")
     }
 }
 
@@ -543,7 +637,7 @@ private struct AppRow: View {
             } else {
                 Button(action: installLatest) {
                     Text("Install Latest Build")
-                    Text(newest.versionText)
+                    Text(newest.group.map { "\(newest.versionText) · \($0)" } ?? newest.versionText)
                     Image(systemName: "arrow.down.app")
                 }
                 .disabled(session.fetching != nil || session.state != .connected)
@@ -561,27 +655,48 @@ private struct AppRow: View {
     }
 }
 
-/// One app's builds, newest first: behind the app's row on a narrow screen.
+/// One app's builds, newest first: behind the app's row on a narrow screen. With `only`, all the
+/// builds of one of its groups: behind the row under the group's newest few.
 struct AppBuilds: View {
     let bundleID: String
+    var only: MirrorBuildGroupPlace?
     let session: StreamSession
     let macName: String
     @State private var shown: MirrorBuild?
     @State private var showsSetup = false
+    @State private var shownGroup: MirrorBuildGroupPlace?
+    /// The order of an app's groups, chosen from the menu over them and remembered.
+    @AppStorage(MirrorBuildGroup.orderKey) private var groupOrder = MirrorBuildGroup.Order.latest
 
     var body: some View {
-        let builds = session.builds.filter { $0.bundleID == bundleID }
+        let builds = only?.builds(in: session.builds) ?? session.builds.filter { $0.bundleID == bundleID }
         List {
             BuildStatus(session: session, macName: macName, build: nil, app: bundleID, inList: true)
             if builds.isEmpty {
-                Section { Text("\(macName) no longer has builds of this app.").foregroundStyle(.secondary) }
+                Section { Text(only == nil ? "\(macName) no longer has builds of this app." : "\(macName) no longer has these builds.").foregroundStyle(.secondary) }
             } else {
-                Section {
-                    ForEach(builds) { build in
-                        BuildRow(build: build, session: session, picked: nil, install: {
-                            session.install(build)
-                            if session.pendingInstall != nil { showsSetup = true }
-                        }) { shown = build }
+                let groups = MirrorBuildGroup.groups(of: builds, order: groupOrder)
+                // One group on a screen of its own is all of its builds, under its name.
+                let flat = MirrorBuildGroup.isFlat(groups) && only == nil
+                let whole = flat || only != nil
+                ForEach(groups) { group in
+                    Section {
+                        ForEach(whole ? group.builds : group.listed()) { build in
+                            BuildRow(build: build, session: session, picked: nil, install: {
+                                session.install(build)
+                                if session.pendingInstall != nil { showsSetup = true }
+                            }) { shown = build }
+                        }
+                        if !whole, group.hasMore {
+                            BuildGroupMore(group: group) { shownGroup = MirrorBuildGroupPlace(app: bundleID, name: group.name) }
+                        }
+                    } header: {
+                        if !flat {
+                            VStack(alignment: .leading, spacing: 12) {
+                                if !whole, group.id == groups.first?.id { BuildGroupOrderMenu(order: $groupOrder) }
+                                BuildGroupHeader(group: group)
+                            }
+                        }
                     }
                 }
             }
@@ -594,7 +709,59 @@ struct AppBuilds: View {
         .navigationTitle(builds.first?.name ?? "Builds")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $shown) { BuildDetail(build: $0, session: session, macName: macName) }
+        .navigationDestination(item: $shownGroup) { AppBuilds(bundleID: $0.app, only: $0, session: session, macName: macName) }
         .navigationDestination(isPresented: $showsSetup) { LocalInstallSetup(session: session, macName: macName) }
+    }
+}
+
+/// Over an app's groups: how they are ordered, as a menu that changes it. By their newest build,
+/// which is how they come, or by name, which keeps each group in its place as builds arrive.
+private struct BuildGroupOrderMenu: View {
+    @Binding var order: MirrorBuildGroup.Order
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("Groups").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Menu {
+                Picker("Order", selection: $order) {
+                    Label("Latest Build First", systemImage: "clock").tag(MirrorBuildGroup.Order.latest)
+                    Label("By Name", systemImage: "textformat").tag(MirrorBuildGroup.Order.name)
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(order == .latest ? "Latest first" : "By name")
+                    Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+                }
+                .font(.footnote).foregroundStyle(.tint)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Order of groups")
+            .accessibilityValue(order == .latest ? "Latest build first" : "By name")
+            .accessibilityIdentifier("builds.groups.order")
+        }
+        .textCase(nil)
+    }
+}
+
+/// The row under a group's newest few builds, when it has more: it opens all of the group's
+/// builds on a screen of their own, and says how many there are.
+private struct BuildGroupMore: View {
+    let group: MirrorBuildGroup
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Text("All \(group.builds.count) builds").font(.subheadline).foregroundStyle(.tint)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows every build of \(group.name ?? "the app's other builds")")
+        .accessibilityIdentifier("builds.group.more.\(group.name ?? "")")
     }
 }
 
@@ -683,6 +850,7 @@ private struct BuildPane: View {
                         Text(build.name).font(.title2.weight(.bold)).lineLimit(2).minimumScaleFactor(0.8)
                         // Whether it is the build installed is said on its row, beside this.
                         Text("Version \(build.versionText)").font(.subheadline).foregroundStyle(.secondary)
+                        if let group = build.group { BuildGroupName(name: group) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     InstallControl(build: build, session: session, style: .pane, install: install)
@@ -703,6 +871,7 @@ private struct BuildPane: View {
                         if let published = build.published {
                             tile("Published", Date(timeIntervalSince1970: published).formatted(date: .abbreviated, time: .shortened))
                         }
+                        if let group = build.group { tile("Group", group) }
                         if let size = build.size { tile("Download size", MirrorInstallRoom.size(size)) }
                         if let installed = build.installedSize { tile("Installed size", MirrorInstallRoom.size(installed)) }
                         if let minimumOS = build.minimumOS { tile("Requires", "iOS \(minimumOS) or later") }
@@ -820,6 +989,7 @@ struct BuildDetail: View {
                             Text("Version \(build.versionText)").font(.subheadline).foregroundStyle(.secondary)
                             BuildBadge(build: build)
                         }
+                        if let group = build.group { BuildGroupName(name: group) }
                     }
                     InstallControl(build: build, session: session, style: .banner) {
                         session.install(build)
@@ -843,6 +1013,7 @@ struct BuildDetail: View {
             Section("Details") {
                 fact("Version", build.version)
                 if !build.build.isEmpty { fact("Build", build.build) }
+                if let group = build.group { fact("Group", group) }
                 if let published = build.published {
                     fact("Published", Date(timeIntervalSince1970: published).formatted(date: .abbreviated, time: .shortened))
                 }
@@ -883,6 +1054,24 @@ struct BuildDetail: View {
 
     private func fact(_ name: String, _ value: String) -> some View {
         LabeledContent(name) { Text(value).multilineTextAlignment(.trailing).textSelection(.enabled) }
+    }
+}
+
+/// The group a build is in, under its version on the build's own screen: which line of work this
+/// build is from, for a build reached without going through its group's list.
+private struct BuildGroupName: View {
+    let name: String
+
+    var body: some View {
+        // Not a Label: centred under the version, a label stands its icon well apart from its name.
+        HStack(spacing: 5) {
+            Image(systemName: "square.stack.3d.up.fill")
+            Text(name).lineLimit(1)
+        }
+        .font(.footnote.weight(.medium)).foregroundStyle(.tint)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Group \(name)")
+            .accessibilityIdentifier("builds.detail.group")
     }
 }
 

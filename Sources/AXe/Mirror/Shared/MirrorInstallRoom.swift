@@ -52,7 +52,8 @@ struct MirrorInstallRoom: Equatable, Sendable {
         let large = toFetch > Self.largeDownload
         let left = leftAfter.flatMap { $0 < Self.tight ? $0 : nil }
         guard large || left != nil else { return .install }
-        var message = "\(name) is a \(Self.size(package)) download"
+        // "is 800 MB to download", not "a 800 MB download": the size starts with any number.
+        var message = "\(name) is \(Self.size(package)) to download"
         if let installed { message += " and takes \(Self.size(installed)) once installed" }
         message += "."
         if held > 0, toFetch > 0 { message += " \(Self.size(toFetch)) of it is still to come." }

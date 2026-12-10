@@ -9,6 +9,8 @@ enum HubPlace: Hashable {
     case app(String)
     /// One build, by its ID.
     case build(String)
+    /// All the builds of one of an app's groups.
+    case group(MirrorBuildGroupPlace)
     /// The one-time setup that lets this device install builds.
     case setup
 }
@@ -92,6 +94,7 @@ struct MacHub: View {
                 case .allSimulators: AllSimulators(session: session, macName: macName)
                 case .app(let bundleID): BuildsPlace(session: session, macName: macName, app: bundleID, build: nil)
                 case .build(let id): BuildsPlace(session: session, macName: macName, app: nil, build: id)
+                case .group(let place): BuildsPlace(session: session, macName: macName, app: place.app, build: nil, only: place)
                 case .setup: LocalInstallSetup(session: session, macName: macName)
                 }
             }

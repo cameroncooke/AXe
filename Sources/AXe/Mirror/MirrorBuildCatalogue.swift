@@ -45,11 +45,14 @@ struct MirrorBuildCatalogue: Sendable {
         // The app shows the start of the notes in its list and all of them on the build's own
         // screen. Something far longer than release notes is cut, so the list stays small to send.
         let notes = text("notes").map { $0.count > 4000 ? String($0.prefix(4000)) + "…" : $0 }
+        // A group's name that is not one, as a file written by hand might hold, puts the build in no group.
+        let group = text("group").flatMap(MirrorBuildGroup.name(from:))
         return MirrorBuild(id: text("build_id") ?? fallbackID, name: text("name") ?? bundleID, bundleID: bundleID, version: version,
                            build: text("build_number") ?? "", notes: notes, published: text("published_at").flatMap(seconds(of:)),
                            expires: text("expires_at").flatMap(seconds(of:)), size: fields["size_bytes"] as? Int,
                            minimumOS: text("minimum_os"), sha256: text("sha256"), devices: fields["device_count"] as? Int,
-                           installedSize: (fields["installed_size_bytes"] as? Int).flatMap { $0 > 0 ? $0 : nil })
+                           installedSize: (fields["installed_size_bytes"] as? Int).flatMap { $0 > 0 ? $0 : nil },
+                           group: group, groupDescription: group == nil ? nil : text("group_description").flatMap(MirrorBuildGroup.description(from:)))
     }
 
     /// An ISO 8601 time, with or without fractions of a second, as seconds since 1970.

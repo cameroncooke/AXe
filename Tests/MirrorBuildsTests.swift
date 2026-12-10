@@ -212,6 +212,116 @@ struct MirrorBuildsTests {
         #expect(throws: CLIError.self) { try store.setNotes("x", matching: "ffff") }
     }
 
+    @Test("A build is put in a group and taken out, and nothing else about it changes")
+    func groupsABuild() throws {
+        let (store, ids) = try stocked()
+        defer { try? FileManager.default.removeItem(at: store.root) }
+        let before = try #require(store.build(bundleID: "com.example.app", buildID: ids["b"]!))
+        #expect(before.group == nil)
+        let grouped = try store.setGroup("  Downloads ", description: "Resumable downloads,\nwith cancel.", matching: String(ids["b"]!.prefix(8)))
+        #expect(grouped.group == "Downloads" && grouped.groupDescription == "Resumable downloads, with cancel.")
+        var after = try #require(store.build(bundleID: "com.example.app", buildID: ids["b"]!))
+        #expect(after.group == "Downloads" && after.groupDescription == "Resumable downloads, with cancel.")
+        after.group = nil
+        after.groupDescription = nil
+        #expect(after == before)
+        // The same group again, with nothing said about it, keeps what was said; another group does not.
+        #expect(try store.setGroup("Downloads", matching: ids["b"]!).groupDescription == "Resumable downloads, with cancel.")
+        #expect(try store.setGroup("Uploads", matching: ids["b"]!).groupDescription == nil)
+        // An empty name takes it out, and the store's description has no group left in it.
+        #expect(try store.setGroup("", matching: ids["b"]!).group == nil)
+        #expect(try #require(store.build(bundleID: "com.example.app", buildID: ids["b"]!)) == before)
+        let file = store.folder(bundleID: "com.example.app", buildID: ids["b"]!).appendingPathComponent("metadata.json")
+        #expect(!String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("group"))
+        // A name that is none, and a build that is not there.
+        #expect(throws: CLIError.self) { try store.setGroup(String(repeating: "x", count: 41), matching: ids["b"]!) }
+        #expect(throws: CLIError.self) { try store.setGroup("two\nlines", matching: ids["b"]!) }
+        #expect(throws: CLIError.self) { try store.setGroup("Downloads", matching: "ffff") }
+    }
+
+    @Test("Keeping the newest builds keeps that many of each of an app's groups")
+    func keepsNewestOfEachGroup() throws {
+        let (store, ids) = try stocked()
+        defer { try? FileManager.default.removeItem(at: store.root) }
+        _ = try store.setGroup("Downloads", matching: ids["a"]!)
+        _ = try store.setGroup("Uploads", matching: ids["b"]!)
+        // One build in each group and one in none: each is its own newest.
+        #expect(try store.keep(newest: 1).isEmpty)
+        _ = try store.setGroup("Downloads", matching: ids["b"]!)
+        #expect(try store.keep(newest: 1).map(\.name) == ["a"])
+        #expect(store.list().map(\.name) == ["z", "c", "b"])
+    }
+
+    @Test("A build's group reaches the viewer, and a viewer from before groups still reads the list")
+    func groupOnTheWire() throws {
+        let build = try #require(MirrorBuildCatalogue.build(from: metadata(["group": "Downloads", "group_description": "Resumable downloads."]), fallbackID: "x"))
+        #expect(build.group == "Downloads" && build.groupDescription == "Resumable downloads.")
+        // No group, and a group that is no name: the build is in none, with nothing said of one.
+        #expect(try #require(MirrorBuildCatalogue.build(from: metadata(), fallbackID: "x")).group == nil)
+        let unnamed = try #require(MirrorBuildCatalogue.build(from: metadata(["group": "  ", "group_description": "About nothing."]), fallbackID: "x"))
+        #expect(unnamed.group == nil && unnamed.groupDescription == nil)
+        let sent = try JSONEncoder().encode(MirrorBuildList(builds: [build]))
+        #expect(try JSONDecoder().decode(MirrorBuildList.self, from: sent).builds.first?.group == "Downloads")
+        // The app in the App Store today reads a build as these fields and no others. A list
+        // with groups in it must still read there, as the flat list it always was.
+        struct Before: Decodable {
+            struct Build: Decodable {
+                var id: String, name: String, bundleID: String, version: String, build: String
+                var notes: String?, published: Double?, expires: Double?, size: Int?, minimumOS: String?, sha256: String?, devices: Int?
+            }
+            var builds: [Build]
+        }
+        let read = try JSONDecoder().decode(Before.self, from: sent)
+        #expect(read.builds.count == 1 && read.builds[0].name == "Example" && read.builds[0].size == 8_712_176)
+        // A build in no group is sent with no mention of one.
+        let plain = try #require(MirrorBuildCatalogue.build(from: metadata(), fallbackID: "x"))
+        #expect(!String(decoding: try JSONEncoder().encode(plain), as: UTF8.self).contains("group"))
+        // And a list from a Mac that has no groups reads here.
+        let older = Data(#"{"builds":[{"id":"a","name":"Example","bundleID":"com.example.app","version":"1.2","build":"7","size":100}]}"#.utf8)
+        #expect(try JSONDecoder().decode(MirrorBuildList.self, from: older).builds.first?.group == nil)
+    }
+
+    @Test("An app's builds are listed by group, the groups by their newest build, and as one list when none is in a group")
+    func listedByGroup() {
+        func build(_ id: String, _ group: String? = nil, _ about: String? = nil) -> MirrorBuild {
+            MirrorBuild(id: id, name: "Example", bundleID: "com.example.app", version: "1.2", build: id, group: group, groupDescription: about)
+        }
+        // Newest first, as the Mac sends them.
+        let groups = MirrorBuildGroup.groups(of: [build("6", "Uploads"), build("5", "Downloads"), build("4"), build("3", "Uploads", "Background uploads."),
+                                                  build("2", "Downloads", "Resumable downloads."), build("1")])
+        #expect(groups.map(\.name) == ["Uploads", "Downloads", nil])
+        #expect(groups.map { $0.builds.map(\.id) } == [["6", "3"], ["5", "2"], ["4", "1"]])
+        // What a group is about is its newest build's word on it, or the newest that has one.
+        #expect(groups.map(\.description) == ["Background uploads.", "Resumable downloads.", nil])
+        #expect(!MirrorBuildGroup.isFlat(groups))
+        let flat = MirrorBuildGroup.groups(of: [build("2"), build("1")])
+        #expect(flat.count == 1 && flat[0].builds.map(\.id) == ["2", "1"] && MirrorBuildGroup.isFlat(flat))
+        #expect(MirrorBuildGroup.groups(of: []).isEmpty && MirrorBuildGroup.isFlat([]))
+        // By name instead: as a person would sort them, capitals aside, with the builds in no group last.
+        #expect(MirrorBuildGroup.groups(of: [build("5"), build("4", "uploads"), build("3", "Build 10"), build("2", "Downloads"), build("1", "Build 9")], order: .name).map(\.name)
+                == ["Build 9", "Build 10", "Downloads", "uploads", nil])
+        #expect(MirrorBuildGroup.groups(of: [build("2"), build("1")], order: .name).map(\.name) == [nil])
+        #expect(MirrorBuildGroup.Order(rawValue: "name") == .name && MirrorBuildGroup.Order(rawValue: "other") == nil)
+        // An app's list shows a group's newest three; the rest are behind a row. The build shown
+        // beside the list on a wide screen stays in it when it is an older one.
+        let busy = MirrorBuildGroup(name: "Downloads", description: nil, builds: (1...5).reversed().map { build(String($0), "Downloads") })
+        #expect(busy.hasMore && busy.listed().map(\.id) == ["5", "4", "3"])
+        #expect(busy.listed(with: "1").map(\.id) == ["5", "4", "3", "1"] && busy.listed(with: "4").map(\.id) == ["5", "4", "3"])
+        #expect(!groups[0].hasMore && groups[0].listed().map(\.id) == ["6", "3"])
+        // A group's own screen is that app's builds in that group, and no other's.
+        let mixed = [build("6", "Uploads"), build("5", "Downloads"), build("4"), build("2", "Downloads"),
+                     MirrorBuild(id: "9", name: "Other", bundleID: "com.example.other", version: "1", build: "1", group: "Downloads")]
+        #expect(MirrorBuildGroupPlace(app: "com.example.app", name: "Downloads").builds(in: mixed).map(\.id) == ["5", "2"])
+        #expect(MirrorBuildGroupPlace(app: "com.example.app", name: nil).builds(in: mixed).map(\.id) == ["4"])
+        // Names differ by their letters as given: a group is what was typed.
+        #expect(MirrorBuildGroup.groups(of: [build("2", "downloads"), build("1", "Downloads")]).count == 2)
+        #expect(MirrorBuildGroup.name(from: " Downloads\n") == "Downloads")
+        #expect(MirrorBuildGroup.name(from: "") == nil && MirrorBuildGroup.name(from: "a\nb") == nil)
+        #expect(MirrorBuildGroup.name(from: String(repeating: "x", count: 40)) != nil && MirrorBuildGroup.name(from: String(repeating: "x", count: 41)) == nil)
+        #expect(MirrorBuildGroup.description(from: "  ") == nil)
+        #expect(MirrorBuildGroup.description(from: String(repeating: "x", count: 400))?.count == 301)
+    }
+
     @Test("What building left behind is counted and cleared, old folders alone when a date is given")
     func cleans() throws {
         let (store, _) = try stocked()

@@ -146,6 +146,13 @@ struct MirrorBuild: Codable, Hashable, Sendable, Identifiable {
     /// than `size`, the packed file that is fetched. Nil from a Mac that does not say, and for a
     /// build published before this was measured.
     var installedSize: Int?
+    /// The group the build was published in, when it was: the builds of one feature or branch,
+    /// which the app lists together under this name (`MirrorBuildGroup`). Nil for a build in no
+    /// group, and from a Mac that has none. An app from before groups does not read either field
+    /// and lists every build as it always did.
+    var group: String?
+    /// What the group is about, in a line, as whoever published the build put it.
+    var groupDescription: String?
 
     func isExpired(at now: Date = Date()) -> Bool {
         expires.map { $0 <= now.timeIntervalSince1970 } ?? false
@@ -161,6 +168,111 @@ struct MirrorBuild: Codable, Hashable, Sendable, Identifiable {
         guard let escaped = manifest.addingPercentEncoding(withAllowedCharacters: plain) else { return nil }
         return "itms-services://?action=download-manifest&url=" + escaped
     }
+}
+
+/// One of an app's groups, to open on a screen of its own: the app's bundle ID, and the group's
+/// name, nil for the app's builds in no group.
+struct MirrorBuildGroupPlace: Hashable, Sendable {
+    var app: String
+    var name: String?
+
+    /// The builds of that group among `builds`, in the order they came.
+    func builds(in builds: [MirrorBuild]) -> [MirrorBuild] {
+        builds.filter { $0.bundleID == app && $0.group.flatMap { $0.isEmpty ? nil : $0 } == name }
+    }
+}
+
+/// One app's builds as the app lists them: together under the name of the group each was
+/// published in, with the builds in no group as a group of their own.
+///
+/// Several lines of work on one app, each on its own branch, publish builds of the same app, and
+/// in one list by time they are shuffled together with nothing to say which is whose. A build
+/// published with a group is listed under it, with what the group is about. An app whose builds
+/// are in no group has the one list it always had (`isFlat`).
+struct MirrorBuildGroup: Identifiable, Equatable, Sendable {
+    /// The group's name; nil for the builds published in no group.
+    var name: String?
+    /// What the group is about: its newest build's word on it, or the newest that has one.
+    var description: String?
+    /// The group's builds, newest first.
+    var builds: [MirrorBuild]
+
+    var id: String { name.map { "group." + $0 } ?? "none" }
+
+    /// The order an app's groups are listed in, which the person chooses and the app remembers
+    /// (`orderKey`).
+    enum Order: String, CaseIterable, Sendable {
+        /// The group with the newest build first: what was worked on last is at the top.
+        case latest
+        /// By name, as a person would sort them ("Build 9" before "Build 10", capitals aside),
+        /// with the builds in no group last: each group keeps its place as builds arrive.
+        case name
+    }
+
+    /// Where the app keeps the chosen order.
+    static let orderKey = "MirrorBuildGroupOrder"
+
+    /// The builds by group, each group's newest first, and the groups in `order`. `builds` comes
+    /// newest first from the Mac.
+    static func groups(of builds: [MirrorBuild], order: Order = .latest) -> [MirrorBuildGroup] {
+        var found: [String?] = []
+        var byGroup: [String?: [MirrorBuild]] = [:]
+        for build in builds {
+            let name = build.group.flatMap { $0.isEmpty ? nil : $0 }
+            if byGroup[name] == nil { found.append(name) }
+            byGroup[name, default: []].append(build)
+        }
+        let groups = found.map { name in
+            let builds = byGroup[name] ?? []
+            return MirrorBuildGroup(name: name, description: name == nil ? nil : builds.lazy.compactMap(\.groupDescription).first { !$0.isEmpty }, builds: builds)
+        }
+        guard order == .name else { return groups }
+        // Stable, so that two names that sort alike stay in the order of their newest build.
+        return groups.enumerated().sorted { one, other in
+            guard let a = one.element.name else { return false }
+            guard let b = other.element.name else { return true }
+            let compared = a.localizedStandardCompare(b)
+            return compared == .orderedSame ? one.offset < other.offset : compared == .orderedAscending
+        }.map(\.element)
+    }
+
+    /// How many of a group's builds its app's list shows. A line of work that publishes often
+    /// would otherwise push every other group off the screen; the rest are a row away, on a
+    /// screen of the group's own.
+    static let listed = 3
+
+    /// The group's builds as its app's list shows them: the newest few, and `also` when it is an
+    /// older one, which is the build shown beside the list on a wide screen.
+    func listed(with also: String? = nil) -> [MirrorBuild] {
+        builds.enumerated().filter { $0.offset < Self.listed || $0.element.id == also }.map(\.element)
+    }
+
+    /// Whether the group has more builds than its app's list shows.
+    var hasMore: Bool { builds.count > Self.listed }
+
+    /// Whether these are builds in no group at all: one list, with nothing to head it.
+    static func isFlat(_ groups: [MirrorBuildGroup]) -> Bool {
+        groups.allSatisfy { $0.name == nil }
+    }
+
+    /// A group's name as it may be given: one line, trimmed, of 1 to `longestName` characters.
+    /// Nil for anything else.
+    static func name(from text: String) -> String? {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= longestName, !name.contains(where: \.isNewline) else { return nil }
+        return name
+    }
+
+    /// A group's description as it is kept: one line, trimmed, cut at `longestDescription`
+    /// characters. Nil when there is nothing to say.
+    static func description(from text: String) -> String? {
+        let line = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+        guard !line.isEmpty else { return nil }
+        return line.count > longestDescription ? String(line.prefix(longestDescription)) + "…" : line
+    }
+
+    static let longestName = 40
+    static let longestDescription = 300
 }
 
 struct MirrorBuildList: Codable, Equatable, Sendable {

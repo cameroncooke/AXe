@@ -246,11 +246,16 @@ struct MirrorPublishedBuild: Codable, Equatable, Sendable {
     /// The app tells the person both and checks the device has room. Nil for a build published
     /// before this was measured.
     var installedSizeBytes: Int?
+    /// The group the build was published in, and what the group is about (`MirrorBuildGroup`):
+    /// the builds of one feature or branch, listed together in the app. Nil for a build in none.
+    var group: String?
+    var groupDescription: String?
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version", buildID = "build_id", bundleID = "bundle_id", name, version
         case buildNumber = "build_number", minimumOS = "minimum_os", expiresAt = "expires_at", deviceCount = "device_count"
         case publishedAt = "published_at", sha256, sizeBytes = "size_bytes", notes, devices, installedSizeBytes = "installed_size_bytes"
+        case group, groupDescription = "group_description"
     }
 
     var versionText: String { "\(version) (\(buildNumber))" }
@@ -284,7 +289,9 @@ struct MirrorBuildStore: Equatable, Sendable {
 
     /// Checks an IPA and adds it to the store. The file is copied first and the copy is what is
     /// checked, so what is published is exactly what was checked, whatever happens to the original.
-    func publish(ipa: URL, notes: String = "", requiredDevices: [String] = [], now: Date = Date()) throws -> MirrorPublishedBuild {
+    func publish(ipa: URL, notes: String = "", group: String? = nil, groupDescription: String? = nil, requiredDevices: [String] = [], now: Date = Date()) throws -> MirrorPublishedBuild {
+        let group = try group.map(Self.groupName(from:))
+        let groupDescription = group == nil ? nil : groupDescription.flatMap(MirrorBuildGroup.description(from:))
         let buildID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let staging = root.appendingPathComponent(".staging", isDirectory: true).appendingPathComponent(buildID, isDirectory: true)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -298,7 +305,8 @@ struct MirrorBuildStore: Equatable, Sendable {
         let build = MirrorPublishedBuild(buildID: buildID, bundleID: inspection.bundleID, name: inspection.name, version: inspection.version,
                                          buildNumber: inspection.build, minimumOS: inspection.minimumOS, expiresAt: times.string(from: inspection.expires),
                                          deviceCount: inspection.devices.count, publishedAt: times.string(from: now), sha256: digest, sizeBytes: size, notes: notes,
-                                         devices: inspection.devices.sorted(), installedSizeBytes: inspection.installedBytes > 0 ? inspection.installedBytes : nil)
+                                         devices: inspection.devices.sorted(), installedSizeBytes: inspection.installedBytes > 0 ? inspection.installedBytes : nil,
+                                         group: group, groupDescription: groupDescription)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(build).write(to: staging.appendingPathComponent("metadata.json"))
@@ -355,13 +363,16 @@ struct MirrorBuildStore: Equatable, Sendable {
     func remove(matching text: String) throws -> [MirrorPublishedBuild] { try remove(matching: [text]) }
 
     /// Keeps the newest `count` builds of each app and removes the rest. Returns the ones removed.
+    /// Each of an app's groups keeps its own newest `count`, and so do the app's builds in no
+    /// group: a line of work that publishes often does not push another's builds out.
     func keep(newest count: Int) throws -> [MirrorPublishedBuild] {
         guard count >= 1 else { throw CLIError(errorDescription: "--keep takes a number of builds, 1 or more.", code: .invalidArguments) }
-        var seen: [String: Int] = [:]
+        var seen: [[String]: Int] = [:]
         var removed: [MirrorPublishedBuild] = []
         for build in list() {       // newest first
-            seen[build.bundleID, default: 0] += 1
-            if seen[build.bundleID, default: 0] > count { removed.append(build) }
+            let place = [build.bundleID, build.group ?? ""]
+            seen[place, default: 0] += 1
+            if seen[place, default: 0] > count { removed.append(build) }
         }
         for build in removed { try delete(build) }
         return removed
@@ -375,6 +386,37 @@ struct MirrorBuildStore: Equatable, Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(build).write(to: folder(bundleID: build.bundleID, buildID: build.buildID).appendingPathComponent("metadata.json"), options: .atomic)
         return build
+    }
+
+    /// Puts a build in a group, or with an empty name takes it out of the one it is in. A
+    /// description replaces the build's word on what the group is about; without one, the word it
+    /// had stays when the group is the same. Nothing else about the build changes.
+    func setGroup(_ name: String, description: String? = nil, matching text: String) throws -> MirrorPublishedBuild {
+        var build = try find(matching: text)
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            build.group = nil
+            build.groupDescription = nil
+        } else {
+            let group = try Self.groupName(from: name)
+            if let description {
+                build.groupDescription = MirrorBuildGroup.description(from: description)
+            } else if build.group != group {
+                build.groupDescription = nil
+            }
+            build.group = group
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try encoder.encode(build).write(to: folder(bundleID: build.bundleID, buildID: build.buildID).appendingPathComponent("metadata.json"), options: .atomic)
+        return build
+    }
+
+    /// A group's name as it was given, or the reason it cannot be one.
+    static func groupName(from text: String) throws -> String {
+        guard let name = MirrorBuildGroup.name(from: text) else {
+            throw CLIError(errorDescription: "A group's name is one line of 1 to \(MirrorBuildGroup.longestName) characters.", code: .invalidArguments)
+        }
+        return name
     }
 
     private func delete(_ build: MirrorPublishedBuild) throws {

@@ -700,7 +700,7 @@ private func report(_ build: MirrorPublishedBuild, store: MirrorBuildStore, json
         let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
         print(String(decoding: data, as: UTF8.self))
     } else {
-        print("Published \(build.name) \(build.versionText), build ID \(build.buildID).")
+        print("Published \(build.name) \(build.versionText), build ID \(build.buildID)\(build.group.map { ", in the group \($0)" } ?? "").")
         print("It is signed for \(build.deviceCount) registered device\(build.deviceCount == 1 ? "" : "s").")
         if let devices = build.devices, !known.isEmpty {
             let coverage = MirrorKnownDevices.coverage(of: devices, among: known)
@@ -710,6 +710,14 @@ private func report(_ build: MirrorPublishedBuild, store: MirrorBuildStore, json
         print("A running axe remote host offers it to paired devices within a few seconds: Apps, on the Mac's menu in the AXe Mirror app.")
         if let pages { print("Its web page, to install from a browser: \(pages.url(of: build))") }
     }
+}
+
+/// Refuses a group's name that cannot be one, and a description given with no group to describe.
+private func validateGroup(_ group: String?, description: String?) throws {
+    if let group, MirrorBuildGroup.name(from: group) == nil {
+        throw ValidationError("--group takes a name of 1 to \(MirrorBuildGroup.longestName) characters, on one line.")
+    }
+    if group == nil, description != nil { throw ValidationError("--group-description describes a group: give --group as well.") }
 }
 
 private func megabytes(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
@@ -736,6 +744,12 @@ struct MirrorPublishCommand: AsyncParsableCommand {
     @Option(name: .long, help: "A line or two for the person installing it: what changed.")
     var notes = ""
 
+    @Option(name: .long, help: "Publish the build in this group: the builds of one feature or branch, which the app lists together under this name.")
+    var group: String?
+
+    @Option(name: .customLong("group-description"), help: "What the group is about, in a line. The app shows it under the group's name.")
+    var groupDescription: String?
+
     @Option(name: .customLong("device"), help: "Refuse the IPA unless this device's UDID is in its provisioning profile. Repeat for more.")
     var devices: [String] = []
 
@@ -745,10 +759,14 @@ struct MirrorPublishCommand: AsyncParsableCommand {
     @Flag(name: .long, help: "Print the build as one JSON object.")
     var json = false
 
+    func validate() throws {
+        try validateGroup(group, description: groupDescription)
+    }
+
     func run() async throws {
         #if AXE_MIRROR
         let store = store(at: buildsFolder)
-        let build = try store.publish(ipa: URL(fileURLWithPath: (ipa as NSString).expandingTildeInPath), notes: notes, requiredDevices: devices)
+        let build = try store.publish(ipa: URL(fileURLWithPath: (ipa as NSString).expandingTildeInPath), notes: notes, group: group, groupDescription: groupDescription, requiredDevices: devices)
         try report(build, store: store, json: json)
         #else
         throw CLIError(errorDescription: "axe remote needs an Apple silicon Mac.", code: .commandFailed)
@@ -790,6 +808,12 @@ struct MirrorBuildCommand: AsyncParsableCommand {
     @Option(name: .long, help: "A line or two for the person installing it: what changed.")
     var notes = ""
 
+    @Option(name: .long, help: "Publish the build in this group: the builds of one feature or branch, which the app lists together under this name.")
+    var group: String?
+
+    @Option(name: .customLong("group-description"), help: "What the group is about, in a line. The app shows it under the group's name.")
+    var groupDescription: String?
+
     @Option(name: .customLong("device"), help: "Refuse the build unless this device's UDID is in its provisioning profile. Repeat for more.")
     var devices: [String] = []
 
@@ -804,6 +828,7 @@ struct MirrorBuildCommand: AsyncParsableCommand {
 
     func validate() throws {
         guard (project == nil) != (workspace == nil) else { throw ValidationError("Give --project or --workspace, one of them.") }
+        try validateGroup(group, description: groupDescription)
     }
 
     func run() async throws {
@@ -815,7 +840,7 @@ struct MirrorBuildCommand: AsyncParsableCommand {
                                      teamID: teamID, exportOptions: exportOptions, allowProvisioningUpdates: allowProvisioningUpdates)
         if !json { mirrorNote("Archiving \(scheme). Logs are in \(job.folder.path)") }
         let ipa = try job.run()
-        let build = try store.publish(ipa: ipa, notes: notes, requiredDevices: devices)
+        let build = try store.publish(ipa: ipa, notes: notes, group: group, groupDescription: groupDescription, requiredDevices: devices)
         // Published: the store has its own copy of the IPA, and the archive is hundreds of megabytes.
         if keepArchive {
             try job.keep()
@@ -838,7 +863,7 @@ struct MirrorBuildsCommand: AsyncParsableCommand {
         commandName: "builds",
         abstract: "List the builds this Mac offers paired devices, and manage them.",
         discussion: """
-        With no option, lists the builds, newest first. --remove takes one build ID or the start of one, and can be repeated; --keep removes all but the newest few of each app; --notes replaces a build's notes; --clean removes the archives and logs that builds which failed, or were built with --keep-archive, left behind. Removing a build stops it being offered. It does not take it off a device that has installed it: nothing can.
+        With no option, lists the builds, newest first. --remove takes one build ID or the start of one, and can be repeated; --keep removes all but the newest few of each app, and of each of an app's groups; --notes replaces a build's notes; --group puts a build in a group, or with an empty name takes it out; --clean removes the archives and logs that builds which failed, or were built with --keep-archive, left behind. Removing a build stops it being offered. It does not take it off a device that has installed it: nothing can.
         """
     )
 
@@ -854,6 +879,9 @@ struct MirrorBuildsCommand: AsyncParsableCommand {
     @Option(name: .long, parsing: .upToNextOption, help: "Replace a build's notes: the build's ID, then the notes.")
     var notes: [String] = []
 
+    @Option(name: .long, parsing: .upToNextOption, help: "Put a build in a group: the build's ID, the group's name, and if you like what the group is about. An empty name takes the build out of its group.")
+    var group: [String] = []
+
     @Flag(name: .long, help: "Remove the archives and logs that building left behind.")
     var clean = false
 
@@ -863,6 +891,10 @@ struct MirrorBuildsCommand: AsyncParsableCommand {
     func validate() throws {
         guard notes.isEmpty || notes.count == 2 else { throw ValidationError("--notes takes the build's ID and the notes: --notes 0a1b \"What changed\".") }
         if let keep, keep < 1 { throw ValidationError("--keep takes a number of builds, 1 or more.") }
+        guard group.isEmpty || group.count == 2 || group.count == 3 else {
+            throw ValidationError("--group takes the build's ID, the group's name and, if you like, what the group is about: --group 0a1b \"Downloads\" \"Resumable downloads\".")
+        }
+        if group.count >= 2, !group[1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { try validateGroup(group[1], description: nil) }
     }
 
     func run() async throws {
@@ -873,6 +905,8 @@ struct MirrorBuildsCommand: AsyncParsableCommand {
         if let keep { removed += try store.keep(newest: keep) }
         var edited: MirrorPublishedBuild?
         if notes.count == 2 { edited = try store.setNotes(notes[1], matching: notes[0]) }
+        var grouped: MirrorPublishedBuild?
+        if group.count >= 2 { grouped = try store.setGroup(group[1], description: group.count == 3 ? group[2] : nil, matching: group[0]) }
         let cleaned = clean ? store.clean() : nil
         let builds = store.list()
         let left = store.leftovers()
@@ -884,6 +918,7 @@ struct MirrorBuildsCommand: AsyncParsableCommand {
             if let pages { result["web_url"] = pages.address + "/" }
             if !remove.isEmpty || keep != nil { result["removed"] = removed.map(\.buildID) }
             if let edited { result["edited"] = edited.buildID }
+            if let grouped { result["grouped"] = grouped.buildID }
             if let cleaned { result["cleaned"] = ["count": cleaned.count, "bytes": cleaned.bytes] }
             let data = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .withoutEscapingSlashes])
             print(String(decoding: data, as: UTF8.self))
@@ -892,6 +927,10 @@ struct MirrorBuildsCommand: AsyncParsableCommand {
         for build in removed { print("Removed \(build.name) \(build.versionText), build ID \(build.buildID).") }
         if (!remove.isEmpty || keep != nil), removed.isEmpty { print("Nothing to remove.") }
         if let edited { print("Changed the notes of \(edited.name) \(edited.versionText), build ID \(edited.buildID).") }
+        if let grouped {
+            print(grouped.group.map { "Put \(grouped.name) \(grouped.versionText), build ID \(grouped.buildID), in the group \($0)." }
+                  ?? "Took \(grouped.name) \(grouped.versionText), build ID \(grouped.buildID), out of its group.")
+        }
         if let cleaned { print(cleaned.count == 0 ? "Nothing was left behind." : "Removed what \(cleaned.count) build\(cleaned.count == 1 ? "" : "s") left behind: \(megabytes(cleaned.bytes)).") }
         if builds.isEmpty {
             print("No builds are published. Publish one with axe remote build or axe remote publish.")
@@ -900,7 +939,7 @@ struct MirrorBuildsCommand: AsyncParsableCommand {
             for build in builds {
                 let first = build.notes.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
                 let notes = first.count > 80 ? String(first.prefix(80)) + "…" : first
-                print("\(build.name) \(build.versionText)\t\(build.publishedAt)\t\(build.buildID)\(notes.isEmpty ? "" : "\t" + notes)")
+                print("\(build.name) \(build.versionText)\(build.group.map { " [\($0)]" } ?? "")\t\(build.publishedAt)\t\(build.buildID)\(notes.isEmpty ? "" : "\t" + notes)")
             }
         }
         if let pages, !builds.isEmpty {

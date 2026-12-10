@@ -263,6 +263,7 @@ struct MirrorBuildPages: Sendable {
         <dt>Version</dt><dd>\(Self.escaped(build.version))</dd>
         <dt>Build</dt><dd>\(Self.escaped(build.buildNumber))</dd>
         <dt>Published</dt><dd>\(Self.escaped(Self.published(build)))</dd>
+        \(build.group.map { "<dt>Group</dt><dd>\(Self.escaped($0))</dd>" } ?? "")
         <dt>Size</dt><dd>\(Self.escaped(size))</dd>
         \(build.installedSizeBytes.map { "<dt>Installed size</dt><dd>\(Self.escaped(MirrorInstallRoom.size($0)))</dd>" } ?? "")
         <dt>Needs</dt><dd>iOS \(Self.escaped(build.minimumOS)) or later</dd>
@@ -280,7 +281,7 @@ struct MirrorBuildPages: Sendable {
             let first = build.notes.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
             return """
             <li><a href="\(Self.escaped(origin + Self.path(of: build)))"><strong>\(Self.escaped(build.name)) \(Self.escaped(build.versionText))</strong><br>\
-            <span class="soft">\(Self.escaped(Self.published(build)))\(first.isEmpty ? "" : " · " + Self.escaped(first))</span></a></li>
+            <span class="soft">\(build.group.map { Self.escaped($0) + " · " } ?? "")\(Self.escaped(Self.published(build)))\(first.isEmpty ? "" : " · " + Self.escaped(first))</span></a></li>
             """
         }
         let body = """
