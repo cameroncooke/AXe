@@ -77,7 +77,7 @@ enum MirrorHelp {
     ]
 
     static let usage = """
-    axe remote [--relay-url <relay-url>] [--no-builds]
+    axe remote [--relay-url <relay-url>] [--no-builds] [--web-url <web-url>]
     axe remote mirror --udid <udid> [--relay-url <relay-url>] [--demo --demo-app <demo-app>]
     axe remote pair [--name <name>] [--json] [--relay-url <relay-url>]
     axe remote devices [--json]
@@ -142,6 +142,22 @@ struct MirrorSimulatorOptions: ParsableArguments {
     }
 }
 
+/// What the builds' web pages need where the options are declared, which is compiled on every
+/// Mac: the pages themselves are `MirrorBuildPages`.
+enum MirrorBuildPagesDefaults {
+    static let port = 48174
+
+    /// An address as `--web-url` takes it: `http` or `https`, a host, no query, and no slash at
+    /// its end. Nil for text that is not the address of a web page.
+    static func origin(from text: String) -> String? {
+        var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.hasSuffix("/") { text.removeLast() }
+        guard let parts = URLComponents(string: text), let scheme = parts.scheme?.lowercased(), ["https", "http"].contains(scheme),
+              let host = parts.host, !host.isEmpty, parts.query == nil, parts.fragment == nil, parts.user == nil else { return nil }
+        return text
+    }
+}
+
 /// The host's own options, and the host itself. The viewer finds this Mac by its host ID, a public
 /// key, over iroh: directly when the two can reach each other, through a relay when they cannot.
 /// Only paired devices are let in.
@@ -181,6 +197,16 @@ struct MirrorHostOptions: ParsableArguments {
     @Flag(name: .customLong("no-builds"), help: "Offer paired devices no builds to install.")
     var noBuilds = false
 
+    @Flag(name: .customLong("web"), help: "Also serve each build as a web page on this Mac, to install from a browser.")
+    var web = false
+
+    @Option(name: .customLong("web-port"), help: "The port on this Mac the builds' web pages are served on.")
+    var webPort = MirrorBuildPagesDefaults.port
+
+    @Option(name: .customLong("web-url"),
+            help: "The HTTPS address a device reaches the builds' web pages at, as whatever stands in front of this Mac gives it. Turns --web on. Defaults to AXE_MIRROR_WEB_URL.")
+    var webURL: String?
+
     @OptionGroup var deviceSet: SimulatorDeviceSetOptions
 
     @Option(name: .customLong("install-identity"), help: ArgumentHelp("Keep the certificate viewers install builds with in this folder. For tests.", visibility: .hidden))
@@ -192,6 +218,11 @@ struct MirrorHostOptions: ParsableArguments {
 
     func validate() throws {
         try MirrorHelp.checkRelay(relayURL)
+        guard (1...65535).contains(webPort) else { throw ValidationError("--web-port takes a port from 1 to 65535.") }
+        if let webURL, MirrorBuildPagesDefaults.origin(from: webURL) == nil {
+            throw ValidationError("--web-url takes the address of a web page, such as https://mac.example.net:8443.")
+        }
+        if noBuilds, web || webURL != nil { throw ValidationError("--no-builds offers no builds, so there are no web pages to serve: leave out --web and --web-url.") }
     }
 
     func run(mirror: MirrorSimulatorOptions, logger: AxeLogger) async throws {
@@ -212,6 +243,7 @@ struct MirrorHostOptions: ParsableArguments {
         if let installIdentityFolder {
             settings.installIdentity = MirrorInstallIdentityStore(folder: URL(fileURLWithPath: (installIdentityFolder as NSString).expandingTildeInPath, isDirectory: true))
         }
+        var pagesStore: MirrorBuildStore?
         if !demo, !noBuilds {
             // The viewer is offered the builds in AXe's store, or in the folder given. Each one
             // goes to the viewer over the connection it is paired on, when it asks for it.
@@ -224,6 +256,35 @@ struct MirrorHostOptions: ParsableArguments {
                 }
             }
             settings.builds = MirrorBuildCatalogue(folder: folder)
+            pagesStore = MirrorBuildStore(root: folder)
+        }
+        // The same builds as web pages, for a device that cannot install from the app. Served on
+        // this Mac alone: what makes them reachable from the device stands in front (see `MirrorBuildPages`).
+        let givenURL = webURL ?? ProcessInfo.processInfo.environment["AXE_MIRROR_WEB_URL"].flatMap { $0.isEmpty ? nil : $0 }
+        var pagesServer: MirrorBuildPagesServer?
+        if let store = pagesStore, web || givenURL != nil {
+            var origin: String?
+            if let givenURL {
+                guard let read = MirrorBuildPages.origin(from: givenURL) else {
+                    throw CLIError(errorDescription: "AXE_MIRROR_WEB_URL is not the address of a web page, such as https://mac.example.net:8443.", code: .invalidArguments)
+                }
+                origin = read
+            }
+            let server = MirrorBuildPagesServer(pages: MirrorBuildPages(store: store, origin: origin))
+            server.onRequest = { method, path, status in mirrorNote("web: \(method) \(path) \(status)") }
+            let port = try server.start(port: webPort)
+            try MirrorBuildPages.write(MirrorBuildPages.Record(origin: origin, port: port, pid: getpid()), in: store)
+            pagesServer = server
+            var event = ["event": "web", "port": String(port), "local": "http://127.0.0.1:\(port)/"]
+            if let origin { event["url"] = origin + "/" }
+            MirrorHost.emit(event)
+            if origin == nil {
+                mirrorNote("The builds' web pages are at http://127.0.0.1:\(port)/ on this Mac. A device installs only over HTTPS: put an HTTPS address in front of that port and give it with --web-url.")
+            }
+        }
+        defer {
+            pagesServer?.stop()
+            if let pagesStore { MirrorBuildPages.clearRecord(in: pagesStore) }
         }
         settings.watchRelays = relayURL == nil
         let relays = await MirrorRelays.choose(explicit: relayURL, seed: settings.relaySeed, record: relayList)
@@ -615,9 +676,11 @@ enum MirrorHost {
 #if AXE_MIRROR
 /// A build's description, as the fields of a JSON object. The identifiers of the devices it is
 /// signed for are not printed; which of this Mac's devices they are is, by name.
-private func fields(of build: MirrorPublishedBuild, known: [MirrorKnownDevices.Device]) throws -> [String: Any] {
+private func fields(of build: MirrorPublishedBuild, known: [MirrorKnownDevices.Device], pages: MirrorBuildPages.Record? = nil) throws -> [String: Any] {
     var fields = (try JSONSerialization.jsonObject(with: JSONEncoder().encode(build)) as? [String: Any]) ?? [:]
     fields["devices"] = nil
+    // The build's web page, while a host is serving the store's builds as pages.
+    if let pages { fields["page_url"] = pages.url(of: build) }
     if let devices = build.devices, !known.isEmpty {
         let coverage = MirrorKnownDevices.coverage(of: devices, among: known)
         fields["devices_covered"] = coverage.covered
@@ -629,8 +692,9 @@ private func fields(of build: MirrorPublishedBuild, known: [MirrorKnownDevices.D
 /// What the publishing commands print: one JSON object, or a few lines for a person.
 private func report(_ build: MirrorPublishedBuild, store: MirrorBuildStore, json: Bool, extra: [String: String] = [:]) throws {
     let known = MirrorKnownDevices.list()
+    let pages = MirrorBuildPages.record(in: store)
     if json {
-        var fields = try fields(of: build, known: known)
+        var fields = try fields(of: build, known: known, pages: pages)
         fields["store"] = store.root.path
         for (key, value) in extra { fields[key] = value }
         let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
@@ -644,6 +708,7 @@ private func report(_ build: MirrorPublishedBuild, store: MirrorBuildStore, json
             if !coverage.notCovered.isEmpty { print("It will not install on: \(coverage.notCovered.joined(separator: ", ")). Register the device with your developer account, then build with --allow-provisioning-updates.") }
         }
         print("A running axe remote host offers it to paired devices within a few seconds: Apps, on the Mac's menu in the AXe Mirror app.")
+        if let pages { print("Its web page, to install from a browser: \(pages.url(of: build))") }
     }
 }
 
@@ -811,10 +876,12 @@ struct MirrorBuildsCommand: AsyncParsableCommand {
         let cleaned = clean ? store.clean() : nil
         let builds = store.list()
         let left = store.leftovers()
+        let pages = MirrorBuildPages.record(in: store)
         if json {
             let known = MirrorKnownDevices.list()
-            var result: [String: Any] = ["builds": try builds.map { try fields(of: $0, known: known) }, "store": store.root.path,
+            var result: [String: Any] = ["builds": try builds.map { try fields(of: $0, known: known, pages: pages) }, "store": store.root.path,
                                          "leftovers": ["count": left.count, "bytes": left.bytes]]
+            if let pages { result["web_url"] = pages.address + "/" }
             if !remove.isEmpty || keep != nil { result["removed"] = removed.map(\.buildID) }
             if let edited { result["edited"] = edited.buildID }
             if let cleaned { result["cleaned"] = ["count": cleaned.count, "bytes": cleaned.bytes] }
@@ -835,6 +902,9 @@ struct MirrorBuildsCommand: AsyncParsableCommand {
                 let notes = first.count > 80 ? String(first.prefix(80)) + "…" : first
                 print("\(build.name) \(build.versionText)\t\(build.publishedAt)\t\(build.buildID)\(notes.isEmpty ? "" : "\t" + notes)")
             }
+        }
+        if let pages, !builds.isEmpty {
+            mirrorNote("Each build has a web page to install it from: \(pages.address)/ lists them, and --json gives each one's page_url.")
         }
         if left.count > 0, cleaned == nil {
             mirrorNote("\(left.count) build folder\(left.count == 1 ? "" : "s") left behind, \(megabytes(left.bytes)). axe remote builds --clean removes them.")
