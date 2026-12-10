@@ -12,6 +12,8 @@ struct MirrorBuildInspection: Equatable, Sendable {
     var expires: Date
     /// The devices every profile in the package allows.
     var devices: Set<String>
+    /// What the app takes on a device once installed, in bytes (`MirrorBuildInspector.installedSize`).
+    var installedBytes = 0
 }
 
 /// Checks that an IPA is one iOS will install over the air on a registered device: a device app,
@@ -68,11 +70,26 @@ enum MirrorBuildInspector {
         let bundleID = text("CFBundleIdentifier")
         let name = [text("CFBundleDisplayName"), text("CFBundleName"), bundleID].first { !$0.isEmpty } ?? bundleID
         let inspection = MirrorBuildInspection(bundleID: bundleID, name: name, version: text("CFBundleShortVersionString"), build: text("CFBundleVersion"),
-                                               minimumOS: text("MinimumOSVersion"), expires: expires, devices: devices)
+                                               minimumOS: text("MinimumOSVersion"), expires: expires, devices: devices,
+                                               installedBytes: installedSize(of: app))
         guard !inspection.version.isEmpty, !inspection.build.isEmpty, !inspection.minimumOS.isEmpty else {
             throw refused("The app has no version, build number or minimum iOS version.")
         }
         return inspection
+    }
+
+    /// What an app takes on a device once installed, in bytes: every file in its bundle, each
+    /// rounded up to the 4,096-byte blocks an iPhone's storage is kept in. iOS installs the bundle
+    /// as it is in the package, so this is the app's size as Settings shows it, before the app has
+    /// written any data of its own. The rest of a package (symbols, Swift support) is not installed.
+    static func installedSize(of app: URL) -> Int {
+        guard let walker = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) else { return 0 }
+        var total = 0
+        for case let file as URL in walker {
+            let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            if values?.isRegularFile == true { total += ((values?.fileSize ?? 0) + 4095) / 4096 * 4096 }
+        }
+        return total
     }
 
     /// A bundle ID as iOS allows it; also what keeps one from being a path.
@@ -225,11 +242,15 @@ struct MirrorPublishedBuild: Codable, Equatable, Sendable {
     /// say by name which devices can install it; never printed. Nil for a build published before
     /// they were kept.
     var devices: [String]?
+    /// What the app takes on a device once installed, in bytes; `sizeBytes` is the packed file.
+    /// The app tells the person both and checks the device has room. Nil for a build published
+    /// before this was measured.
+    var installedSizeBytes: Int?
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version", buildID = "build_id", bundleID = "bundle_id", name, version
         case buildNumber = "build_number", minimumOS = "minimum_os", expiresAt = "expires_at", deviceCount = "device_count"
-        case publishedAt = "published_at", sha256, sizeBytes = "size_bytes", notes, devices
+        case publishedAt = "published_at", sha256, sizeBytes = "size_bytes", notes, devices, installedSizeBytes = "installed_size_bytes"
     }
 
     var versionText: String { "\(version) (\(buildNumber))" }
@@ -277,7 +298,7 @@ struct MirrorBuildStore: Equatable, Sendable {
         let build = MirrorPublishedBuild(buildID: buildID, bundleID: inspection.bundleID, name: inspection.name, version: inspection.version,
                                          buildNumber: inspection.build, minimumOS: inspection.minimumOS, expiresAt: times.string(from: inspection.expires),
                                          deviceCount: inspection.devices.count, publishedAt: times.string(from: now), sha256: digest, sizeBytes: size, notes: notes,
-                                         devices: inspection.devices.sorted())
+                                         devices: inspection.devices.sorted(), installedSizeBytes: inspection.installedBytes > 0 ? inspection.installedBytes : nil)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(build).write(to: staging.appendingPathComponent("metadata.json"))

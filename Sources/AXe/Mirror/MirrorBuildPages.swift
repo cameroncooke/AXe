@@ -264,6 +264,7 @@ struct MirrorBuildPages: Sendable {
         <dt>Build</dt><dd>\(Self.escaped(build.buildNumber))</dd>
         <dt>Published</dt><dd>\(Self.escaped(Self.published(build)))</dd>
         <dt>Size</dt><dd>\(Self.escaped(size))</dd>
+        \(build.installedSizeBytes.map { "<dt>Installed size</dt><dd>\(Self.escaped(MirrorInstallRoom.size($0)))</dd>" } ?? "")
         <dt>Needs</dt><dd>iOS \(Self.escaped(build.minimumOS)) or later</dd>
         <dt>Signed for</dt><dd>\(build.deviceCount) registered device\(build.deviceCount == 1 ? "" : "s")</dd>
         <dt>Bundle ID</dt><dd>\(Self.escaped(build.bundleID))</dd>

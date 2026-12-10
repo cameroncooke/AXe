@@ -949,7 +949,7 @@ final class MirrorSession: NSObject, @unchecked Sendable {
     /// while the last is still being read or sent is refused, so nothing piles up.
     private func sendBuildPiece(_ request: MirrorBuildFetch) {
         guard MirrorBuildFetch.accepted(reading: readingPiece, queued: link.controlBacklog) else {
-            send(MirrorMessage.fetchFailed, json: MirrorBuildFetchFailure(id: request.id, message: "This Mac is still sending the last piece."))
+            send(MirrorMessage.fetchFailed, json: MirrorBuildFetchFailure(id: request.id, message: MirrorBuildFetchFailure.busy))
             return
         }
         guard let catalogue = settings.builds, let build = offeredBuilds?.first(where: { $0.id == request.id }),

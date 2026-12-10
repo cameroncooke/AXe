@@ -49,6 +49,57 @@ enum MirrorViewerRules {
         return removed
     }
 
+    /// Where a fetch of a build starts, in bytes into its file, given what an earlier fetch of the
+    /// same build left on the device (`onDisk`; nil when there is nothing). It carries on from the
+    /// end of a part that is shorter than the build, and only for a build with a digest: the whole
+    /// file is checked against it at the end, which is what makes a part from before safe to
+    /// trust. A build's ID names one file for good, so a part is never of some other file. Anything
+    /// else starts again from nothing.
+    static func fetchStart(onDisk: Int?, size: Int?, hasDigest: Bool) -> Int {
+        guard hasDigest, let onDisk, let size, onDisk > 0, onDisk < size else { return 0 }
+        return onDisk
+    }
+
+    /// How fast a fetch is going, in bytes a second, from where it had got to at a few recent
+    /// moments (`at` in seconds, oldest first). Nil until there is a second of it to judge by, and
+    /// while nothing is arriving.
+    static func fetchRate(_ samples: [(at: Double, received: Int)]) -> Int? {
+        guard let first = samples.first, let last = samples.last, last.at - first.at >= 1, last.received > first.received else { return nil }
+        return Int(Double(last.received - first.received) / (last.at - first.at))
+    }
+
+    /// The moments a fetch's speed is judged by, with a new one added: the last five seconds of
+    /// them, and never fewer than two, so that a slow link, where a piece takes longer than that,
+    /// still has a speed.
+    static func fetchSamples(_ samples: [(at: Double, received: Int)], adding sample: (at: Double, received: Int)) -> [(at: Double, received: Int)] {
+        var kept = samples + [sample]
+        while kept.count > 2, kept[1].at <= sample.at - 5 { kept.removeFirst() }
+        return kept
+    }
+
+    /// How much of a build has come, of how much: "131 MB of 312 MB", or "131 MB" for a build
+    /// whose size the Mac did not give.
+    static func fetchAmount(received: Int, size: Int) -> String {
+        size > 0 ? "\(MirrorInstallRoom.size(min(received, size))) of \(MirrorInstallRoom.size(size))" : MirrorInstallRoom.size(received)
+    }
+
+    /// How far a fetch has got and how fast it is going: "42% · 4.2 MB/s". Without a speed, the
+    /// share alone, and while the Mac is out of reach, that it is waited for.
+    static func fetchPace(received: Int, size: Int, rate: Int?, connected: Bool) -> String {
+        let share = size > 0 ? "\(Int((min(1, Double(received) / Double(size)) * 100).rounded(.down)))%" : nil
+        let pace = !connected ? "waiting for the Mac" : rate.flatMap { $0 > 0 ? "\(MirrorInstallRoom.size($0))/s" : nil }
+        return [share, pace].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Whether a problem with one build is said on a screen: on that build's own screen (`build`,
+    /// its ID), on the list of its app's builds (`app`, the bundle ID), or on a list of every app
+    /// (neither). A problem said on another build's screen read as that build's own.
+    static func problemShows(for problem: MirrorBuild, build: String?, app: String?) -> Bool {
+        if let build { return build == problem.id }
+        if let app { return app == problem.bundleID }
+        return true
+    }
+
     /// Whether a caller of the app's own build server is the device itself: its address is a
     /// loopback one, 127.x.x.x or ::1, as text, with or without an interface after a "%". Anything
     /// else, and no address at all, is somebody else.

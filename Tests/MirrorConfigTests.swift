@@ -75,6 +75,143 @@ struct MirrorConfigTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["build-bbb.ipa", "build-ccc.ipa", "notes.txt", "other.ipa"])
     }
 
+    @Test("A fetch carries on from the part an earlier one left, when the whole can be checked at the end")
+    func fetchCarriesOn() {
+        // A part shorter than the build, of a build with a digest: carry on from its end.
+        #expect(MirrorViewerRules.fetchStart(onDisk: 3_000_000, size: 8_000_000, hasDigest: true) == 3_000_000)
+        // Nothing there, or an empty file: from the start.
+        #expect(MirrorViewerRules.fetchStart(onDisk: nil, size: 8_000_000, hasDigest: true) == 0)
+        #expect(MirrorViewerRules.fetchStart(onDisk: 0, size: 8_000_000, hasDigest: true) == 0)
+        // As long as the build or longer and still not the build: it is not a part of it.
+        #expect(MirrorViewerRules.fetchStart(onDisk: 8_000_000, size: 8_000_000, hasDigest: true) == 0)
+        #expect(MirrorViewerRules.fetchStart(onDisk: 9_000_000, size: 8_000_000, hasDigest: true) == 0)
+        // No digest to check the whole against, or no size to know a part by: never trusted.
+        #expect(MirrorViewerRules.fetchStart(onDisk: 3_000_000, size: 8_000_000, hasDigest: false) == 0)
+        #expect(MirrorViewerRules.fetchStart(onDisk: 3_000_000, size: nil, hasDigest: true) == 0)
+    }
+
+    @Test("A fetch says how much has come, of how much, how far that is and how fast")
+    func fetchProgress() {
+        let megabyte = 1_000_000
+        let size = MirrorInstallRoom.size
+        #expect(MirrorViewerRules.fetchAmount(received: 131 * megabyte, size: 312 * megabyte) == "\(size(131 * megabyte)) of \(size(312 * megabyte))")
+        #expect(MirrorViewerRules.fetchAmount(received: 131 * megabyte, size: 0) == size(131 * megabyte))
+        #expect(MirrorViewerRules.fetchPace(received: 131 * megabyte, size: 312 * megabyte, rate: 4_200_000, connected: true) == "41% · \(size(4_200_000))/s")
+        // No speed yet, and none while the Mac is out of reach.
+        #expect(MirrorViewerRules.fetchPace(received: 0, size: 312 * megabyte, rate: nil, connected: true) == "0%")
+        #expect(MirrorViewerRules.fetchPace(received: 131 * megabyte, size: 312 * megabyte, rate: 4_200_000, connected: false) == "41% · waiting for the Mac")
+        #expect(MirrorViewerRules.fetchPace(received: 131 * megabyte, size: 0, rate: 4_200_000, connected: true) == "\(size(4_200_000))/s")
+        // The speed is what came between the oldest and the newest moment kept.
+        #expect(MirrorViewerRules.fetchRate([(at: 10, received: 0), (at: 12, received: 8 * megabyte)]) == 4 * megabyte)
+        #expect(MirrorViewerRules.fetchRate([(at: 10, received: 0)]) == nil)
+        #expect(MirrorViewerRules.fetchRate([(at: 10, received: 0), (at: 10.5, received: megabyte)]) == nil)     // under a second
+        #expect(MirrorViewerRules.fetchRate([(at: 10, received: megabyte), (at: 20, received: megabyte)]) == nil) // nothing came
+        // A part kept from before is where the count starts, not something that came just now.
+        #expect(MirrorViewerRules.fetchRate([(at: 10, received: 200 * megabyte), (at: 12, received: 202 * megabyte)]) == megabyte)
+        // Five seconds of moments are kept, and never fewer than two.
+        var samples: [(at: Double, received: Int)] = []
+        for second in 0...9 { samples = MirrorViewerRules.fetchSamples(samples, adding: (Double(second), second * megabyte)) }
+        #expect(samples.first?.at == 4 && samples.last?.at == 9)
+        let slow = MirrorViewerRules.fetchSamples([(at: 0, received: 0), (at: 30, received: megabyte)], adding: (60, 2 * megabyte))
+        #expect(slow.count == 2 && slow.first?.at == 30)
+    }
+
+    @Test("A problem with one build is said on its own screen and its app's list, not on another build's")
+    func problemPlace() {
+        let build = MirrorBuild(id: "aaa", name: "Example", bundleID: "com.example.app", version: "1.2", build: "7")
+        #expect(MirrorViewerRules.problemShows(for: build, build: "aaa", app: nil))
+        #expect(!MirrorViewerRules.problemShows(for: build, build: "bbb", app: nil))
+        #expect(!MirrorViewerRules.problemShows(for: build, build: "bbb", app: "com.example.app"))    // another build of the same app
+        #expect(MirrorViewerRules.problemShows(for: build, build: nil, app: "com.example.app"))
+        #expect(!MirrorViewerRules.problemShows(for: build, build: nil, app: "com.example.other"))
+        #expect(MirrorViewerRules.problemShows(for: build, build: nil, app: nil))                     // the list of every app
+    }
+
+    @Test("An install needs room for the fetched copy, iOS's own copy and the app unpacked")
+    func installRoom() {
+        let megabyte = 1_000_000, gigabyte = 1_000_000_000
+        let room = MirrorInstallRoom(package: 100 * megabyte, installed: 300 * megabyte, held: 0, free: 50 * gigabyte)
+        #expect(room.toFetch == 100 * megabyte && room.needed == 500 * megabyte && room.leftAfter == 50 * gigabyte - 400 * megabyte)
+        #expect(room.verdict(for: "Example 1.2 (7)") == .install)
+        // What is already on the device is not fetched again, and is not counted twice.
+        var resumed = room
+        resumed.held = 60 * megabyte
+        #expect(resumed.toFetch == 40 * megabyte && resumed.needed == 440 * megabyte)
+        resumed.held = 100 * megabyte
+        #expect(resumed.toFetch == 0 && resumed.needed == 400 * megabyte)
+        // A Mac that does not say what the app unpacks to: the package's own size is the least it can be.
+        let unknown = MirrorInstallRoom(package: 100 * megabyte, installed: nil, held: 0, free: 50 * gigabyte)
+        #expect(unknown.unpacked == 100 * megabyte && unknown.needed == 300 * megabyte)
+        // A device that does not say how much room it has is not judged by it.
+        #expect(MirrorInstallRoom(package: 100 * megabyte, installed: 300 * megabyte, held: 0, free: nil).verdict(for: "Example") == .install)
+    }
+
+    @Test("A build there is no room for is refused, with what it needs and what there is")
+    func installRefused() throws {
+        let megabyte = 1_000_000
+        let room = MirrorInstallRoom(package: 100 * megabyte, installed: 300 * megabyte, held: 0, free: 499 * megabyte)
+        guard case .refuse(let title, let message) = room.verdict(for: "Example 1.2 (7)") else {
+            Issue.record("499 MB free for an install that needs 500 MB was not refused")
+            return
+        }
+        #expect(title == "Not enough storage")
+        #expect(message.contains("Example 1.2 (7)") && message.contains(MirrorInstallRoom.size(500 * megabyte)) && message.contains(MirrorInstallRoom.size(499 * megabyte)))
+        // Exactly enough is enough, though it is then asked about: nothing would be left.
+        var enough = room
+        enough.free = 500 * megabyte
+        guard case .ask = enough.verdict(for: "Example") else {
+            Issue.record("an install that exactly fits was not asked about")
+            return
+        }
+    }
+
+    @Test("A download over 250 MB, or one that leaves under 1 GB, is asked about first")
+    func installAsked() throws {
+        let megabyte = 1_000_000, gigabyte = 1_000_000_000
+        // 250 MB itself is not large; a byte more is.
+        #expect(MirrorInstallRoom(package: 250 * megabyte, installed: 600 * megabyte, held: 0, free: 50 * gigabyte).verdict(for: "Example") == .install)
+        let large = MirrorInstallRoom(package: 250 * megabyte + 1, installed: 600 * megabyte, held: 0, free: 50 * gigabyte)
+        guard case .ask(let title, let message) = large.verdict(for: "Example 1.2 (7)") else {
+            Issue.record("a download over 250 MB was not asked about")
+            return
+        }
+        #expect(title == "This is a large download")
+        #expect(message.contains("Example 1.2 (7)") && message.contains(MirrorInstallRoom.size(250 * megabyte + 1)) && message.contains(MirrorInstallRoom.size(600 * megabyte)))
+        #expect(!message.contains("leaves"))
+        // With most of it on the device already, what is left to fetch is what counts.
+        var resumed = large
+        resumed.held = 200 * megabyte
+        #expect(resumed.verdict(for: "Example") == .install)
+        resumed.package = 900 * megabyte
+        resumed.installed = 2 * gigabyte
+        guard case .ask(_, let rest) = resumed.verdict(for: "Example") else {
+            Issue.record("700 MB still to fetch was not asked about")
+            return
+        }
+        #expect(rest.contains(MirrorInstallRoom.size(700 * megabyte)) && rest.contains("still to come"))
+        // A small build on a nearly full device: 20 MB fetched and 60 MB installed out of 1.05 GB leaves 970 MB.
+        let tight = MirrorInstallRoom(package: 20 * megabyte, installed: 60 * megabyte, held: 0, free: 1_050 * megabyte)
+        guard case .ask(let tightTitle, let tightMessage) = tight.verdict(for: "Example") else {
+            Issue.record("an install that leaves under 1 GB was not asked about")
+            return
+        }
+        #expect(tightTitle == "Storage will be nearly full")
+        #expect(tightMessage.contains(MirrorInstallRoom.size(970 * megabyte)) && tightMessage.contains("leaves"))
+        // Both at once: the download is the title, and what it leaves is said too.
+        let both = MirrorInstallRoom(package: 400 * megabyte, installed: 900 * megabyte, held: 0, free: 2 * gigabyte)
+        guard case .ask(let bothTitle, let bothMessage) = both.verdict(for: "Example") else {
+            Issue.record("a large download onto a nearly full device was not asked about")
+            return
+        }
+        #expect(bothTitle == "This is a large download" && bothMessage.contains(MirrorInstallRoom.size(700 * megabyte)))
+        // A Mac that does not say what the app unpacks to: nothing is claimed about it.
+        guard case .ask(_, let bare) = MirrorInstallRoom(package: 400 * megabyte, installed: nil, held: 0, free: 50 * gigabyte).verdict(for: "Example") else {
+            Issue.record("a large download with no installed size was not asked about")
+            return
+        }
+        #expect(!bare.contains("once installed"))
+    }
+
     @Test("The app's build server answers the device itself and nobody else", arguments: [
         ("127.0.0.1", true), ("127.4.5.6", true), ("::1", true), ("::1%lo0", true), ("::ffff:127.0.0.1", true),
         ("192.168.1.20", false), ("10.0.0.3", false), ("fe80::1%en0", false), ("2001:db8::1", false), ("::ffff:192.168.1.20", false),

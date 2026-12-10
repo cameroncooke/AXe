@@ -48,7 +48,8 @@ struct MirrorBuildCatalogue: Sendable {
         return MirrorBuild(id: text("build_id") ?? fallbackID, name: text("name") ?? bundleID, bundleID: bundleID, version: version,
                            build: text("build_number") ?? "", notes: notes, published: text("published_at").flatMap(seconds(of:)),
                            expires: text("expires_at").flatMap(seconds(of:)), size: fields["size_bytes"] as? Int,
-                           minimumOS: text("minimum_os"), sha256: text("sha256"), devices: fields["device_count"] as? Int)
+                           minimumOS: text("minimum_os"), sha256: text("sha256"), devices: fields["device_count"] as? Int,
+                           installedSize: (fields["installed_size_bytes"] as? Int).flatMap { $0 > 0 ? $0 : nil })
     }
 
     /// An ISO 8601 time, with or without fractions of a second, as seconds since 1970.

@@ -80,6 +80,11 @@ struct MirrorBuildFetch: Codable, Equatable, Sendable {
 struct MirrorBuildFetchFailure: Codable, Equatable, Sendable {
     var id: String
     var message: String
+
+    /// What the host says to a request that comes while it still has a piece in hand
+    /// (`MirrorBuildFetch.accepted`). The viewer knows it by these words and asks again: a fetch
+    /// started straight after one was cancelled can find the cancelled one's last piece still going.
+    static let busy = "This Mac is still sending the last piece."
 }
 
 /// A piece of a build's file: its ID's length in one byte, the ID, the offset in eight bytes
@@ -137,6 +142,10 @@ struct MirrorBuild: Codable, Hashable, Sendable, Identifiable {
     /// How many registered devices the build is signed for. Whether this device is one of them
     /// neither end can tell: iOS does not let an app read its own device identifier.
     var devices: Int?
+    /// What the app takes on a device once installed, in bytes: the app unpacked, which is more
+    /// than `size`, the packed file that is fetched. Nil from a Mac that does not say, and for a
+    /// build published before this was measured.
+    var installedSize: Int?
 
     func isExpired(at now: Date = Date()) -> Bool {
         expires.map { $0 <= now.timeIntervalSince1970 } ?? false

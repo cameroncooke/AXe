@@ -41,6 +41,40 @@ struct MirrorBuildsTests {
                 == "itms-services://?action=download-manifest&url=https%3A%2F%2Flocal.axe-cli.com%3A50123%2Fb%2Fa%20b%2Fmanifest.plist%3Fx%3D1%26y%3D2")
     }
 
+    @Test("A build says what it takes once installed, when its description does")
+    func installedSize() throws {
+        let build = try #require(MirrorBuildCatalogue.build(from: metadata(["installed_size_bytes": 31_457_280]), fallbackID: "x"))
+        #expect(build.installedSize == 31_457_280 && build.size == 8_712_176)
+        // A build published before this was measured, and a figure that is no size.
+        #expect(try #require(MirrorBuildCatalogue.build(from: metadata(), fallbackID: "x")).installedSize == nil)
+        #expect(try #require(MirrorBuildCatalogue.build(from: metadata(["installed_size_bytes": 0]), fallbackID: "x")).installedSize == nil)
+        // It reaches the viewer, and a list from a Mac that does not send it still reads.
+        let sent = try JSONEncoder().encode(MirrorBuildList(builds: [build]))
+        #expect(try JSONDecoder().decode(MirrorBuildList.self, from: sent).builds.first?.installedSize == 31_457_280)
+        let older = Data(#"{"builds":[{"id":"a","name":"Example","bundleID":"com.example.app","version":"1.2","build":"7","size":100}]}"#.utf8)
+        #expect(try JSONDecoder().decode(MirrorBuildList.self, from: older).builds.first?.installedSize == nil)
+        // The store's own description carries it under the name the catalogue reads.
+        var published = MirrorPublishedBuild(buildID: buildID, bundleID: "com.example.app", name: "Example", version: "1.2", buildNumber: "7", minimumOS: "17.5",
+                                             expiresAt: "2099-01-01T00:00:00Z", deviceCount: 1, publishedAt: "2026-11-21T10:00:00.000Z",
+                                             sha256: String(repeating: "a", count: 64), sizeBytes: 10, notes: "")
+        #expect(!String(decoding: try JSONEncoder().encode(published), as: UTF8.self).contains("installed_size_bytes"))
+        published.installedSizeBytes = 40_960
+        #expect(MirrorBuildCatalogue.build(from: try JSONEncoder().encode(published), fallbackID: "x")?.installedSize == 40_960)
+    }
+
+    @Test("An app's installed size is its files, each rounded up to a 4,096-byte block")
+    func installedSizeMeasured() throws {
+        let app = FileManager.default.temporaryDirectory.appendingPathComponent("axe-app-\(UUID().uuidString)/Example.app", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("Frameworks/Thing.framework"), withIntermediateDirectories: true)
+        try Data(count: 1).write(to: app.appendingPathComponent("Info.plist"))                              // 1 block
+        try Data(count: 4096).write(to: app.appendingPathComponent("Example"))                              // 1 block
+        try Data(count: 4097).write(to: app.appendingPathComponent("Frameworks/Thing.framework/Thing"))     // 2 blocks
+        try Data().write(to: app.appendingPathComponent("empty"))                                           // none
+        #expect(MirrorBuildInspector.installedSize(of: app) == 4 * 4096)
+        #expect(MirrorBuildInspector.installedSize(of: app.appendingPathComponent("missing")) == 0)
+    }
+
     @Test("A file that is not a build's description is passed over")
     func notABuild() {
         #expect(MirrorBuildCatalogue.build(from: Data("not json".utf8), fallbackID: "x") == nil)

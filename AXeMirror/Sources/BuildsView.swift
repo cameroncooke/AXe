@@ -16,6 +16,12 @@ import UIKit
 /// reached, that is said at the top. That iOS has been handed a build is said in passing
 /// (`InstallToast`) and not kept on screen.
 ///
+/// A build on its way from the Mac shows how much of it has come, of how much, and how fast, with
+/// Cancel beside it, and held down its row offers Cancel Download. Before a large download, or one that would leave the
+/// device nearly full, the app asks first (`InstallQuestionAlert`); a build there is no room for is
+/// refused with what it needs. A fetch that fails keeps what had arrived, and Try Again carries
+/// on from there.
+///
 /// On a Mac's menu the apps are listed on the menu itself (`HubApps`), so `BuildsList` is a
 /// screen only over a simulator's picture. Either way a row opens `BuildsPlace`, which on a wide
 /// screen is an app's builds with the chosen one beside them.
@@ -35,7 +41,7 @@ struct BuildsSheet: View {
                     }
                 }
         }
-        .installToast(session)
+        .installNotes(session)
         .preferredColorScheme(.dark)
     }
 }
@@ -154,11 +160,14 @@ struct BuildsList: View {
 }
 
 /// What has gone wrong, when something has: the Mac is out of reach, or an install failed. With
-/// `build`, only what concerns that build. Nothing when all is well.
+/// `build`, only what concerns that build, and with `app`, a bundle ID, only what concerns a build
+/// of that app (`MirrorViewerRules.problemShows`). On a list the card names the build it is
+/// about; on the build's own screen it has no need to. Nothing when all is well.
 private struct BuildStatus: View {
     let session: StreamSession
     let macName: String
     let build: MirrorBuild?
+    var app: String?
     /// In a list each card is a section of it; elsewhere each is a card of its own.
     let inList: Bool
     /// False where the screen says for itself that the Mac is out of reach.
@@ -184,15 +193,17 @@ private struct BuildStatus: View {
                     .accessibilityIdentifier("builds.offline")
             }
         }
-        if let problem = session.installProblem, build == nil || build?.id == problem.build.id {
+        if let problem = session.installProblem, MirrorViewerRules.problemShows(for: problem.build, build: build?.id, app: app) {
             place {
                 VStack(alignment: .leading, spacing: 10) {
-                    card(icon: "exclamationmark.triangle.fill", tint: .orange, title: problem.title, message: problem.message)
+                    card(icon: "exclamationmark.triangle.fill", tint: .orange, title: problem.title, message: problem.message,
+                         about: build == nil ? "\(problem.build.name) \(problem.build.versionText)" : nil)
                     HStack(spacing: 8) {
                         Button("Try Again") { session.install(problem.build) }
                             .buttonStyle(.borderedProminent)
                             .accessibilityIdentifier("builds.problem.retry")
-                        Button("Dismiss") { session.installProblem = nil }.buttonStyle(.bordered)
+                        Button("Dismiss") { session.dismissInstallProblem() }.buttonStyle(.bordered)
+                            .accessibilityIdentifier("builds.problem.dismiss")
                     }
                     .controlSize(.small)
                 }
@@ -204,10 +215,15 @@ private struct BuildStatus: View {
         }
     }
 
-    private func card(icon: String, tint: Color, title: String, message: String) -> some View {
+    /// `about` is the build the card concerns, said over its title where the screen is not that build's own.
+    private func card(icon: String, tint: Color, title: String, message: String, about: String? = nil) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon).font(.title3).foregroundStyle(tint).frame(width: 30)
             VStack(alignment: .leading, spacing: 3) {
+                if let about {
+                    Text(about).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                        .accessibilityIdentifier("builds.problem.build")
+                }
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(message).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -249,10 +265,36 @@ private struct InstallToast: View {
     }
 }
 
+/// What the app asks before it fetches a build that is a large download, or that would leave the
+/// device nearly full once installed (`StreamSession.installQuestion`): the sizes, with Install
+/// and Cancel.
+private struct InstallQuestionAlert: ViewModifier {
+    let session: StreamSession
+    /// The question last asked: the alert goes on showing it while it leaves the screen.
+    @State private var shown: StreamSession.InstallQuestion?
+
+    func body(content: Content) -> some View {
+        let asked = Binding(get: { session.installQuestion != nil }, set: { if !$0 { session.installQuestion = nil } })
+        content
+            .onChange(of: session.installQuestion, initial: true) { _, question in
+                if let question { shown = question }
+            }
+            .alert(shown?.title ?? "", isPresented: asked, presenting: shown) { question in
+                Button("Install") { session.install(question.build, agreed: true) }
+                    .accessibilityIdentifier("builds.question.install")
+                Button("Cancel", role: .cancel) {}
+            } message: { question in
+                Text(question.message)
+            }
+    }
+}
+
 extension View {
-    /// Says in passing, at the foot of this view, that iOS has been handed a build.
-    func installToast(_ session: StreamSession) -> some View {
+    /// What installing says over this view: in passing, at its foot, that iOS has been handed a
+    /// build, and beforehand the question that a large or tight install is asked.
+    func installNotes(_ session: StreamSession) -> some View {
         overlay { InstallToast(session: session) }
+            .modifier(InstallQuestionAlert(session: session))
     }
 }
 
@@ -496,12 +538,16 @@ private struct AppRow: View {
         .buttonStyle(.plain)
         .padding(.vertical, 4)
         .contextMenu {
-            Button(action: installLatest) {
-                Text("Install Latest Build")
-                Text(newest.versionText)
-                Image(systemName: "arrow.down.app")
+            if coming != nil {
+                Button(action: session.cancelFetch) { Label("Cancel Download", systemImage: "xmark.circle") }
+            } else {
+                Button(action: installLatest) {
+                    Text("Install Latest Build")
+                    Text(newest.versionText)
+                    Image(systemName: "arrow.down.app")
+                }
+                .disabled(session.fetching != nil || session.state != .connected)
             }
-            .disabled(session.fetching != nil || session.state != .connected)
         }
         .accessibilityLabel(app.builds.count == 1 ? "\(newest.name) \(newest.versionText)" : "\(newest.name), \(app.builds.count) builds")
         .accessibilityHint(app.builds.count == 1 ? "Shows this build, with Install" : "Shows this app's builds")
@@ -526,7 +572,7 @@ struct AppBuilds: View {
     var body: some View {
         let builds = session.builds.filter { $0.bundleID == bundleID }
         List {
-            BuildStatus(session: session, macName: macName, build: nil, inList: true)
+            BuildStatus(session: session, macName: macName, build: nil, app: bundleID, inList: true)
             if builds.isEmpty {
                 Section { Text("\(macName) no longer has builds of this app.").foregroundStyle(.secondary) }
             } else {
@@ -598,8 +644,12 @@ private struct BuildRow: View {
         .buttonStyle(.plain)
         .padding(.vertical, 4)
         .contextMenu {
-            Button(action: install) { Label("Install", systemImage: "arrow.down.app") }
-                .disabled(busy)
+            if coming != nil {
+                Button(action: session.cancelFetch) { Label("Cancel Download", systemImage: "xmark.circle") }
+            } else {
+                Button(action: install) { Label("Install", systemImage: "arrow.down.app") }
+                    .disabled(busy)
+            }
         }
         .accessibilityLabel("\(build.name) \(build.versionText)")
         .accessibilityHint("Shows this build, with Install")
@@ -653,7 +703,8 @@ private struct BuildPane: View {
                         if let published = build.published {
                             tile("Published", Date(timeIntervalSince1970: published).formatted(date: .abbreviated, time: .shortened))
                         }
-                        if let size = build.size { tile("Size", ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)) }
+                        if let size = build.size { tile("Download size", MirrorInstallRoom.size(size)) }
+                        if let installed = build.installedSize { tile("Installed size", MirrorInstallRoom.size(installed)) }
                         if let minimumOS = build.minimumOS { tile("Requires", "iOS \(minimumOS) or later") }
                         if let expires = build.expires {
                             tile("Installable until", Date(timeIntervalSince1970: expires).formatted(date: .abbreviated, time: .omitted))
@@ -689,7 +740,7 @@ private struct BuildPane: View {
     }
 }
 
-/// Install, or how far the build has come from the Mac.
+/// Install, or how far the build has come from the Mac, with Cancel.
 private struct InstallControl: View {
     /// Across the top of a build's own screen, or at its own width in the pane.
     enum Style { case banner, pane }
@@ -702,11 +753,33 @@ private struct InstallControl: View {
     var body: some View {
         if let fetching = session.fetching, fetching.id == build.id {
             let share = fetching.size > 0 ? min(1, Double(fetching.received) / Double(fetching.size)) : 0
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 ProgressView(value: share)
-                Text("Fetching · \(Int((share * 100).rounded()))%").font(.footnote).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    // How much has come, of how much, and under it how far that is and how fast.
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(MirrorViewerRules.fetchAmount(received: fetching.received, size: fetching.size))
+                            .font(.footnote.weight(.medium))
+                        Text(MirrorViewerRules.fetchPace(received: fetching.received, size: fetching.size, rate: session.fetchRate, connected: session.state == .connected))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("builds.fetching.progress")
+                    Spacer(minLength: 0)
+                    Button("Cancel", action: session.cancelFetch)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .accessibilityLabel("Cancel the download of \(build.name) \(build.versionText)")
+                        .accessibilityIdentifier("builds.fetching.cancel")
+                }
             }
-            .frame(width: style == .pane ? 150 : nil)
+            .frame(width: style == .pane ? 240 : nil)
+            // Its own element with the button inside it: an identifier on a plain stack is given to them all.
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("builds.fetching")
         } else {
             Button(action: install) {
@@ -773,7 +846,8 @@ struct BuildDetail: View {
                 if let published = build.published {
                     fact("Published", Date(timeIntervalSince1970: published).formatted(date: .abbreviated, time: .shortened))
                 }
-                if let size = build.size { fact("Size", ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)) }
+                if let size = build.size { fact("Download size", MirrorInstallRoom.size(size)) }
+                if let installed = build.installedSize { fact("Installed size", MirrorInstallRoom.size(installed)) }
                 if let minimumOS = build.minimumOS { fact("Requires", "iOS \(minimumOS) or later") }
                 if let expires = build.expires {
                     fact("Installable until", Date(timeIntervalSince1970: expires).formatted(date: .abbreviated, time: .omitted))

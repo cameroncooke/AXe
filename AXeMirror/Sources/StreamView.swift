@@ -1006,8 +1006,17 @@ final class StreamSession {
     /// A build to tell the person about without their looking: one that arrived while they were
     /// connected, or a newer build of this app than the one running.
     var announcedBuild: MirrorBuild?
-    /// Why the last Install did nothing, with the build it was for.
-    var installProblem: (build: MirrorBuild, title: String, message: String)?
+    /// Why the last Install did nothing, with the build it was for. Set aside with `dismissInstallProblem`.
+    private(set) var installProblem: (build: MirrorBuild, title: String, message: String)?
+    /// What is asked before a build is fetched: it is a large download, or the device will be
+    /// nearly full once it is installed (`MirrorInstallRoom`). Answered with `install(_:agreed:)`,
+    /// or set to nil for no.
+    struct InstallQuestion: Equatable {
+        let build: MirrorBuild
+        let title: String
+        let message: String
+    }
+    var installQuestion: InstallQuestion?
     /// The build the person asked for before this device was set up to install: the setup opens,
     /// and offers it again the moment it is done.
     var pendingInstall: MirrorBuild?
@@ -1039,6 +1048,9 @@ final class StreamSession {
     private(set) var setupHint: String?
     /// The build being fetched from the Mac over the connection, and how far it has got.
     private(set) var fetching: (id: String, received: Int, size: Int)?
+    /// How fast it is coming, in bytes a second; nil until there is a second of it to judge by.
+    private(set) var fetchRate: Int?
+    @ObservationIgnored private var fetchSamples: [(at: Double, received: Int)] = []
     /// The build iOS's installer has taken from this device, and how much of it.
     private(set) var takenByIOS: (id: String, what: String)?
     @ObservationIgnored private var installIdentity: MirrorInstallIdentity?
@@ -1052,6 +1064,10 @@ final class StreamSession {
     @ObservationIgnored private var lastHanded: String?
     @ObservationIgnored private var fetchWaits = false
     @ObservationIgnored private var fetchWatch: Task<Void, Never>?
+    /// How many times in a row the Mac has said it is still sending an earlier piece (`fetchFailed`).
+    @ObservationIgnored private var busyAnswers = 0
+    /// The build whose question (`installQuestion`) the person said yes to: Try Again does not ask it again.
+    @ObservationIgnored private var agreedTo: String?
     @ObservationIgnored private var keepAwake = UIBackgroundTaskIdentifier.invalid
 
     /// The name the authority's certificate has under Certificate Trust Settings.
@@ -1136,11 +1152,33 @@ final class StreamSession {
         }
     }
 
+    /// Where this device keeps a build it has fetched, or the part of one that has arrived: in
+    /// the caches folder, under the build's ID.
+    private static let buildsFolder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+    private static func file(for id: String) -> URL? { buildsFolder?.appendingPathComponent("build-\(id).ipa") }
+
+    /// The room this device has, in bytes: what iOS would make for something the person asked
+    /// for, which counts what it can clear out. Nil when it does not say.
+    private static func freeRoom() -> Int? {
+        let values = try? buildsFolder?.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        if let room = values?.volumeAvailableCapacityForImportantUsage, room > 0 { return Int(clamping: room) }
+        return values?.volumeAvailableCapacity
+    }
+
+    /// What installing a build would take of this device's storage, with what it already holds
+    /// of the build counted.
+    private func room(for build: MirrorBuild) -> MirrorInstallRoom {
+        let onDisk = Self.file(for: build.id).flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }
+        let held = onDisk != nil && onDisk == build.size ? onDisk ?? 0
+            : MirrorViewerRules.fetchStart(onDisk: onDisk, size: build.size, hasDigest: build.sha256 != nil)
+        return MirrorInstallRoom(package: build.size ?? 0, installed: build.installedSize, held: held, free: Self.freeRoom())
+    }
+
     /// Fetches a build from the Mac over the connection, a piece at a time, then hands it to iOS
-    /// from this device. A copy already fetched whole is used as it is.
+    /// from this device. A copy already fetched whole is used as it is, and a part left by a fetch
+    /// that stopped is carried on from (`MirrorViewerRules.fetchStart`).
     private func fetchAndInstall(_ build: MirrorBuild, host: String) {
-        guard fetch == nil, fetching == nil, let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
-        let file = caches.appendingPathComponent("build-\(build.id).ipa")
+        guard fetch == nil, fetching == nil, let caches = Self.buildsFolder, let file = Self.file(for: build.id) else { return }
         // Whether a copy fetched before is still whole is found out off the main thread: reading
         // and hashing a large build takes seconds, and the screen stood still for them. Shown as
         // a fetch at nothing meanwhile, which also keeps a second tap from starting another.
@@ -1149,30 +1187,41 @@ final class StreamSession {
         let keeping = Set([build.id, lastHanded].compactMap { $0 })
         Task.detached {
             MirrorViewerRules.tidyBuilds(keeping: keeping, in: caches)
-            let kept = build.sha256.map { FileManager.default.fileExists(atPath: file.path) && LocalInstallServer.digest(of: file) == $0 } ?? false
+            let onDisk = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            // Only a file of the build's own length can be the whole build, so only that is hashed.
+            let kept = build.sha256.map { onDisk != nil && (build.size == nil || onDisk == build.size) && LocalInstallServer.digest(of: file) == $0 } ?? false
+            let start = kept ? 0 : MirrorViewerRules.fetchStart(onDisk: onDisk, size: build.size, hasDigest: build.sha256 != nil)
             await MainActor.run { [weak self] in
                 guard let self, self.fetch == nil, self.fetching?.id == build.id else { return }
                 if kept {
                     self.fetching = nil
                     self.hand(build, file: file, host: host)
                 } else {
-                    self.startFetch(build, host: host, into: file)
+                    self.startFetch(build, host: host, into: file, from: start)
                 }
             }
         }
     }
 
-    private func startFetch(_ build: MirrorBuild, host: String, into file: URL) {
-        FileManager.default.createFile(atPath: file.path, contents: nil)
-        guard let handle = try? FileHandle(forWritingTo: file) else {
+    /// Opens the build's file and asks the Mac for it: from nothing, or from the end of the part
+    /// an earlier fetch left (`from`), which is then added to.
+    private func startFetch(_ build: MirrorBuild, host: String, into file: URL, from start: Int) {
+        if start == 0 || !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil) }
+        guard let handle = try? FileHandle(forWritingTo: file), let end = try? handle.seekToEnd() else {
             fetching = nil
             installProblem = (build, "This device could not keep the build", "There may be no room for it.")
             return
         }
+        // The file's own end is where the next piece goes, whatever was thought to be there.
+        let received = Int(clamping: end)
         fetch = (build, host, file, handle)
-        fetching = (build.id, 0, build.size ?? 0)
+        fetching = (build.id, received, build.size ?? 0)
+        busyAnswers = 0
+        // The speed is of what comes now: a part kept from before is where it starts counting.
+        fetchSamples = [(ProcessInfo.processInfo.systemUptime, received)]
+        fetchRate = nil
         if state == .connected {
-            ask(for: build.id, from: 0)
+            ask(for: build.id, from: received)
         } else {
             // Install was tapped while the connection was being made again. Asking now would be
             // asking nobody, and the build would stand at 0% for ever: it is asked for when the
@@ -1189,10 +1238,11 @@ final class StreamSession {
         guard fetchWaits, let fetch, let progress = fetching else { return }
         fetchWaits = false
         guard offered.contains(where: { $0.id == fetch.build.id && $0.sha256 == fetch.build.sha256 }) else {
-            dropFetch()
+            stopFetch(keepingPart: false)
             installProblem = (fetch.build, "The Mac no longer has that build", "It was removed while this device was fetching it.")
             return
         }
+        fetchSamples = [(ProcessInfo.processInfo.systemUptime, progress.received)]
         ask(for: fetch.build.id, from: progress.received)
     }
 
@@ -1206,8 +1256,8 @@ final class StreamSession {
             try? await Task.sleep(nanoseconds: Self.fetchStallLimit * 1_000_000_000)
             guard !Task.isCancelled, let self, let fetch = self.fetch, fetch.build.id == id, self.fetching?.received == offset,
                   !self.fetchWaits, self.state == .connected else { return }
-            self.dropFetch()
-            self.installProblem = (fetch.build, "The Mac stopped sending the build", "Nothing has arrived for a while. Try again.")
+            self.stopFetch(keepingPart: true)
+            self.installProblem = (fetch.build, "The Mac stopped sending the build", "Nothing has arrived for a while. " + Self.carriesOn(from: offset, of: fetch.build))
         }
     }
     /// How long one piece may take, in seconds. A piece is 512 KiB, so this allows a link of 50 kbit/s.
@@ -1219,19 +1269,23 @@ final class StreamSession {
             try fetch.handle.write(contentsOf: piece.bytes)
         } catch {
             // Most often no room. Carrying on would fetch the rest of a file that cannot be kept,
-            // and then call it damaged.
-            dropFetch()
+            // and then call it damaged. The part goes too: it is the room that is wanted.
+            stopFetch(keepingPart: false)
             installProblem = (fetch.build, "This device could not keep the build", "There may be no room for it. Free some space, then try again.")
             return
         }
         let received = progress.received + piece.bytes.count
         fetching = (progress.id, received, progress.size)
+        busyAnswers = 0
+        fetchSamples = MirrorViewerRules.fetchSamples(fetchSamples, adding: (ProcessInfo.processInfo.systemUptime, received))
+        fetchRate = MirrorViewerRules.fetchRate(fetchSamples)
         let finished = piece.bytes.count < MirrorBuildFetch.largest || (progress.size > 0 && received >= progress.size)
         guard finished else { ask(for: piece.id, from: received); return }
         fetchWatch?.cancel()
         try? fetch.handle.close()
         self.fetch = nil
         fetching = nil
+        fetchRate = nil
         let build = fetch.build, file = fetch.file, host = fetch.host
         Task.detached {
             let sound = build.sha256.map { $0 == LocalInstallServer.digest(of: file) } ?? true
@@ -1248,11 +1302,58 @@ final class StreamSession {
 
     private func fetchFailed(_ failure: MirrorBuildFetchFailure) {
         guard let fetch, failure.id == fetch.build.id else { return }
-        try? fetch.handle.close()
-        try? FileManager.default.removeItem(at: fetch.file)
-        self.fetch = nil
-        fetching = nil
-        installProblem = (fetch.build, "The Mac could not send the build", failure.message)
+        // The Mac takes one request at a time, and it is still sending a piece asked for before
+        // this fetch began: by a fetch that was cancelled, or one that stopped. It takes the next
+        // request when that piece has gone, so it is asked again, each second, for as long as one
+        // piece is given to arrive.
+        if failure.message == MirrorBuildFetchFailure.busy, busyAnswers < Int(Self.fetchStallLimit), let received = fetching?.received {
+            busyAnswers += 1
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, self.fetch?.build.id == failure.id, self.fetching?.received == received, !self.fetchWaits, self.state == .connected else { return }
+                self.ask(for: failure.id, from: received)
+            }
+            return
+        }
+        // What has arrived is kept while the Mac still offers the build, for Try Again to carry
+        // on from. A build the Mac has removed is not coming back.
+        let offered = builds.contains { $0.id == fetch.build.id && $0.sha256 == fetch.build.sha256 }
+        let received = fetching?.received ?? 0
+        stopFetch(keepingPart: offered)
+        installProblem = (fetch.build, "The Mac could not send the build", offered && received > 0 ? failure.message + " " + Self.carriesOn(from: received, of: fetch.build) : failure.message)
+    }
+
+    /// Said under a fetch that stopped part-way: where Try Again starts from.
+    private static func carriesOn(from received: Int, of build: MirrorBuild) -> String {
+        guard received > 0, let size = build.size, size > 0, build.sha256 != nil else { return "Try again." }
+        return "Try Again carries on from \(Int((Double(received) / Double(size) * 100).rounded(.down)))%."
+    }
+
+    /// Stops the fetch under way because the person said to: nothing is said about it, and what
+    /// had arrived is removed. The Mac sends a piece only when it is asked for one, so there is
+    /// nothing to tell it; a piece already on its way is dropped when it arrives (`gotPiece`).
+    func cancelFetch() {
+        guard fetching != nil else { return }
+        let id = fetching?.id
+        if fetch != nil {
+            stopFetch(keepingPart: false)
+        } else {
+            // The copy from before is still being looked at (`fetchAndInstall`): that ends when
+            // it finds nothing is wanted any more.
+            fetching = nil
+        }
+        if let id, id != lastHanded, let file = Self.file(for: id) { try? FileManager.default.removeItem(at: file) }
+        agreedTo = nil
+    }
+
+    /// Sets the last problem aside. The part of a build a failed fetch left for Try Again goes
+    /// with it: the person is not trying again.
+    func dismissInstallProblem() {
+        if let id = installProblem?.build.id, id != lastHanded, fetching?.id != id, let file = Self.file(for: id) {
+            try? FileManager.default.removeItem(at: file)
+        }
+        installProblem = nil
+        agreedTo = nil
     }
 
     /// Hands iOS a build this device now holds: its manifest's address on this device's own server.
@@ -1261,20 +1362,23 @@ final class StreamSession {
         let manifest = server.serve(build.id, LocalInstallServer.Served(file: file, bundleID: build.bundleID, buildNumber: build.build, title: build.name, host: host))
         guard let text = MirrorBuild.installURL(manifest: manifest), let link = URL(string: text) else { return }
         lastHanded = build.id
+        agreedTo = nil
         takenByIOS = nil
         stayAwake()
         open(build, link)
     }
 
-    /// Ends a fetch and removes what had arrived of it.
-    private func dropFetch() {
+    /// Ends a fetch. What had arrived of it is removed, or kept for a later fetch of the same
+    /// build to carry on from.
+    private func stopFetch(keepingPart: Bool) {
         fetchWaits = false
         fetchWatch?.cancel()
         guard let fetch else { return }
         try? fetch.handle.close()
-        try? FileManager.default.removeItem(at: fetch.file)
+        if !keepingPart { try? FileManager.default.removeItem(at: fetch.file) }
         self.fetch = nil
         fetching = nil
+        fetchRate = nil
     }
 
     private func received(_ list: [MirrorBuild]) {
@@ -1295,6 +1399,12 @@ final class StreamSession {
         } else {
             buildsSeen = true
             announcedBuild = list.first(where: Self.updatesThisApp)
+            // What an earlier run of the app left behind: a build this Mac still offers is kept,
+            // whole to install again or in part to carry on from, and the rest is removed.
+            let keeping = Set(list.map(\.id) + [lastHanded, fetching?.id].compactMap { $0 })
+            if let folder = Self.buildsFolder {
+                Task.detached(priority: .utility) { MirrorViewerRules.tidyBuilds(keeping: keeping, in: folder) }
+            }
         }
         if let announced = announcedBuild, !list.contains(where: { $0.id == announced.id }) { announcedBuild = nil }
     }
@@ -1302,8 +1412,14 @@ final class StreamSession {
     /// Installs a build: it is fetched from the Mac over the connection and handed to iOS from
     /// this device. Before the device is set up for that, the build is kept as the one wanted and
     /// the Builds screen opens the setup, which offers it again when it is done.
-    func install(_ build: MirrorBuild) {
+    ///
+    /// Before anything is fetched the device's storage is looked at (`MirrorInstallRoom`). A build
+    /// there is no room for is refused, with what it needs. A large download, or one that leaves
+    /// the device nearly full, is asked about first (`installQuestion`), and `agreed` is the yes.
+    /// Try Again after a fetch that failed does not ask again.
+    func install(_ build: MirrorBuild, agreed: Bool = false) {
         installProblem = nil
+        installQuestion = nil
         guard !build.isExpired() else {
             installProblem = (build, "This build has expired", "Its signing profile is no longer valid. Publish it again on the Mac.")
             return
@@ -1311,6 +1427,18 @@ final class StreamSession {
         switch localInstall {
         case .ready(let host):
             pendingInstall = nil
+            guard fetching == nil else { return }       // one at a time; the buttons say so
+            switch room(for: build).verdict(for: "\(build.name) \(build.versionText)") {
+            case .refuse(let title, let message):
+                installProblem = (build, title, message)
+                return
+            case .ask(let title, let message) where !agreed && agreedTo != build.id:
+                installQuestion = InstallQuestion(build: build, title: title, message: message)
+                return
+            case .ask, .install:
+                break
+            }
+            agreedTo = agreed ? build.id : agreedTo
             if announcedBuild?.id == build.id { announcedBuild = nil }
             fetchAndInstall(build, host: host)
         case .notTrusted:
@@ -1650,7 +1778,10 @@ final class StreamSession {
                 self.askedForBuilds = false
                 self.askedForIdentity = false
                 // A fetch under way waits for the Mac to come back, with what has arrived kept.
-                if self.fetch != nil { self.fetchWaits = true }
+                if self.fetch != nil {
+                    self.fetchWaits = true
+                    self.fetchRate = nil
+                }
             }
             if state != .connected {
                 self.listExpected = true        // the Mac says afresh what it shows when it is back
@@ -1760,7 +1891,7 @@ final class StreamSession {
     }
 
     func stop() {
-        dropFetch()
+        stopFetch(keepingPart: false)
         client?.stop()
         client = nil
     }

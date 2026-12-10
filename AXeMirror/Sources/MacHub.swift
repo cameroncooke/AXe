@@ -96,7 +96,7 @@ struct MacHub: View {
                 }
             }
         }
-        .installToast(session)
+        .installNotes(session)
         // What the Mac could not do is said at the top of the Simulators screen: a failure after
         // choosing from the long list of all of them comes back there, where it can be read.
         .onChange(of: session.choiceProblem != nil) { _, failed in
