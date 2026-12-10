@@ -100,6 +100,19 @@ enum MirrorViewerRules {
         return true
     }
 
+    /// How long iOS is given to fetch a build's manifest from this device after the build is
+    /// offered to it, in seconds. It does so within a second or two, before it asks the person
+    /// anything; the rest is allowance for a busy device.
+    static let handOverLimit: Double = 12
+
+    /// What to say when that time is up: nothing when iOS fetched the manifest, as it then asks
+    /// the person itself, and otherwise that it never came, with what has been seen to clear it.
+    static func handOverProblem(fetched: Bool) -> (title: String, message: String)? {
+        guard !fetched else { return nil }
+        return ("iOS did not come for the build",
+                "This device offered it to iOS, which never fetched it, so it will not ask to install it. Try again. If it happens again, close AXe Mirror in the app switcher and open it, or restart this device.")
+    }
+
     /// Whether a caller of the app's own build server is the device itself: its address is a
     /// loopback one, 127.x.x.x or ::1, as text, with or without an interface after a "%". Anything
     /// else, and no address at all, is somebody else.

@@ -127,6 +127,16 @@ struct MirrorConfigTests {
         #expect(MirrorViewerRules.problemShows(for: build, build: nil, app: nil))                     // the list of every app
     }
 
+    @Test("A build iOS never came for is said to be one, and one it fetched is left to iOS's own question")
+    func handOver() {
+        #expect(MirrorViewerRules.handOverProblem(fetched: true) == nil)
+        let problem = MirrorViewerRules.handOverProblem(fetched: false)
+        #expect(problem?.title == "iOS did not come for the build")
+        #expect(problem?.message.contains("Try again") == true)
+        // Long enough for iOS to fetch a manifest from the device itself, short enough to still be watching.
+        #expect(MirrorViewerRules.handOverLimit >= 5 && MirrorViewerRules.handOverLimit <= 20)
+    }
+
     @Test("An install needs room for the fetched copy, iOS's own copy and the app unpacked")
     func installRoom() {
         let megabyte = 1_000_000, gigabyte = 1_000_000_000

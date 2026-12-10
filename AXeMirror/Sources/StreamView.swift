@@ -1055,6 +1055,10 @@ final class StreamSession {
     private(set) var takenByIOS: (id: String, what: String)?
     @ObservationIgnored private var installIdentity: MirrorInstallIdentity?
     @ObservationIgnored private var installServer: LocalInstallServer?
+    /// The build whose hand-over to iOS is being made ready (`hand`), so that a second tap makes no second one.
+    @ObservationIgnored private var handing: String?
+    /// Waits to see whether iOS comes for the build it was offered (`open`).
+    @ObservationIgnored private var handWatch: Task<Void, Never>?
     @ObservationIgnored private var askedForIdentity = false
     /// Why the Mac could not make its certificate, in its words, when it could not.
     @ObservationIgnored private var identityProblem: String?
@@ -1101,38 +1105,45 @@ final class StreamSession {
     /// each name in turn, as iOS's installer will. Run when the certificate arrives and each time
     /// the app comes to the front, which is when the person returns from Settings.
     func checkLocalInstall() {
+        Task { @MainActor [weak self] in await self?.refreshLocalInstall() }
+    }
+
+    /// The same, for a caller that waits for the answer: `localInstall` says it when this returns.
+    private func refreshLocalInstall() async {
         guard let identity = installIdentity, let server = installServer else { return }
-        Task { @MainActor [weak self] in
-            // iOS may have suspended the app while the person was in Settings, and closed the
-            // server with it: a new one, before asking whether it is trusted.
-            if await !server.isAlive(), let self, self.installServer === server {
-                server.stop()
-                self.installServer = LocalInstallServer(identity: identity)
-                self.installServer?.onFetched = { [weak self] id, what in self?.takenByIOS = (id, what) }
-            }
-            guard let port = self?.installServer?.securePort else { return }
-            var failures: [URLError.Code] = []
-            for name in identity.names {
-                guard let url = URL(string: "https://\(name):\(port)/healthz") else { continue }
-                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 4)
-                request.httpMethod = "GET"
-                let session = URLSession(configuration: .ephemeral)
-                var answered = false
-                do {
-                    answered = (try await session.data(for: request).1 as? HTTPURLResponse)?.statusCode == 200
-                } catch {
-                    failures.append((error as? URLError)?.code ?? .unknown)
-                }
-                session.finishTasksAndInvalidate()
-                if answered {
-                    self?.localInstall = .ready(name)
-                    self?.setupHint = nil
-                    return
-                }
-            }
-            if self?.installServer != nil { self?.localInstall = .notTrusted }
-            self?.setupHint = MirrorViewerRules.setupHint(for: failures)
+        // iOS may have suspended the app while the person was in Settings, and closed the
+        // server with it: a new one, before asking whether it is trusted.
+        if await !server.isAlive(), installServer === server {
+            server.stop()
+            installServer = LocalInstallServer(identity: identity)
+            installServer?.onFetched = { [weak self] id, what in self?.takenByIOS = (id, what) }
         }
+        guard let port = installServer?.securePort else {
+            // No server could be started in the old one's place. It went on saying it was ready.
+            localInstall = .unavailable
+            return
+        }
+        var failures: [URLError.Code] = []
+        for name in identity.names {
+            guard let url = URL(string: "https://\(name):\(port)/healthz") else { continue }
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 4)
+            request.httpMethod = "GET"
+            let session = URLSession(configuration: .ephemeral)
+            var answered = false
+            do {
+                answered = (try await session.data(for: request).1 as? HTTPURLResponse)?.statusCode == 200
+            } catch {
+                failures.append((error as? URLError)?.code ?? .unknown)
+            }
+            session.finishTasksAndInvalidate()
+            if answered {
+                localInstall = .ready(name)
+                setupHint = nil
+                return
+            }
+        }
+        if installServer != nil { localInstall = .notTrusted }
+        setupHint = MirrorViewerRules.setupHint(for: failures)
     }
 
     /// Opens the authority's certificate in Safari, which is the only way iOS takes one. This app
@@ -1195,7 +1206,7 @@ final class StreamSession {
                 guard let self, self.fetch == nil, self.fetching?.id == build.id else { return }
                 if kept {
                     self.fetching = nil
-                    self.hand(build, file: file, host: host)
+                    self.hand(build, file: file)
                 } else {
                     self.startFetch(build, host: host, into: file, from: start)
                 }
@@ -1286,7 +1297,7 @@ final class StreamSession {
         self.fetch = nil
         fetching = nil
         fetchRate = nil
-        let build = fetch.build, file = fetch.file, host = fetch.host
+        let build = fetch.build, file = fetch.file
         Task.detached {
             let sound = build.sha256.map { $0 == LocalInstallServer.digest(of: file) } ?? true
             await MainActor.run { [weak self] in
@@ -1295,7 +1306,7 @@ final class StreamSession {
                     self?.installProblem = (build, "The build arrived damaged", "What this device received is not what the Mac published. Try again.")
                     return
                 }
-                self?.hand(build, file: file, host: host)
+                self?.hand(build, file: file)
             }
         }
     }
@@ -1357,15 +1368,36 @@ final class StreamSession {
     }
 
     /// Hands iOS a build this device now holds: its manifest's address on this device's own server.
-    private func hand(_ build: MirrorBuild, file: URL, host: String) {
-        guard let server = installServer else { return }
-        let manifest = server.serve(build.id, LocalInstallServer.Served(file: file, bundleID: build.bundleID, buildNumber: build.build, title: build.name, host: host))
-        guard let text = MirrorBuild.installURL(manifest: manifest), let link = URL(string: text) else { return }
-        lastHanded = build.id
-        agreedTo = nil
-        takenByIOS = nil
-        stayAwake()
-        open(build, link)
+    /// The server is asked first whether it still answers. iOS closes it whenever it suspends the
+    /// app, and a build offered from a server that has gone is a build iOS never asks about.
+    private func hand(_ build: MirrorBuild, file: URL) {
+        guard handing == nil else { return }
+        handing = build.id
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.refreshLocalInstall()
+            self.handing = nil
+            switch self.localInstall {
+            case .ready(let host):
+                guard let server = self.installServer,
+                      let text = MirrorBuild.installURL(manifest: server.serve(build.id, LocalInstallServer.Served(file: file, bundleID: build.bundleID, buildNumber: build.build, title: build.name, host: host))),
+                      let link = URL(string: text) else {
+                    self.installProblem = (build, "This device could not offer the build to iOS", "Try again.")
+                    return
+                }
+                self.lastHanded = build.id
+                self.agreedTo = nil
+                self.takenByIOS = nil
+                self.stayAwake()
+                self.open(build, link)
+            case .notTrusted:
+                // iOS has stopped trusting this device's server since the build was asked for:
+                // the setup opens, and offers the build again when it is done.
+                self.pendingInstall = build
+            case .unavailable:
+                self.installProblem = (build, "This device could not offer the build to iOS", "Its own server for builds would not start. Close AXe Mirror, open it and try again.")
+            }
+        }
     }
 
     /// Ends a fetch. What had arrived of it is removed, or kept for a later fetch of the same
@@ -1419,6 +1451,7 @@ final class StreamSession {
     /// Try Again after a fetch that failed does not ask again.
     func install(_ build: MirrorBuild, agreed: Bool = false) {
         installProblem = nil
+        handWatch?.cancel()
         installQuestion = nil
         guard !build.isExpired() else {
             installProblem = (build, "This build has expired", "Its signing profile is no longer valid. Publish it again on the Mac.")
@@ -1462,10 +1495,25 @@ final class StreamSession {
             try? await Task.sleep(nanoseconds: UInt64(Self.installNoteLasts * 1_000_000_000))
             if self?.installStarted?.id == build.id { self?.installStarted = nil }
         }
+        handWatch?.cancel()
         UIApplication.shared.open(link) { [weak self] opened in
-            guard !opened, let self else { return }
-            self.installStarted = nil
-            self.installProblem = (build, "iOS did not take the build", "This device would not open the install link.")
+            guard let self else { return }
+            guard opened else {
+                self.installStarted = nil
+                self.installProblem = (build, "iOS did not take the build", "This device would not open the install link.")
+                return
+            }
+            // iOS fetches the build's manifest from this device before it asks anything. When it
+            // never comes for it there will be no question, and it says nothing of why: the
+            // person is told, where they were left looking at a screen that had gone quiet.
+            self.handWatch = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(MirrorViewerRules.handOverLimit * 1_000_000_000))
+                // Only while the person is still waiting on this build: not over a fetch or a problem of another.
+                guard !Task.isCancelled, let self, self.lastHanded == build.id, self.fetching == nil, self.installProblem == nil,
+                      let problem = MirrorViewerRules.handOverProblem(fetched: self.takenByIOS?.id == build.id) else { return }
+                self.installStarted = nil
+                self.installProblem = (build, problem.title, problem.message)
+            }
         }
     }
 

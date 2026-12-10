@@ -303,7 +303,22 @@ def main():
             viewer.tap_id("local.setup.done")
             asked = wait_for("the small build to be handed to iOS", lambda: event(host_log, "installRequested", after=seen), 40)
             check("a small build installs with nothing asked", asked.get("build") == "4" and viewer.find(label="This is a large download") is None)
-            time.sleep(7.5)     # the note that iOS has it goes by itself
+            # A simulator has no installer, so nothing ever fetches the build from the app: the case
+            # of a device whose iOS drops what it was offered, which used to say nothing at all.
+            unfetched = wait_for("the app to say iOS never came for the build", lambda: viewer.find(identifier="builds.problem"), 25)
+            time.sleep(0.6)
+            shot(udid, "02-ios-never-came")
+            said = texts(unfetched)
+            check("a build iOS never fetches is said to be one, on that build's screen, with Try Again",
+                  "iOS did not come for the build" in said and viewer.find(identifier="builds.problem.retry") is not None, said)
+            seen = len(events(host_log))
+            viewer.tap_id("builds.problem.retry")
+            again = wait_for("the build to be handed to iOS again", lambda: event(host_log, "installRequested", after=seen), 40)
+            check("Try Again offers the copy the device already holds to iOS again", again.get("build") == "4" and sending("Held App 2.0 (4)") == 1,
+                  f"{sending('Held App 2.0 (4)')} fetches from the start")
+            wait_for("the app to say so a second time", lambda: viewer.find(identifier="builds.problem"), 25)
+            viewer.tap_id("builds.problem.dismiss")
+            time.sleep(0.8)
             open_app(viewer, "com.example.other")
             wait_for("the other app's builds", lambda: viewer.find(identifier="builds.row." + o2), 20)
             time.sleep(0.8)
