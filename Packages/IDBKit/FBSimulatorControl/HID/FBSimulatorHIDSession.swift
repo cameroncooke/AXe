@@ -6,7 +6,7 @@ import Foundation
 /// after invalidation. No raw connection or active contact can migrate to another revision.
 public actor FBSimulatorHIDSession {
   private enum Contacts: Sendable {
-    case single(CGPoint)
+    case single(CGPoint, edge: FBSimulatorHIDLogicalEdge? = nil)
     case pair(CGPoint, CGPoint)
   }
   private enum SubmissionMode: Equatable { case complete, ownedPart, legacyBatch, legacyKeyboard }
@@ -900,12 +900,13 @@ public actor FBSimulatorHIDSession {
     // Asked before the touch is recorded as begun: a refusal sends nothing and leaves nothing to
     // release. Only the first DOWN of a contact can be refused.
     switch event {
-    case .touch(.down, _, _), .twoFingerTouch(.down, _, _):
+    case .touch(.down, _, _), .edgeTouch(.down, _, _, _), .twoFingerTouch(.down, _, _):
       if contacts == nil { try await transport.requireUsableTouchscreen() }
     default: break
     }
     switch event {
     case let .touch(.down, x, y): contacts = .single(CGPoint(x: x, y: y))
+    case let .edgeTouch(.down, x, y, edge): contacts = .single(CGPoint(x: x, y: y), edge: edge)
     case let .twoFingerTouch(.down, first, second): contacts = .pair(first, second)
     case let .keyboard(.down, code): heldKeys.insert(code)
     case let .button(.down, button): heldButtons.insert(button)
@@ -914,7 +915,7 @@ public actor FBSimulatorHIDSession {
     try await Self.send(event, transport: transport)
     sentCount += 1
     switch event {
-    case .touch(.up, _, _), .twoFingerTouch(.up, _, _): contacts = nil
+    case .touch(.up, _, _), .edgeTouch(.up, _, _, _), .twoFingerTouch(.up, _, _): contacts = nil
     case let .keyboard(.up, code): heldKeys.remove(code)
     case let .button(.up, button): heldButtons.remove(button)
     default: break
@@ -923,6 +924,10 @@ public actor FBSimulatorHIDSession {
 
   private static func sendOwnedRelease(_ event: FBSimulatorHIDEvent,
                                        transport: any FBSimulatorHIDTransport) async throws {
+    if case let .edgeTouch(.up, x, y, edge) = event {
+      try await transport.sendEdgeTouch(direction: .up, x: x, y: y, edge: edge, ownedRelease: true)
+      return
+    }
     guard let cleanupTransport = transport as? any FBSimulatorHIDOwnedCleanupTransport else {
       // Existing legacy transports retain their existing release path.
       try await send(event, transport: transport)
@@ -942,6 +947,8 @@ public actor FBSimulatorHIDSession {
   private static func send(_ event: FBSimulatorHIDEvent, transport: any FBSimulatorHIDTransport) async throws {
     switch event {
     case let .touch(direction, x, y): try await transport.sendTouch(direction: direction, x: x, y: y)
+    case let .edgeTouch(direction, x, y, edge):
+      try await transport.sendEdgeTouch(direction: direction, x: x, y: y, edge: edge)
     case let .twoFingerTouch(direction, first, second): try await transport.sendTwoFingerTouch(direction: direction, finger1: first, finger2: second)
     case let .keyboard(direction, code): try await transport.sendKeyboard(direction: direction, keyCode: code)
     case let .button(direction, button): try await transport.sendButton(direction: direction, button: button)
@@ -951,7 +958,7 @@ public actor FBSimulatorHIDSession {
 
   private func validate(_ contacts: Contacts) throws {
     switch contacts {
-    case let .single(point): try Self.validatePoint(point, context: observation.displayContext)
+    case let .single(point, _): try Self.validatePoint(point, context: observation.displayContext)
     case let .pair(first, second):
       try Self.validatePoint(first, context: observation.displayContext)
       try Self.validatePoint(second, context: observation.displayContext)
@@ -965,7 +972,7 @@ public actor FBSimulatorHIDSession {
 
   private static func event(_ contacts: Contacts, direction: FBSimulatorHIDDirection) -> FBSimulatorHIDEvent {
     switch contacts {
-    case let .single(point): return .touch(direction: direction, x: point.x, y: point.y)
+    case let .single(point, edge): return .touch(direction: direction, x: point.x, y: point.y, edge: edge)
     case let .pair(first, second): return .twoFingerTouch(direction: direction, finger1: first, finger2: second)
     }
   }
@@ -990,7 +997,7 @@ public actor FBSimulatorHIDSession {
     var keyCredits: [UInt32: Int] = legacyBatch ? Dictionary(uniqueKeysWithValues: keys.map { ($0, 1) }) : [:]
     for item in flattened {
       switch item {
-      case let .touch(direction, x, y):
+      case let .touch(direction, x, y), let .edgeTouch(direction, x, y, _):
         try validatePoint(CGPoint(x: x, y: y), context: context)
         guard contactCount == 0 || contactCount == 1 else { throw FBSimulatorHIDSessionError.invalidEvent("Mixed contact counts") }
         if direction == .up && contactCount == 0 { throw FBSimulatorHIDSessionError.invalidEvent("Touch release without begin") }

@@ -51,6 +51,22 @@ public extension FBSimulatorHIDTransport {
   func requireUsableTouchscreen() async throws {}
 }
 
+/// A transport that can mark one touch as coming from a screen edge.
+public protocol FBSimulatorHIDEdgeTouchTransport: Sendable {
+  func sendEdgeTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double,
+                     edge: FBSimulatorHIDLogicalEdge, ownedRelease: Bool) async throws
+}
+
+extension FBSimulatorHIDTransport {
+  func sendEdgeTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double,
+                     edge: FBSimulatorHIDLogicalEdge, ownedRelease: Bool = false) async throws {
+    guard let transport = self as? any FBSimulatorHIDEdgeTouchTransport else {
+      throw FBSimulatorHIDSessionError.invalidEvent("This transport does not support edge touches")
+    }
+    try await transport.sendEdgeTouch(direction: direction, x: x, y: y, edge: edge, ownedRelease: ownedRelease)
+  }
+}
+
 /// Only the session's owned state can construct these release requests. No DOWN is representable.
 @frozen public enum FBSimulatorHIDOwnedRelease: Sendable {
   case touch(CGPoint)

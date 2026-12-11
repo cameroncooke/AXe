@@ -37,6 +37,8 @@ struct SelectedHIDPath: Codable, Sendable {
     var points: [SelectedHIDCompleteGesture.Point]? = nil
     /// Nil is `selected`.
     var generator: Generator? = nil
+    /// Only a plain edge preset measured by the client has both explicit endpoints and an edge.
+    var edge: FBSimulatorHIDLogicalEdge? = nil
 
     /// Bounds allocation before an ordinary swipe expands into native events.
     private static let maximumOrdinaryMoves = 100_000
@@ -56,6 +58,7 @@ struct SelectedHIDPath: Codable, Sendable {
             }
         }
         if generator == .ordinary { return try validateOrdinary() }
+        guard edge == nil else { throw SelectedHIDFailure.invalid("Only an ordinary edge swipe takes an explicit edge") }
         guard endsAtRest != true || kind == .swipe || kind == .preset else {
             throw SelectedHIDFailure.invalid("Only a swipe can end at rest")
         }
@@ -117,7 +120,7 @@ struct SelectedHIDPath: Codable, Sendable {
         if kind == .preset {
             // A preset the owner lays out on the screen it binds, sent as the plain route's swipe event.
             guard preset != nil, points == nil, startX == nil, startY == nil, endX == nil, endY == nil, steps == nil,
-                  expectedWidth == nil, expectedHeight == nil, endsAtRest == nil, preDelay == 0, postDelay == 0,
+                  expectedWidth == nil, expectedHeight == nil, endsAtRest == nil, edge == nil, preDelay == 0, postDelay == 0,
                   let delta, delta.isFinite, delta > 0, duration.isFinite, duration > 0,
                   duration < Double(UInt64.max) / 1_000_000_000,
                   edgeInset.map({ $0.isFinite && $0 >= 0 }) ?? true,
@@ -132,6 +135,9 @@ struct SelectedHIDPath: Codable, Sendable {
         guard kind != .preset, preset == nil, edgeInset == nil, distance == nil, expectedWidth == nil, expectedHeight == nil,
               endsAtRest == nil || kind == .swipe, preDelay == 0, postDelay == 0 else {
             throw SelectedHIDFailure.invalid("An ordinary path takes endpoints or points, a duration and delta or steps only")
+        }
+        guard edge == nil || kind == .swipe && endsAtRest != true else {
+            throw SelectedHIDFailure.invalid("An explicit edge requires an ordinary swipe")
         }
         if kind == .draw {
             try TouchStroke.validate(strokePoints)
@@ -171,7 +177,10 @@ struct SelectedHIDPath: Codable, Sendable {
 
     /// The one event the owner sends for this path on the current display.
     func event(logicalSize: CGSize) throws -> FBSimulatorHIDEvent {
-        guard generator == .ordinary else { return .composite(try primitives(logicalSize: logicalSize).map(\.event)) }
+        guard generator == .ordinary else {
+            let edge = preset?.edge
+            return .composite(try primitives(logicalSize: logicalSize).map { $0.event(edge: edge) })
+        }
         try validate()
         guard logicalSize.width.isFinite, logicalSize.height.isFinite,
               logicalSize.width > 0, logicalSize.height > 0 else {
@@ -187,7 +196,8 @@ struct SelectedHIDPath: Codable, Sendable {
             }
             return .swipe(points.startX, yStart: points.startY, xEnd: points.endX, yEnd: points.endY,
                           delta: Self.fingerDelta(delta, from: CGPoint(x: points.startX, y: points.startY),
-                              to: CGPoint(x: points.endX, y: points.endY), duration: duration), duration: duration)
+                              to: CGPoint(x: points.endX, y: points.endY), duration: duration), duration: duration,
+                          edge: preset.edge)
         }
         let stroke = strokePoints
         if kind == .draw {
@@ -203,7 +213,7 @@ struct SelectedHIDPath: Codable, Sendable {
             }
             return .swipe(stroke[0].x, yStart: stroke[0].y, xEnd: stroke[1].x, yEnd: stroke[1].y,
                           delta: Self.fingerDelta(delta, from: stroke[0], to: stroke[1], duration: duration),
-                          duration: duration)
+                          duration: duration, edge: edge)
         }
         let moves = steps ?? TouchStroke.moveCount(duration: duration)
         return .composite(TouchStroke.primitives(through: stroke, duration: duration, moves: moves,

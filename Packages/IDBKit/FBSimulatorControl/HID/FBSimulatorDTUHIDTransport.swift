@@ -51,7 +51,8 @@ public struct DigitizerContactTracker: Sendable {
  An `actor`: the mutable contact state is actor-isolated, so the type needs no `@unchecked Sendable`.
  The XPC connection handle is thread-safe, so `disconnect()` cancels it from a `nonisolated` context.
  */
-actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanupTransportDiagnostics, FBSimulatorHIDOwnedCleanupTransport {
+actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDEdgeTouchTransport,
+    FBSimulatorHIDCleanupTransportDiagnostics, FBSimulatorHIDOwnedCleanupTransport {
 
   private var latestSendEvidence: FBSimulatorHIDSendEvidence?
   func lastSendEvidence() -> FBSimulatorHIDSendEvidence? { latestSendEvidence }
@@ -205,11 +206,23 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
   }
 
   func sendTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double) async throws {
+    try await sendTouch(direction: direction, x: x, y: y, nativeEdge: nativeEdge)
+  }
+
+  func sendEdgeTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double, edge: FBSimulatorHIDLogicalEdge,
+                     ownedRelease: Bool) async throws {
+    try await sendTouch(direction: direction, x: x, y: y,
+      nativeEdge: edge.nativeEdge(for: displayContext?.rotation ?? .rot0), ownedRelease: ownedRelease)
+  }
+
+  private func sendTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double,
+                         nativeEdge: FBSimulatorHIDNativeEdge, ownedRelease: Bool = false) async throws {
     if direction == .down {
       if hold == .anyInput { await awaitSetUpBeforeFirstInput() }
       try refuseIgnoredTouch()
     }
-    try await send(touch(CGPoint(x: x, y: y), nil) { contact.eventType(for: direction) })
+    try await send(touch(CGPoint(x: x, y: y), nil, edge: nativeEdge) { contact.eventType(for: direction) },
+      ownedRelease: ownedRelease)
   }
 
   func sendTwoFingerTouch(direction: FBSimulatorHIDDirection, finger1: CGPoint, finger2: CGPoint) async throws {
@@ -222,11 +235,11 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDCleanup
 
   /// The phase is taken only once the points are on the screen, so a refused touch leaves the
   /// contact as it was and the next press still starts.
-  private func touch(_ first: CGPoint, _ second: CGPoint?,
+  private func touch(_ first: CGPoint, _ second: CGPoint?, edge: FBSimulatorHIDNativeEdge? = nil,
                      phase: () -> DigitizerEventType) throws -> [String: RemoteXPCValue] {
     let points = (try normalizedPoint(first), try second.map(normalizedPoint))
     return CoreDeviceHIDMessage.touch(points.0, points.1, phase: phase(),
-                                      edge: nativeEdge.simulatorNumber, target: displayContext?.hidTarget ?? 0)
+                                      edge: (edge ?? nativeEdge).simulatorNumber, target: displayContext?.hidTarget ?? 0)
   }
 
   private func normalizedPoint(_ point: CGPoint) throws -> CGPoint {
