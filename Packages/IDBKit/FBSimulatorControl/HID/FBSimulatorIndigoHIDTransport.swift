@@ -19,7 +19,7 @@ import Foundation
 
  An `actor`, so sends are serialized by actor isolation (no `@unchecked Sendable`).
  */
-actor FBSimulatorIndigoHIDTransport: FBSimulatorHIDTransport {
+actor FBSimulatorIndigoHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDEdgeTouchTransport {
 
   /// Delivers the built Indigo message bytes to the simulator. `Sendable`, so `disconnect()` can
   /// reach it from a `nonisolated` context.
@@ -84,10 +84,21 @@ actor FBSimulatorIndigoHIDTransport: FBSimulatorHIDTransport {
   }
 
   func sendTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double) async throws {
+    try await sendTouch(direction: direction, x: x, y: y, nativeEdge: .none)
+  }
+
+  func sendEdgeTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double, edge: FBSimulatorHIDLogicalEdge,
+                     ownedRelease: Bool) async throws {
+    try await sendTouch(direction: direction, x: x, y: y,
+      nativeEdge: edge.nativeEdge(for: displayContext?.rotation ?? .rot0))
+  }
+
+  private func sendTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double,
+                         nativeEdge: FBSimulatorHIDNativeEdge) async throws {
     let point = try Self.portraitPoint(CGPoint(x: x, y: y), context: displayContext)
     try await indigoClient.send(
       indigo.touchScreenSize(mainScreenSize, screenScale: mainScreenScale, direction: direction,
-        x: Double(point.x), y: Double(point.y)))
+        x: Double(point.x), y: Double(point.y), edge: nativeEdge))
   }
 
   func sendTwoFingerTouch(direction: FBSimulatorHIDDirection, finger1: CGPoint, finger2: CGPoint) async throws {

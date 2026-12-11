@@ -96,13 +96,13 @@ The result directory must be new. Earlier failed output is never replaced. The d
 
 | Group | iPhone | iPad | Duo | Main behaviour |
 | --- | ---: | ---: | ---: | --- |
-| Core controls | 39 | 28 | 42 | Find, tap, long press, double tap, two-finger tap, type, scroll, scroll until visible, swipe, drag and drag hold, draw, PencilKit ink and tool picker, Control Centre, split view and the home gesture on the Duo, tiled windows on the iPad, pinch, switches, sliders, retained contacts and batches |
+| Core controls | 41 | 29 | 43 | Find, tap, long press, double tap, two-finger tap, type, scroll, scroll until visible, swipe, screen-edge swipes, drag and drag hold, draw, PencilKit ink and tool picker, Control Centre, split view and the home gesture on the Duo, tiled windows on the iPad, pinch, switches, sliders, retained contacts and batches |
 | Agent controls | 28 | 4 | 16 | RS/1, selectors, references, cache, keys, gestures, sliders, clipboard, web sign-in (WKWebView and Safari) and refusals |
 | Keyboard and hardware | 11 | 4 | 16 | Text sources, editing, delays, held keys/modifiers, hardware buttons and release |
 | Capture and recording | 1 | 1 | 8 | PNG, video and streams on ordinary and selected screens, follow-active recording and cleanup |
 | Hinge and app layouts | 1 | 1 | 12 | Hinge/rotation, moved controls, inset windows and interrupted touch input |
 | Lifecycle, last | 0 | 0 | 1 | Shutdown only the selected Duo and check the other guests |
-| **Total** | **78** | **38** | **93** | **209 case executions** |
+| **Total** | **80** | **39** | **94** | **213 case executions** |
 
 The focus-and-type suites belong to both the agent and keyboard groups and run once in a full run.
 
