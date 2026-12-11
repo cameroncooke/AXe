@@ -760,7 +760,9 @@ struct MirrorPublishCommand: AsyncParsableCommand {
     var json = false
 
     func validate() throws {
+        #if AXE_MIRROR
         try validateGroup(group, description: groupDescription)
+        #endif
     }
 
     func run() async throws {
@@ -828,7 +830,9 @@ struct MirrorBuildCommand: AsyncParsableCommand {
 
     func validate() throws {
         guard (project == nil) != (workspace == nil) else { throw ValidationError("Give --project or --workspace, one of them.") }
+        #if AXE_MIRROR
         try validateGroup(group, description: groupDescription)
+        #endif
     }
 
     func run() async throws {
@@ -894,7 +898,9 @@ struct MirrorBuildsCommand: AsyncParsableCommand {
         guard group.isEmpty || group.count == 2 || group.count == 3 else {
             throw ValidationError("--group takes the build's ID, the group's name and, if you like, what the group is about: --group 0a1b \"Downloads\" \"Resumable downloads\".")
         }
+        #if AXE_MIRROR
         if group.count >= 2, !group[1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { try validateGroup(group[1], description: nil) }
+        #endif
     }
 
     func run() async throws {
