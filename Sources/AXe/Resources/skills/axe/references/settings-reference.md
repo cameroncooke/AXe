@@ -22,6 +22,7 @@ axe settings status-bar clear --udid <UDID>
 - `--liquid-glass clear|tinted`, `--liquid-glass-opacity 0...1`
 - `--color-filter off|grayscale|protanopia|deuteranopia|tritanopia`, `--color-filter-intensity 0.25...1` (not for grayscale)
 - `--voiceover on|off`
+- `--hardware-keyboard on|off`: simulators only. `off` disconnects the Mac's keyboard, so a focused text field shows the software keyboard. The simulator does not report this setting, so `show` omits it; `set` prints `hardwareKeyboard` when it changed it.
 
 `set` prints the resulting settings in the spelling it accepts; no `show` needed after it. Text size alone decides Larger Accessibility Sizes: an accessibility size turns it on, a standard size off, so setting the original size restores the device.
 

@@ -46,6 +46,7 @@ struct SettingsChange: Equatable, Sendable {
     var colorFilter: ColorFilterChoice?
     var colorFilterIntensity: Double?
     var voiceOver: SettingSwitch?
+    var hardwareKeyboard: SettingSwitch?
 
     func validate() throws {
         if self == SettingsChange() {
@@ -143,6 +144,8 @@ struct DeviceSettingsOutput: Encodable, Equatable, Sendable {
     let liquidGlass: LiquidGlass?
     let colorFilter: ColorFilter?
     let voiceOver: Bool?
+    /// Set only by the `settings set` that changed it: CoreSimulator takes this setting but does not report it.
+    var hardwareKeyboard: Bool?
 
     init(udid: String, appearance reported: ReportedAppearance, voiceOver: ReportedVoiceOver?) {
         self.udid = udid
@@ -185,6 +188,7 @@ struct DeviceSettingsOutput: Encodable, Equatable, Sendable {
             rows.append(("Colour filter", parts.joined(separator: ", ")))
         }
         if let voiceOver { rows.append(("VoiceOver", onOff(voiceOver))) }
+        if let hardwareKeyboard { rows.append(("Hardware keyboard", onOff(hardwareKeyboard))) }
         return DeviceSettings.aligned(rows)
     }
 }
@@ -343,6 +347,20 @@ enum DeviceSettings {
         async let appearance: ReportedAppearance = perform(["device", "info", "appearance", "--device", device], udid: udid)
         async let voiceOver: ReportedVoiceOver? = optional(["device", "info", "voiceover", "--device", device], udid: udid)
         return DeviceSettingsOutput(udid: udid, appearance: try await appearance, voiceOver: try await voiceOver)
+    }
+
+    /// Connects or disconnects the Mac's keyboard as the simulator's hardware keyboard, the switch Device Hub
+    /// and Simulator show. With it off, a text field that takes focus brings up the software keyboard.
+    @MainActor
+    static func setHardwareKeyboard(_ enabled: Bool, udid: String) async throws {
+        try AutomationTarget.refuseOnDevice(udid, "--hardware-keyboard is a simulator setting. A physical device has no such switch.")
+        let simulator = try await DeviceState.bootedSimulator(udid: udid, logger: AxeLogger())
+        do {
+            try simulator.device.setHardwareKeyboardEnabled(enabled, keyboardType: 0)
+        } catch {
+            throw CLIOutputFailure(code: "settingFailed",
+                message: "The simulator did not take the hardware keyboard setting: \(error.localizedDescription)")
+        }
     }
 
     /// iOS 27 reports one look and feel, `Liquid Glass`, and devicectl accepts a style there without

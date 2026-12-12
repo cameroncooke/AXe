@@ -91,6 +91,23 @@ struct SettingsTests {
         }
     }
 
+    @Test func hardwareKeyboardAloneIsAChange() throws {
+        let command = try SettingsSet.parse(["--udid", simulator, "--hardware-keyboard", "off"])
+        #expect(command.change.hardwareKeyboard == .off)
+        #expect(command.change.appearanceArguments(device: "D") == nil)
+        #expect(command.change.voiceOverArguments(device: "D") == nil)
+        #expect(throws: Never.self) { try command.change.validate() }
+    }
+
+    @Test func hardwareKeyboardIsShownOnlyWhenItWasSet() throws {
+        var output = DeviceSettingsOutput(udid: simulator, appearance: try JSONDecoder().decode(ReportedAppearance.self, from: Data("{}".utf8)), voiceOver: nil)
+        #expect(!output.textLines.contains { $0.hasPrefix("Hardware keyboard") })
+        #expect(!String(decoding: try JSONEncoder().encode(output), as: UTF8.self).contains("hardwareKeyboard"))
+        output.hardwareKeyboard = false
+        #expect(output.textLines.contains { $0.hasPrefix("Hardware keyboard") && $0.hasSuffix("off") })
+        #expect(String(decoding: try JSONEncoder().encode(output), as: UTF8.self).contains("\"hardwareKeyboard\":false"))
+    }
+
     @Test func appearanceOptionsMakeOneCall() throws {
         let command = try SettingsSet.parse(["--udid", simulator, "--appearance", "dark", "--text-size", "accessibility-large",
             "--increase-contrast", "on", "--reduce-motion", "off", "--reduce-transparency", "on", "--show-borders", "off",

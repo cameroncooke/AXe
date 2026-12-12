@@ -329,6 +329,7 @@ VoiceOver             off
 ```bash
 axe settings set --udid "$UDID" --appearance dark --text-size accessibility-large
 axe settings set --udid "$UDID" --color-filter grayscale --reduce-motion on
+axe settings set --udid "$UDID" --hardware-keyboard off   # simulator: show the software keyboard
 axe settings location set --latitude 37.7749 --longitude -122.4194 --udid "$UDID"
 axe settings location scenarios --udid "$UDID"
 axe settings location scenario "City Run" --udid "$UDID"

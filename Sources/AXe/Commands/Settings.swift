@@ -61,12 +61,14 @@ struct SettingsSet: AsyncParsableCommand {
     @Option(help: "Colour filter; off disables it.") var colorFilter: ColorFilterChoice?
     @Option(help: "Colour filter intensity, 0.25 to 1; not for grayscale.") var colorFilterIntensity: Double?
     @Option(help: "VoiceOver.") var voiceover: SettingSwitch?
+    @Option(help: "Hardware keyboard input, on a simulator. Off shows the software keyboard when a text field takes focus.")
+    var hardwareKeyboard: SettingSwitch?
 
     var change: SettingsChange {
         SettingsChange(appearance: appearance, textSize: textSize, increaseContrast: increaseContrast,
             reduceMotion: reduceMotion, reduceTransparency: reduceTransparency, showBorders: showBorders,
             liquidGlass: liquidGlass, liquidGlassOpacity: liquidGlassOpacity, colorFilter: colorFilter,
-            colorFilterIntensity: colorFilterIntensity, voiceOver: voiceover)
+            colorFilterIntensity: colorFilterIntensity, voiceOver: voiceover, hardwareKeyboard: hardwareKeyboard)
     }
 
     func validate() throws { try change.validate() }
@@ -81,7 +83,9 @@ struct SettingsSet: AsyncParsableCommand {
         if let arguments = change.voiceOverArguments(device: device) {
             let _: ReportedNothing = try await DeviceSettings.perform(arguments, udid: udid)
         }
-        let output = try await DeviceSettings.read(device: device, udid: udid)
+        if let hardwareKeyboard { try await DeviceSettings.setHardwareKeyboard(hardwareKeyboard == .on, udid: udid) }
+        var output = try await DeviceSettings.read(device: device, udid: udid)
+        output.hardwareKeyboard = hardwareKeyboard.map { $0 == .on }
         try DeviceState.emit(output, text: output.textLines)
     }
 }
