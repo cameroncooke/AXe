@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The smoke run's TypeSafe stand-in answers like TypeSafe, and its report fails only on new failures."""
+"""The e2e harness: its TypeSafe stand-in, its report, how it stops, and what a run takes from the pool."""
 import http.server
 import importlib.util
 import json
@@ -13,9 +13,10 @@ from unittest import mock
 import urllib.request
 
 SCRIPTS = Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location('smoke', SCRIPTS / 'smoke.py')
-smoke = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(smoke)
+import sys
+sys.path.insert(0, str(SCRIPTS))
+import e2e_harness as smoke
+import e2e_pool as pool
 
 
 class StubTests(unittest.TestCase):
@@ -108,6 +109,10 @@ class SettleTests(unittest.TestCase):
         with mock.patch.object(smoke, 'run', return_value=subprocess.CompletedProcess([], 0, output, '')):
             self.assertEqual(smoke.cpu_idle(), 70.25)
 
+    def test_cpu_idle_counts_a_sample_top_never_gave_as_busy(self):
+        with mock.patch.object(smoke, 'run', side_effect=subprocess.TimeoutExpired(['top'], 30)):
+            self.assertEqual(smoke.cpu_idle(), 0.0)
+
 
 class BootTests(unittest.TestCase):
     LISTED = json.dumps(dict(devices={'runtime': [dict(udid='A', name='One', state='Shutdown'),
@@ -165,14 +170,116 @@ class StopTests(unittest.TestCase):
         results = smoke.Results(Path(tempfile.mkdtemp()))
         target = smoke.Target(results, '/usr/bin/true', 'iphone', 'UDID', 'iphone')
         smoke.STOP.set()
+        stopped = smoke.Check('tap --id', 'tap', ('iphone',), ('full',), smoke.SMOKE, lambda t: smoke.run(['/usr/bin/true']), False, False)
         with self.assertRaises(smoke.Stopped):
-            target.check('tap --id', 'tap', lambda: smoke.run(['/usr/bin/true']))
+            target.record(stopped)
         self.assertEqual(results.rows, [])
 
     def test_stopping_ends_a_command_still_running(self):
         child = smoke.spawn(['/bin/sleep', '30'])
         smoke.stop_children(nudge=True)
         self.assertEqual(child.wait(5), -signal.SIGINT)
+
+
+def made(name, body, tier=smoke.SMOKE, on=('iphone',), stage='commands', setup=False):
+    return smoke.Check(name, 'tap', on, (stage,), tier, body, setup, False)
+
+
+class Recorder(smoke.Target):
+    """A target whose failures keep no screenshot and whose app needs no closing."""
+
+    def failed_check(self, check):
+        pass
+
+    def close(self):
+        pass
+
+
+class PoolTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(smoke.STOP.clear)
+        self.addCleanup(smoke.FIRST_FAILURE.clear)
+        quiet = mock.patch('builtins.print')
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def target(self, selection, checks):
+        results = smoke.Results(Path(tempfile.mkdtemp()), selection)
+        patch = mock.patch.dict(smoke.POOL, {c.name: c for c in checks}, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return Recorder(results, '/usr/bin/true', 'iphone', 'UDID', 'iphone')
+
+    def ran(self, target):
+        return [(row['check'], row['passed']) for row in target.results.rows]
+
+    def test_smoke_takes_only_smoke_checks_and_e2e_takes_them_all(self):
+        checks = [made('one pass', lambda t: None), made('in depth', lambda t: None, tier=smoke.E2E)]
+        for tier, expected in ((smoke.SMOKE, ['one pass']), (smoke.E2E, ['one pass', 'in depth'])):
+            target = self.target(smoke.Selection(tier), checks)
+            target.checks('commands')
+            self.assertEqual([name for name, _ in self.ran(target)], expected)
+
+    def test_every_smoke_check_in_the_real_pool_is_in_the_e2e_tier(self):
+        smoke_run, full_run = smoke.Selection(smoke.SMOKE), smoke.Selection(smoke.E2E)
+        self.assertTrue(all(full_run.takes(c) for c in smoke.POOL.values() if smoke_run.takes(c)))
+        self.assertTrue(any(not smoke_run.takes(c) for c in smoke.POOL.values()))
+
+    def test_every_kind_of_target_has_a_plan_and_its_fundamentals(self):
+        for kind in ('iphone', 'ipad', 'duo', 'older', 'device'):
+            self.assertIn(kind, pool.PLANS)
+            for name in pool.fundamentals(kind):
+                self.assertIn(kind, smoke.POOL[name].on)
+
+    def test_check_and_skip_pick_by_text_in_the_name(self):
+        checks = [made('rotate left', lambda t: None), made('rotate right', lambda t: None), made('tap', lambda t: None)]
+        target = self.target(smoke.Selection(wanted=['Rotate'], skipped=['right']), checks)
+        target.checks('commands')
+        self.assertEqual(self.ran(target), [('rotate left', True)])
+
+    def test_a_failure_is_recorded_and_the_next_check_still_runs(self):
+        def broken(t):
+            raise smoke.Fail('missed')
+        target = self.target(smoke.Selection(), [made('first', broken), made('second', lambda t: 'fine')])
+        target.checks('commands')
+        self.assertEqual(self.ran(target), [('first', False), ('second', True)])
+        self.assertEqual(target.results.rows[1]['detail'], 'fine')
+        self.assertFalse(smoke.STOP.is_set())
+
+    def test_fail_fast_stops_the_run_at_the_first_failure(self):
+        def broken(t):
+            raise smoke.Fail('missed')
+        target = self.target(smoke.Selection(fail_fast=True), [made('first', broken), made('second', lambda t: smoke.run(['/usr/bin/true']))])
+        with self.assertRaises(smoke.Stopped):
+            target.checks('commands')
+        self.assertEqual(self.ran(target), [('first', False)])
+        self.assertTrue(smoke.FIRST_FAILURE.is_set())
+        code = smoke.report(target.results, {}, 1, stopped_early=True)
+        self.assertEqual(code, 1)
+        self.assertIn('stopped at its first failure', (target.results.out / 'summary.md').read_text())
+
+    def test_a_failed_fundamental_stops_that_target_and_nothing_else_is_tried(self):
+        def no_tree(t):
+            raise smoke.Fail('The device did not send a complete accessibility tree')
+        plan = mock.Mock()
+        checks = [made('ready', lambda t: None, stage=smoke.FUNDAMENTALS, setup=True),
+                  made('reads the tree', no_tree, stage=smoke.FUNDAMENTALS, setup=True),
+                  made('reads the record', lambda t: None, stage=smoke.FUNDAMENTALS, setup=True)]
+        target = self.target(smoke.Selection(), checks)
+        target.go(plan, ['ready', 'reads the tree', 'reads the record'])
+        self.assertEqual(self.ran(target), [('ready', True), ('reads the tree', False)])
+        plan.assert_not_called()
+        self.assertFalse(target.ready)
+        self.assertFalse(smoke.STOP.is_set())
+        smoke.report(target.results, {}, 1)
+        self.assertIn('Stopped at a fundamental', (target.results.out / 'summary.md').read_text())
+
+    def test_fundamentals_run_whatever_was_selected(self):
+        plan = mock.Mock()
+        target = self.target(smoke.Selection(wanted=['rotate']), [made('ready', lambda t: None, stage=smoke.FUNDAMENTALS, setup=True)])
+        target.go(plan, ['ready'])
+        self.assertEqual(self.ran(target), [('ready', True)])
+        plan.assert_called_once_with(target)
 
 
 if __name__ == '__main__':

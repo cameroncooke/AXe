@@ -25,17 +25,18 @@ Before these checks, use the normal Device Hub controls for each test simulator:
 3. Confirm that the software keyboard is visible inside the simulator screen. Use the normal Dismiss control and focus the field again if needed.
 4. Run the unchanged keyboard checks. Keep their visibility and cache assertions.
 
-FlowDeck is an optional way to set the same prerequisite. It is not a test dependency:
+AXe sets the same prerequisite itself, and the harness does so on every test simulator before its checks:
 
 ```sh
-DEVELOPER_DIR=/absolute/path/to/Xcode.app/Contents/Developer \
-flowdeck simulator keyboard hardware off --simulator SIMULATOR_UUID --json
+axe settings set --hardware-keyboard off --udid SIMULATOR_UUID
 ```
 
 Use normal simulator controls. Do not inject app state, guess stored preferences, force detector output or relax tests to prepare the device. A prerequisite change and a passing focused repeat do not change an earlier failed full-run result.
 
 
 ## Fast regression check
+
+The approach behind these checks, and the rules for adding one, are in [testing-approach.md](testing-approach.md): one pool of checks and one harness, of which smoke is the quick tier and `make e2e` the full one.
 
 After a change, check that nothing is broken with one command in a few minutes:
 
@@ -44,7 +45,7 @@ make smoke
 make smoke DEVICE=<HARDWARE UDID>     # also a physical device; repeat DEVICE values for more
 ```
 
-`make smoke` runs `scripts/smoke.py`. It exercises every AXe command once, plain and in agent mode, on every kind of simulator at the same time. Each target runs in its own thread on a simulator that stays booted between runs:
+`make smoke` runs `scripts/e2e.py --tier smoke`. Every target starts with its fundamentals (it is ready, the Playground starts, `describe-ui` reads it, the app's record can be read) and stops there if one fails. It then exercises every AXe command once, plain and in agent mode, on every kind of simulator at the same time. Each target runs in its own thread on a simulator that stays booted between runs:
 
 - iPhone: the input sweep (see "One sweep for every context"), then the other commands: `describe-ui`, `displays`, `doctor`, `screenshot`, `record-video`, `stream-video`, `settings` (it changes the appearance and changes it back), `clipboard`, `serve`, `batch`, `agent` (against a local stand-in for TypeSafe, so no key is needed), `rotate`, `button home`, `device-port`. Last comes `shutdown`, after which it boots the simulator again.
 - iPad: the same, then the sweep in split view beside Settings: plain in the left half (`split-view left`), then plain and agent mode in the right half (`swap`).
@@ -53,7 +54,7 @@ make smoke DEVICE=<HARDWARE UDID>     # also a physical device; repeat DEVICE va
 - AXe Mirror: the whole `scripts/e2e-mirror.py`, about five minutes, which covers `remote` (pairing, streaming, taps through the app, and installing builds). It needs the internet; `--no-mirror` skips it. The build list and the fetch have a check of their own, `scripts/e2e-mirror-builds.py`, about ten minutes, run by hand after a change to either: groups, three builds to a group and the order menu, the question before a large download, the fetch's progress and Cancel, a failed fetch carried on by Try Again and one cut short by closing the app, the storage refusal and question, where a failure is said, and what the app says when iOS never fetches a build it was offered (a simulator never does) and when a caller connects for it and hangs up. It builds the app signed to run locally, because the relaunch step needs the app's Keychain.
 - The Mac: `list-simulators`, `list-devices`, `init`, `remote devices` and `remote builds`.
 
-It uses the same dedicated simulators as `make e2e`, turns each screen upright before its sweep (a short screen in landscape hides part of the Controls page, and AXe rightly refuses an element that is off screen), and ends each split view as `PlaygroundPadWindowTests` does: Settings in the left half when the Playground fills the screen from the right, then Settings closed. iPadOS keeps a closed app's window place, and Settings kept in the right half comes back beside the Playground at its next tiling, which that suite does not expect. A physical device runs only when named, because the devices to hand are personal ones. On a device it runs the sweep and the read-only commands and presses Home. On a physical iPhone Duo whose inner screen is in use it also puts the Playground and Settings side by side and sweeps the right half in both modes and the left half in plain mode, turning a phone held upright to landscape and back; split view is app layout, not a setting. It never changes a setting, locks or shuts a device down. The Playground must be installable on it, as for `make e2e-devices`. AXe is built first (the SwiftPM debug build), unless `--axe <path>` names one to test. The Playground and the AXe Mirror app are built once for each change to their sources and kept in `e2e-results/smoke-cache/`. `--only iphone,duo` runs some targets; `older` names whichever older-runtime iPhone it picks.
+It uses the same dedicated simulators as `make e2e`, turns each screen upright before its sweep (a short screen in landscape hides part of the Controls page, and AXe rightly refuses an element that is off screen), and ends each split view as `PlaygroundPadWindowTests` does: Settings in the left half when the Playground fills the screen from the right, then Settings closed. iPadOS keeps a closed app's window place, and Settings kept in the right half comes back beside the Playground at its next tiling, which that suite does not expect. A physical device runs only when named, because the devices to hand are personal ones; see "Physical devices" below for what runs on one.
 
 A run that finds any of its simulators shut down boots them all first, at the same time, and waits for the Mac to settle before any check starts: until the processors have been at least half idle on three readings in a row, or five minutes. Six simulators booting together keep an 18-core Mac busy for about two and a half minutes, and a simulator that is still starting up answers slowly however idle the Mac was before (a slider that takes 9 seconds took 13 to 27). The load average is no measure of this; it is still in the hundreds minutes after the work has ended. It then asks each of those simulators for its screens (`axe displays`) and boots again, by itself, any that cannot answer: about one simulator in six comes out of a boot that busy unable to report its screens, and stays so until it is rebooted.
 
@@ -77,7 +78,7 @@ Run every group on all three devices with one command:
 DEVELOPER_DIR=/absolute/path/to/Xcode.app/Contents/Developer make e2e
 ```
 
-`make e2e` runs `scripts/run-e2e.sh`. It uses dedicated iPhone 18 Pro, iPad Air 11-inch (M4) and iPhone Duo simulators on the newest installed runtime that the selected Xcode's iOS SDK supports, named for that runtime, for example "AXe E2E Duo iOS 27.2". It creates any that are missing. A newer runtime, such as an iOS 27.3 beta with Xcode 27.2, is not chosen, because simulator runtimes ship with their Xcode. It never erases an existing simulator. With FlowDeck installed it turns hardware keyboard input off on each one (the prerequisite above). It builds the runtime payload, copies it with the results to `e2e-results/<UTC time>/`, runs the matrix below with `--suite all`, and then smoke's targets for what the matrix does not cover: the iPhone on the older runtime, whose input takes a route of its own, and AXe Mirror (`smoke.py --only older,mirror`, results in `smoke/`), and last the commands the matrix never calls, `settings`, `serve`, `agent`, `device-port` and `shutdown`, on the newest iPhone (`smoke.py --only commands`, results in `smoke-commands/`), so one run proves every command. It fails if either part fails. The matrix starts the Duo fresh and reboots it before a suite once it has been up 12 minutes (`freshBootAfterMinutes` in `scripts/playground-acceptance.json`): the Duo simulator slows down under input until hinge reads time out and guest barriers go unanswered, which a reboot clears, and one guest barrier timed out 24 minutes after boot. It never reboots past an input quarantine. After every boot it waits until `axe displays` succeeds, because the Duo reports no active panel for about 12 seconds after `simctl bootstatus` returns. Set `AXE_E2E_IPHONE_UDID`, `AXE_E2E_IPAD_UDID` or `AXE_E2E_DUO_UDID` to use other simulators. Without an installed iPhone Duo runtime it runs the iPhone and iPad groups and exits 2, so the result never counts as a full run.
+`make e2e` runs `scripts/e2e.py --tier e2e`: everything `make smoke` runs, then the checks in depth from the pool, then the Swift suites of the matrix below. It uses dedicated iPhone 18 Pro, iPad Air 11-inch (M4) and iPhone Duo simulators on the newest installed runtime that the selected Xcode's iOS SDK supports, named for that runtime, for example "AXe E2E Duo iOS 27.2". It creates any that are missing. A newer runtime, such as an iOS 27.3 beta with Xcode 27.2, is not chosen, because simulator runtimes ship with their Xcode. It never erases an existing simulator. It turns hardware keyboard input off on each one with `axe settings set --hardware-keyboard off` (the prerequisite above). It builds the runtime payload and copies it with the results to `e2e-results/e2e-<time>/`. The pool's checks run first, every simulator at once; the matrix then runs with `--suite all`, one simulator at a time, and its suites are recorded in the same `summary.md` and `results.json`, one row each (`matrix/result.json` keeps the matrix's own detail). `scripts/e2e.py --tier e2e --only duo --check PlaygroundDuoSplitViewTests` runs one suite on one simulator; `--no-suites` leaves the matrix out. With no runtime that supports the iPhone Duo, the run tests the iPhone and iPad and exits 2.
 
 To run the matrix directly, use three dedicated existing simulators. Prefer warm devices. The runner uses one guest at a time; `--parallel` runs each simulator on its own thread, which shortens a run but puts every simulator's input on the Mac at once, and a slider under that load can run out of time. It can boot a supplied stopped guest once and wait for readiness. It does not create, erase or replace simulators. The last lifecycle case shuts down Duo; iPhone and iPad remain available. Cancellation stops owned work and does not shut down a guest that was already running before the check.
 
@@ -113,7 +114,7 @@ Each behaviour is proved once, on the simulator where it can differ:
 - **The reference iPhone** runs everything that does not depend on the screen: every command and flag, plain, selected and agent mode, selectors and references, keyboard sources and editing, batches, input handover and broker life, client exits, the Photos and web prompts, media formats.
 - **The Duo** runs what a Duo adds. `PlaygroundDuoLayoutTests` opens the Controls page once at each of the seven positions (outer screen at 0, 90 and 270 degrees, inner screen at 0, 90, 180 and 270) and checks every input there, plain, selected and agent mode, against the page's record of each touch. `PlaygroundDuoSplitLayoutTests` does the same in each half of split view on the inner screen at 90 and 270 degrees, judged in screen coordinates, so a point in the right half must land where it was sent. Then come the fold, open and rotation interruptions, `split-view` itself, the hinge, inactive-screen refusals, and capture of the right screen.
 - **The iPad** runs the plain suites on its larger screen, `PlaygroundPadWindowTests` for tiled windows, PencilKit and media.
-- **The older runtime and AXe Mirror** come from smoke's targets (above).
+- **The older runtime, AXe Mirror and the commands the suites never call** (`settings`, `serve`, `agent`, `device-port`, `doctor`, `init`, the list commands) come from the pool's smoke-tier checks, which the full run includes.
 
 A check runs on a second layout only when the layout changes what AXe does: the coordinate transform, which screen gets the input, a window or pane offset, an edge's native number, or how the target is found. Checks share one Playground launch unless a fresh process is the point (a PID change, a relaunch, the app's life cycle); a check that changes the page resets it first, and every check confirms its touch was released before the next starts. The visual pages (Tap Test, Swipe Test, Text Input, Drawing, Sketch and the others) stay for people to try things on, and the plain suites still prove the commands on them.
 
@@ -131,54 +132,27 @@ Open the Playground on its Controls page first (`--launch-arg screen=controls`) 
 
 ## Physical devices
 
-The physical-device checks are opt-in and separate from `make e2e`:
+A device proves the code that runs only for a device, once. Everything else is proven on simulators; the reasons, area by area, are in [testing-approach.md](testing-approach.md).
 
 ```sh
-DEVELOPER_DIR=/absolute/path/to/Xcode.app/Contents/Developer make e2e-devices
+make smoke DEVICE=<HARDWARE UDID>                                           # the smoke tier on one device
+DEVELOPER_DIR=/absolute/path/to/Xcode.app/Contents/Developer make e2e-devices   # the full tier on every device to hand
 ```
 
-`make e2e-devices` runs `scripts/run-e2e-devices.sh`. It reads CoreDevice's device list first and
-exits 1 before building anything when it lists no paired physical iPhone or iPad. It checks pairing only:
-an offline device that CoreDevice still remembers passes this step and fails at install. It then builds
-the AXe runtime payload and the Playground for iOS devices with automatic signing, installs the
-Playground on each device, compiles `scripts/fixtures/MediaPatternCheck.swift` and runs
-`scripts/test-physical-devices.py`. Build logs and payloads go to `e2e-results/devices-<UTC time>/`,
-and the check results to its `checks/` folder: every command in `commands.log` (long-running stream
-commands are logged when they start) and `results.json`, which also counts tree reads retried after a
-failure. Each tree read is tried up to three times. The Playground needs the iOS 27.1 SDK or later.
+`make e2e-devices` runs `scripts/e2e.py --tier e2e --only device --devices`. It asks `axe doctor` about every device AXe lists, or those in `AXE_E2E_DEVICES`, and tests the ones that are ready. One that is locked, asleep or out of reach is left out and named in the summary, which is not a failure. With no device that can be tested it exits 3 and says so, which is "no device" and not a failed check. It builds the Playground for iOS devices with automatic signing (`AXE_E2E_ALLOW_PROVISIONING_UPDATES=1` lets Xcode register a new device) and installs it. The Playground needs the iOS 27.1 SDK or later.
 
-Keep each device unlocked, awake and in Developer Mode. Set `AXE_E2E_DEVICES` to a space-separated
-list of hardware UDIDs to test only those, `AXE_E2E_SKIP_ROTATION=1` to leave orientation unchanged,
-`AXE_E2E_CHECKS` to a comma-separated list of check names (as the output prints them, for example
-`"pinch in and out"`) to rerun only those after a fix,
-and `AXE_E2E_ALLOW_PROVISIONING_UPDATES=1` to let Xcode register a new device while signing.
+| Stage | Tier | What runs | Read back from |
+| --- | --- | --- | --- |
+| Fundamentals | smoke | `doctor` says ready; the Playground installs and starts; `describe-ui` reads it; its record can be copied off the device | The device stops here if one fails |
+| Input sweep, plain and agent mode | smoke | Every kind of input once: taps, touch, gestures, swipe, drag, draw, slider, switches and semantic press, scrolling, type, key, key-sequence, key-combo, `batch --agent`, `describe-ui --agent` | The Playground's record of each touch |
+| Commands | smoke | `displays`, `doctor`, `describe-ui`, `screenshot`, `record-video`, `stream-video`, `rotate` left then right, `device-port`, `button home` | What each reports, file headers, the orientation `displays` gives |
+| Native H.264 | e2e | `stream-video --format h264` across two changes of the Capture Markers screen 24 seconds apart, past the 20-second RTCP timeout | Decoded frames, turned by the rotation AXe announces |
+| Split view, iPhone Duo only | e2e | The Playground beside Settings on the inner screen: the sweep in the right half in both modes, then in the left half | The Playground's record |
+| All devices at once, two or more | e2e | Parallel screenshots and native streams with a marker change on each | The marker checker |
 
-| Check | Read back from |
-| --- | --- |
-| `doctor` | All readiness checks ready |
-| Coordinate taps | Tap Test records each tap at the exact point |
-| Typing and keys | The text field holds `axe e2e`, then `axe e2` after backspace |
-| Drawing | `draw` with `--close` through a triangle: Drawing records one stroke from and back to the first corner, within 2 points of the corners' bounds, one contact, not cancelled |
-| PencilKit ink and tool picker | Sketch (a PencilKit canvas with the system tool picker) is painted with a shaded 3D car, `scripts/fixtures/sketch-car.json` played by `scripts/sketch_picture.py`: about 160 strokes with Watercolor, Crayon, Fountain Pen, Monoline and Pencil. Tools and line weights are chosen in the picker, whose strip is scrolled with `swipe --until-label` to the tools that start out of view; colours come from the screen's twenty swatches. The app must report every stroke and exactly the inks used; the picture is saved as `sketch-car.png` |
-| Long press and other touch gestures | On Drawing: `tap --id --hold 1` records one contact of about a second, `--count 2` two short ones, `--touches 2` two fingers; `drag --hold 0.7` takes about 0.65 s longer than the same drag without it |
-| Scroll distance and scroll until | `gesture scroll-down --distance 0.4` moves 0.4 of the screen height; `scroll-up --until-id` brings a row 12 below the last visible one on screen, sends nothing when run again, and fails with `elementNotFound` for a missing element |
-| Pinch | `gesture pinch --scale 2`, then `0.5`, at the default centre and radius: Zoom records one zoom in above 1.3, then one zoom out at least 0.3 lower |
-| Element tap and point lookup | `describe-ui --point` finds `media-pattern-next`; `tap --id` advances the marker phase |
-| Screenshot | Upright: four squares, eight edge samples and the app's current phase |
-| Raw stream and MP4 recording | Upright decoded frames across one marker change; SIGINT exits 0 |
-| Native H.264 | Frames across two changes 24 seconds apart, past the 20-second RTCP timeout, turned by the rotation AXe announces, with few decode failures |
-| Rotation | Four `rotate right` turns; each confirmed turn places the next tap exactly, and swaps the app frame when the turn before it was confirmed too |
-| All devices at once (two or more devices) | Parallel screenshots and native streams with a marker change on each |
+Only its owner can fold or open a physical iPhone Duo. The run reads which screen is on and tests that one. Split view needs the inner screen: with the phone folded the run says how to open it, waits (`--posture-wait`, 120 seconds by default; 0 never asks), and otherwise reports split view as not run. When a device's run ends the harness closes the Playground, so a device back on its Home screen is one the run has finished with.
 
-The rotation check accepts `rotationUnconfirmed` because an iPad can keep reporting its previous
-display orientation after a software rotation, and an iPhone does not turn its interface upside down.
-After an unconfirmed turn the next tap may refuse with `displayOrientationMismatch` (iPad) or land
-(iPhone); it fails if a refused tap reaches the app or a landed tap misses, and the result counts the
-two outcomes apart. It requires at least two confirmed turns.
-
-The suite does not exercise swipes, drags, gestures other than pinch, other two-finger input, edge presets, standalone `touch`,
-batches with held contacts, key sequences and combinations, hardware buttons, semantic press, the lock
-refusal or `deviceStreamReplaced`. See [device-support.md](device-support.md) for what devices support.
+Nothing in depth runs on a device: exact coordinates, drawing bounds, PencilKit, scroll distances and frame-by-frame capture checks are simulator checks. See [device-support.md](device-support.md) for what devices support.
 
 ## Quick performance check
 

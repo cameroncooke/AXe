@@ -111,7 +111,7 @@ def walk(node):
 
 
 def tap_location(tree):
-    """The point Tap Test recorded, parsed as scripts/test-physical-devices.py does."""
+    """The point Tap Test recorded, parsed as scripts/e2e_pool.py does."""
     node = next((n for n in walk(tree) if str(n.get('AXLabel', '')).startswith('Tap Location')), None)
     if not node:
         return None

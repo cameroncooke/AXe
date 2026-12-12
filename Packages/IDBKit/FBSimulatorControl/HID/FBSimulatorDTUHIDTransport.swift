@@ -419,7 +419,7 @@ private final class FBSimulatorDTUHIDConnection: @unchecked Sendable {
 
 enum FBSimulatorDTUHIDEnqueueError: Error { case connectionClosed, invalidBarrierReply }
 
-/// FlowDeck sends this one-field request after each touch. The installed dtuhidd handler
+/// A one-field request sent after each touch. The installed dtuhidd handler
 /// creates and sends a reply before returning from the barrier branch. No UI result is encoded.
 enum FBSimulatorDTUHIDGuestBarrier {
   static func request() -> xpc_object_t {

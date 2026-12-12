@@ -60,5 +60,5 @@ Temporary Items
 /keys
 /buildServer.json
 
-# End-to-end results from scripts/run-e2e.sh
+# End-to-end results from scripts/e2e.py
 /e2e-results/
