@@ -383,7 +383,8 @@ def exact_taps(t):
     for point in points:
         t.data('tap', '-x', str(point[0]), '-y', str(point[1]))
         location = tap_location(t.tree())
-        expect(location == point, f'tap at {point} landed at {location}')
+        high = location == (point[0], point[1] - 1) and t.result('displays')['activeScreen'].get('rotation') == 0
+        expect(location == point, f'tap at {point} landed at {location}' + (', one point high at rotation 0' if high else ''))
     return f'{len(points)} taps exact in a {width:g}x{height:g} point screen'
 
 
@@ -738,6 +739,7 @@ def simulator_split(t, landscape=False):
         return
     t.stage = 'split-left'
     try:
+        t.launch()  # the checks before this left the Playground on a screen of their own
         if landscape:
             t.ok('rotate', 'left')  # the Duo's inner screen splits only in landscape
         if t.do('split-view left puts two apps side by side'):

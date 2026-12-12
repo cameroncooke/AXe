@@ -27,8 +27,13 @@ COMMANDS = ['describe-ui', 'list-simulators', 'displays', 'settings', 'list-devi
 SMOKE, E2E = 'smoke', 'e2e'
 FUNDAMENTALS = 'fundamentals'
 
-# Failures already tracked, so a run that shows only these still passes: (target, check text) -> why.
-KNOWN = {}
+# Failures already tracked, so a run that shows only these still passes: (target, check text, error text) ->
+# why. All three must match, so a different failure of the same check is still a failure.
+KNOWN = {
+    ('duo', 'coordinate taps land exactly', 'one point high'):
+        'On the iPhone Duo simulator (iOS 27.3) with the inner screen at rotation 0, the app records every tap '
+        'one point above where it was sent; exact at 90, 180 and 270. v2.2.0 does the same. Cause not established.',
+}
 PASTEBOARD = threading.Lock()
 
 
@@ -296,7 +301,8 @@ class Results:
             print(f'{time.time() - self.started:6.0f}s  [{target}] {text}', flush=True)
 
     def add(self, target, stage, check, command, passed, seconds=0, error=None, retried=False, tier=SMOKE, detail=None):
-        known = next((why for (who, text), why in KNOWN.items() if target.startswith(who) and text in check), None)
+        known = next((why for (who, text, said), why in KNOWN.items()
+                      if target.startswith(who) and text in check and said in (error or '')), None)
         row = dict(target=target, stage=stage, check=check, command=command, tier=tier, passed=passed, seconds=seconds,
                    error=error, detail=detail, known=known if not passed else None, retried=retried)
         with self.lock:

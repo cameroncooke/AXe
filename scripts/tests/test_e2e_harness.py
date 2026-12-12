@@ -66,9 +66,15 @@ class ReportTests(unittest.TestCase):
 
     def test_a_known_failure_alone_passes(self):
         code, summary = self.report(['plain: gesture scroll-up --inside-id (list)'],
-                                    known={('duo', 'scroll-up --inside-id'): 'tracked'})
+                                    known={('duo', 'scroll-up --inside-id', 'missed'): 'tracked'})
         self.assertEqual(code, 0)
         self.assertIn('(known: tracked)', summary)
+
+    def test_a_known_check_that_fails_another_way_fails_the_run(self):
+        code, summary = self.report(['plain: gesture scroll-up --inside-id (list)'],
+                                    known={('duo', 'scroll-up --inside-id', 'one point high'): 'tracked'})
+        self.assertEqual(code, 1)
+        self.assertNotIn('(known: tracked)', summary)
 
     def test_a_check_that_passed_on_a_second_try_is_listed_but_passes(self):
         results = smoke.Results(Path(tempfile.mkdtemp()))
