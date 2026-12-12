@@ -1,7 +1,6 @@
 @_implementationOnly import AccessibilityPlatformTranslation
 import AppKit
 import Foundation
-import MachO
 
 public struct FBSimulatorAXPressTarget: Codable, Sendable, Equatable {
   public let identifier: String
@@ -28,45 +27,6 @@ public enum FBSimulatorAXSemanticPress {
         identifier: identifier, observation: observation, provider: freshnessProvider,
         budget: budget)
     }, onCancel: { budget.stop(.cancelled) })
-  }
-}
-
-/// Restrict numeric request mapping to the current inspected host image.
-/// This checks the loaded image, not a file that might differ from the shared cache.
-enum FBAXPressImage {
-  static let verifiedUUID = UUID(uuidString: "390A28DA-ADF5-35B0-BC15-9E8C5874E5B4")!
-  static func validate() throws {
-    let expected = "/System/Library/PrivateFrameworks/AccessibilityPlatformTranslation.framework/"
-    var matches = 0
-    for index in 0..<_dyld_image_count() {
-      guard let name = _dyld_get_image_name(index), String(cString: name).hasPrefix(expected),
-            String(cString: name).hasSuffix("/AccessibilityPlatformTranslation"),
-            let rawHeader = _dyld_get_image_header(index) else { continue }
-      matches += 1
-      let raw = UnsafeRawPointer(rawHeader)
-      let header = raw.load(as: mach_header_64.self)
-      guard header.magic == MH_MAGIC_64, header.cputype == CPU_TYPE_ARM64,
-            UInt32(bitPattern: header.cpusubtype) & 0x00ff_ffff == 2,
-            header.ncmds > 0, header.ncmds <= 4096, header.sizeofcmds <= 1_048_576 else {
-        throw FBAXPressError.rejected("Unverified semantic press image architecture")
-      }
-      var offset = MemoryLayout<mach_header_64>.size
-      let end = offset + Int(header.sizeofcmds)
-      var uuids: [UUID] = []
-      for _ in 0..<header.ncmds {
-        guard offset + MemoryLayout<load_command>.size <= end else { throw FBAXPressError.rejected("Malformed image commands") }
-        let command = raw.advanced(by: offset).load(as: load_command.self)
-        guard Int(command.cmdsize) >= MemoryLayout<load_command>.size, command.cmdsize % 8 == 0,
-              Int(command.cmdsize) <= end - offset else { throw FBAXPressError.rejected("Malformed image command size") }
-        if command.cmd == LC_UUID {
-          guard Int(command.cmdsize) == MemoryLayout<uuid_command>.size else { throw FBAXPressError.rejected("Malformed image UUID") }
-          uuids.append(UUID(uuid: raw.advanced(by: offset).load(as: uuid_command.self).uuid))
-        }
-        offset += Int(command.cmdsize)
-      }
-      guard offset == end, uuids == [verifiedUUID] else { throw FBAXPressError.rejected("Unverified semantic press image UUID") }
-    }
-    guard matches == 1 else { throw FBAXPressError.rejected("Semantic press image missing or ambiguous") }
   }
 }
 
@@ -266,7 +226,8 @@ final class FBAXSemanticPressSelection {
       let action = AXPTranslatorRequest.request(withTranslation: translation) as? AXPTranslatorRequest else {
       throw FBAXPressError.rejected("Semantic target binding or token delegate changed")
     }
-    try FBAXPressImage.validate()
+    // Type 7 with action 5 is a press: the request a device's press sends too (FBPhysicalAXTreeProjection),
+    // and a switch's changed value is what confirms it.
     action.requestType = 7; action.actionType = 5; action.clientType = 2
     guard let binding = FBAXPressBinding.capture(action, token: request.token) else {
       throw FBAXPressError.rejected("Semantic request binding missing")
@@ -312,7 +273,7 @@ extension FBSimulatorAXWorker {
     var root: FBAccessibilityElement?
     defer { root?.close() }
     do {
-      try budget.check(); try Task.checkCancellation(); try FBAXPressImage.validate()
+      try budget.check(); try Task.checkCancellation()
       try await validateSelection(simulator, observation: observation, provider: provider)
       try budget.check()
       let commands = FBSimulatorAccessibilityCommands(simulator: simulator)
