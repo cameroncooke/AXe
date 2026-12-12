@@ -48,7 +48,7 @@ def booted(t):
 @check('doctor says the device is ready', 'doctor', DEVICE, FUNDAMENTALS, setup=True)
 def device_ready(t):
     end_stale_helpers(t)
-    data, error, reply = t.json('doctor')
+    data, error, reply = t.json('doctor', '--restart-device-service')
     report = data.get('result', data)
     # A locked phone fails every check; say so once instead.
     expect(not error, f'{report.get("name", t.udid)} is not ready: ' + (reply.get('error') or {}).get('message', ''))

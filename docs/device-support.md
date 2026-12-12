@@ -5,7 +5,7 @@ How AXe drives a connected iPhone or iPad, what it supports and where it stops. 
 ## Rules
 
 - Devices use the same commands, options and error codes as simulators. `--udid` decides the target: AXe looks the UDID up in the simulator set first, then in CoreDevice's device list, and `targetNotFound` names both.
-- AXe never pairs a device, enables Developer Mode, mounts a developer disk image or unlocks the device. `doctor` detects each of these and prints the fix.
+- AXe never pairs a device, enables Developer Mode, mounts a developer disk image or unlocks the device. `doctor` detects each of these and prints the fix. The one thing it will fix itself, when asked with `--restart-device-service`, is a `CoreDeviceService` on the Mac that has stopped answering.
 - AXe uses the connection that Xcode's CoreDevice manages. It does not create its own tunnel.
 - Anything a device cannot do fails with `unsupportedOnDevice` before any work.
 - Protocol code is written from [device-protocols.md](device-protocols.md) and AXe's own captures, never ported from GPL code (pymobiledevice3).

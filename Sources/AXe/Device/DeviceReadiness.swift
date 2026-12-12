@@ -54,6 +54,8 @@ struct DeviceInspection {
     let device: CoreDevice
     let report: TargetReadiness
     let directory: DeviceServiceDirectory?
+    /// Why the lock state could not be read, when CoreDevice failed to give it.
+    var lockStateFailure: String?
 
     static func inventoryChecks(for device: CoreDevice) -> [ReadinessCheck] {
         let connected = device.tunnelAddress != nil && device.tunnelConnected != false
@@ -90,6 +92,7 @@ struct DeviceInspection {
         var checks = inventoryChecks(for: device)
         let canConnect = checks.allSatisfy { $0.status == .ready }
         var unlocked: Bool?
+        var lockStateFailure: String?
         var unlockFix = "Unlock the device and keep it awake."
         if canConnect {
             do {
@@ -97,6 +100,7 @@ struct DeviceInspection {
             } catch {
                 try Task.checkCancellation()
                 unlockFix = "AXe could not read the lock state. Unlock the device and run doctor again."
+                lockStateFailure = error.localizedDescription
             }
         }
         checks.append(ReadinessCheck("deviceLocked", observed: unlocked, fix: unlockFix))
@@ -130,6 +134,68 @@ struct DeviceInspection {
         return DeviceInspection(device: device,
             report: TargetReadiness(target: "device", udid: device.udid ?? device.identifier,
                                     name: device.name, checks: checks),
-            directory: directory)
+            directory: directory, lockStateFailure: lockStateFailure)
+    }
+
+    /// Doctor's report for a device: the checks of `inspect`, after one that CoreDevice on this Mac
+    /// answers. CoreDeviceService can stop answering for a device it still lists as connected (every
+    /// request fails or times out) until it is restarted; `restartService` does that when it is found so.
+    static func doctorReport(for listed: CoreDevice, restartService: Bool,
+                             restarted: Bool = false) async throws -> (report: TargetReadiness, restarted: Bool) {
+        var restarted = restarted
+        var (report, failure): (TargetReadiness?, String?)
+        if restarted {
+            (report, failure) = try await attemptAfterRestart(listed)
+        } else {
+            (report, failure) = try await serviceAttempt(listed)
+            if restartService, failure != nil {
+                CoreDeviceInventory.restartService()
+                restarted = true
+                (report, failure) = try await attemptAfterRestart(listed)
+            }
+        }
+        let udid = listed.udid ?? listed.identifier
+        let service = ReadinessCheck("deviceServiceUnresponsive", observed: failure == nil,
+            fix: failure.map { serviceFix($0, udid: udid, restarted: restarted) } ?? "")
+        return (TargetReadiness(target: "device", udid: report?.udid ?? udid, name: report?.name ?? listed.name,
+                                checks: [service] + (report?.checks ?? [])), restarted)
+    }
+
+    /// The device takes a few seconds to connect again after a restart, so this tries for up to 30.
+    private static func attemptAfterRestart(_ listed: CoreDevice) async throws -> (TargetReadiness?, String?) {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(30)
+        while true {
+            try await Task.sleep(for: .seconds(2))
+            do {
+                guard let device = try await CoreDeviceInventory.list().first(where: { $0.identifier == listed.identifier }) else {
+                    throw CLIOutputFailure(code: "targetNotFound", message: "CoreDevice no longer lists the device after its restart. Reconnect it.")
+                }
+                let attempt = try await serviceAttempt(device)
+                if attempt.1 == nil || clock.now >= deadline { return attempt }
+            } catch {
+                try Task.checkCancellation()
+                if clock.now >= deadline { throw error }
+            }
+        }
+    }
+
+    static func serviceFix(_ detail: String, udid: String, restarted: Bool) -> String {
+        "CoreDevice on this Mac did not answer: \(detail) " + (restarted
+            ? "It was restarted and still does not answer. Reconnect the device, or restart the Mac."
+            : "Run axe doctor --udid \(udid) --restart-device-service to restart CoreDeviceService. Xcode and Device Hub reconnect by themselves; whatever another tool is doing with a device is cut off.")
+    }
+
+    /// One inspection, and CoreDevice's failure when it did not answer for a device it lists as connected.
+    private static func serviceAttempt(_ listed: CoreDevice) async throws -> (TargetReadiness?, String?) {
+        do {
+            let inspection = try await inspect(listed)
+            inspection.directory?.close()
+            return (inspection.report, inspection.lockStateFailure)
+        } catch {
+            try Task.checkCancellation()
+            guard inventoryChecks(for: listed).allSatisfy({ $0.status == .ready }) else { throw error }
+            return (nil, error.localizedDescription)
+        }
     }
 }

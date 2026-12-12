@@ -12,7 +12,8 @@ axe describe-ui --udid "$DEVICE_UDID"
 ```
 
 - Pair in Xcode, enable Developer Mode, unlock. AXe does none of these.
-- Resolve every `doctor` check before continuing. A failure ends `Error: <name> is not ready.` with the check's ID as code: `notPaired`, `developerModeDisabled`, `deviceNotConnected`, `developerDiskImageUnavailable`, `deviceLocked`, `screenshotServiceUnavailable`.
+- Resolve every `doctor` check before continuing. A failure ends `Error: <name> is not ready.` with the check's ID as code: `deviceServiceUnresponsive`, `notPaired`, `developerModeDisabled`, `deviceNotConnected`, `developerDiskImageUnavailable`, `deviceLocked`, `screenshotServiceUnavailable`.
+- `deviceServiceUnresponsive` ("Mac device service: blocked", or "CoreDevice on this Mac did not answer"): the Mac's CoreDeviceService is stuck, not the device. Run `axe doctor --udid "$DEVICE_UDID" --restart-device-service`; it restarts the service only when it is stuck, then checks again. Other tools' device work in progress is cut off.
 - Structured checks: `axe --output json doctor --udid "$DEVICE_UDID"`.
 - "The CoreDevice service directory port was not found": this Mac hides network connections from AXe. The message ends with one `axe device-port --udid … --port "$(netstat …)"` line; ask the user to paste it in their own Terminal, then retry. AXe checks and saves the port until the device's tunnel is recreated. `axe device-port --udid "$DEVICE_UDID"` prints the line again.
 - Open the saved screenshot to verify what is visible.

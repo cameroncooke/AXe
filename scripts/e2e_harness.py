@@ -791,13 +791,14 @@ def simulators(wanted=lambda name: True):
 def connected_devices(axe):
     """The physical devices to hand, AXE_E2E_DEVICES when set and otherwise every one AXe lists, sorted into
     those that can be tested now and those that cannot, each with why: (ready, {name: reason}). A device
-    that is locked, asleep or out of reach is not a failed check; the run leaves it out and says so."""
+    that is locked, asleep or out of reach is not a failed check; the run leaves it out and says so. Doctor
+    restarts the Mac's CoreDeviceService when that has stopped answering, which once cost a whole device run."""
     named = os.environ.get('AXE_E2E_DEVICES', '').replace(',', ' ').split()
     listed = json.loads(must([axe, '--output', 'json', 'list-devices'], 120))['data']['result']['devices']
     names = {d['udid']: d.get('name') or d['udid'] for d in listed}
     ready, unavailable = [], {udid: 'not connected' for udid in named if udid not in names}
     for udid in [u for u in named if u in names] or ([] if named else list(names)):
-        done = run([axe, '--output', 'json', 'doctor', '--udid', udid], 120)
+        done = run([axe, '--output', 'json', 'doctor', '--udid', udid, '--restart-device-service'], 120)
         try:
             reply = json.loads(done.stdout)
         except ValueError:

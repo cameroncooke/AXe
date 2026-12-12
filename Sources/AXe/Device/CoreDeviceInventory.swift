@@ -67,6 +67,18 @@ enum CoreDeviceInventory {
         return state.passcodeRequired
     }
 
+    /// Kills CoreDeviceService, which runs as the user and may be too stuck to take a polite signal.
+    /// launchd starts it again on the next request.
+    static func restartService() {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+        process.arguments = ["-KILL", "CoreDeviceService"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+        process.waitUntilExit()
+    }
+
     private static func query<Result: Decodable>(_ arguments: [String]) async throws -> Response<Result> {
         let operation = arguments.prefix(3).joined(separator: " ")
         guard let data = try await run(arguments).json else {

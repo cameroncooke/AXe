@@ -84,6 +84,8 @@ check, find the device-only code it covers; if there is none, the check belongs 
 
 - `make e2e-devices` asks `axe doctor` about each device first. It tests those that are ready and names
   those it left out (locked, asleep, out of reach). Leaving a device out is not a failure.
+- The harness calls doctor with `--restart-device-service`, so a stuck CoreDeviceService on the Mac is restarted
+  instead of costing the device run. Every `devicectl` request failing for a "connected" device is the sign.
 - With no device that can be tested, it exits 3 and says so. That is "no device", not "a check failed".
 - Only its owner can fold or open a physical iPhone Duo. The harness reads which screen is on and tests
   that one. When a stage needs the other screen it says what to do, waits (`--posture-wait`, 120 s), and

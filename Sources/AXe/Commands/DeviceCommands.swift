@@ -127,30 +127,50 @@ struct DevicePort: AsyncParsableCommand {
 struct Doctor: AsyncParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Check whether a simulator or physical device is ready for AXe.",
         discussion: """
-        A physical device must be paired, in Developer Mode, connected, unlocked, with its developer disk image and screenshot service available; a simulator must be booted. A failed check exits nonzero.
+        A physical device must be paired, in Developer Mode, connected, unlocked, with its developer disk image and screenshot service available, and CoreDevice on this Mac must answer for it; a simulator must be booted. A failed check exits nonzero.
 
-        Example:
+        CoreDeviceService can stop answering for a device it still lists as connected. --restart-device-service restarts it when doctor finds it so, and checks again. Xcode and Device Hub reconnect by themselves; whatever another tool is doing with a device is cut off.
+
+        Examples:
           axe doctor --udid <UDID>
+          axe doctor --udid <UDID> --restart-device-service
         """)
 
     @Option(help: "UDID of the simulator or physical device.")
     var udid: String
+
+    @Flag(help: "Restart CoreDeviceService on this Mac when it does not answer for a connected device, then check again.")
+    var restartDeviceService = false
 
     @OptionGroup var deviceSet: SimulatorDeviceSetOptions
 
     @MainActor
     func run() async throws {
         let report: TargetReadiness
-        switch try await AutomationTarget.resolve(udid: udid) {
+        var restarted = false
+        let target: AutomationTarget
+        do {
+            target = try await AutomationTarget.resolve(udid: udid)
+        } catch let error as CLIError where error.code == .commandFailed || error.code == .timeout {
+            // No simulator has this UDID and CoreDevice could not list its devices.
+            guard restartDeviceService else {
+                throw CLIOutputFailure(code: "deviceServiceUnresponsive",
+                    message: DeviceInspection.serviceFix(error.errorDescription, udid: udid, restarted: false))
+            }
+            CoreDeviceInventory.restartService()
+            restarted = true
+            try await Task.sleep(for: .seconds(2))
+            target = try await AutomationTarget.resolve(udid: udid)
+        }
+        switch target {
         case let .simulator(simulator):
             let state = FBiOSTargetStateStringFromState(simulator.state).rawValue
             report = TargetReadiness(target: "simulator", udid: simulator.udid, name: simulator.name,
                 checks: [ReadinessCheck("simulatorNotBooted", observed: simulator.state == .booted,
                     fix: "Simulator state: \(state). Boot the simulator and run doctor again.")])
         case let .device(device):
-            let inspection = try await DeviceInspection.inspect(device)
-            inspection.directory?.close()
-            report = inspection.report
+            (report, restarted) = try await DeviceInspection.doctorReport(for: device, restartService: restartDeviceService,
+                                                                             restarted: restarted)
         }
 
         if CLIOutput.isFormatted {
@@ -158,6 +178,7 @@ struct Doctor: AsyncParsableCommand {
             guard report.ready else { throw report.failure }
             return
         }
+        if restarted { CLIOutput.message("Restarted CoreDeviceService.") }
         CLIOutput.message("\(report.name ?? report.target) (\(report.udid)): \(report.ready ? "ready" : "not ready")")
         for check in report.checks {
             let message = check.message.map { " — " + $0 } ?? ""
@@ -171,7 +192,7 @@ struct Doctor: AsyncParsableCommand {
 
     /// Text labels for the check IDs, which name the failure and double as JSON error codes.
     private static let labels = [
-        "simulatorNotBooted": "Booted", "notPaired": "Paired", "developerModeDisabled": "Developer Mode",
+        "simulatorNotBooted": "Booted", "deviceServiceUnresponsive": "Mac device service", "notPaired": "Paired", "developerModeDisabled": "Developer Mode",
         "deviceNotConnected": "Connected", "developerDiskImageUnavailable": "Disk image",
         "deviceLocked": "Unlocked", "screenshotServiceUnavailable": "Screenshot service",
     ]
