@@ -273,6 +273,10 @@ struct MirrorSimulatorAction: Codable, Equatable, Sendable {
     static let delete = "delete"
     /// Shut it down, forcing it if it does not stop, then boot and open it again.
     static let restart = "restart"
+    /// Restart the Mac's simulator service, for a simulator that a restart of its own did not
+    /// bring back, then boot and open it again. Every simulator on the Mac shuts down with the
+    /// service, so the app asks first.
+    static let restartService = "restartService"
 
     var action: String
     var udid: String
@@ -296,9 +300,11 @@ struct MirrorProblem: Codable, Equatable, Sendable {
     static let other = "other"
 
     /// What the viewer can offer: `retry` does the same thing again, `restart` restarts the
-    /// simulator by force, `refresh` reads the list again.
+    /// simulator by force, `restartService` restarts the Mac's simulator service (a viewer from
+    /// before it existed offers Try Again in its place), `refresh` reads the list again.
     static let retry = "retry"
     static let restart = "restart"
+    static let restartService = "restartService"
     static let refresh = "refresh"
 
     var code: String
@@ -314,6 +320,8 @@ struct MirrorProblem: Codable, Equatable, Sendable {
         switch action {
         case MirrorSimulatorAction.delete:
             return MirrorProblem(code: takenAway, title: "“\(name)” was deleted from another device", message: "It is no longer on your Mac.", action: nil, detail: nil)
+        case MirrorSimulatorAction.restartService:
+            return MirrorProblem(code: takenAway, title: "“\(name)” was shut down from another device", message: "Your Mac’s simulator service was restarted, which shuts down every simulator. Open it again to start it.", action: refresh, detail: nil)
         case MirrorSimulatorAction.restart:
             return MirrorProblem(code: takenAway, title: "“\(name)” was restarted from another device", message: "Open it again once it has started.", action: refresh, detail: nil)
         default:
@@ -322,7 +330,7 @@ struct MirrorProblem: Codable, Equatable, Sendable {
     }
 
     /// The problem behind a failure. `doing` is what the Mac was asked for: `list`, `open`, `create`,
-    /// `shutDown`, `delete`, `restart` or `fold`. `errorCode` and `technical` are the Mac's own error;
+    /// `shutDown`, `delete`, `restart`, `restartService` or `fold`. `errorCode` and `technical` are the Mac's own error;
     /// `name` is the simulator's, when there is one.
     static func describe(doing: String, errorCode: String, technical: String, name: String?) -> MirrorProblem {
         let it = name.map { "“\($0)”" } ?? "The simulator"
@@ -350,10 +358,17 @@ struct MirrorProblem: Codable, Equatable, Sendable {
                                                       : "It did not end up as asked. Try again, or restart the simulator if it keeps happening.", restart)
         }
         if text.contains("did not stop, even when forced") {
-            return problem(wontStop, "\(it) would not stop", "It did not shut down, even when forced. Quitting the Simulator app on the Mac frees it.", retry)
+            // A restart that could not stop it has one thing left to try from here.
+            return doing == "restart" && name != nil
+                ? problem(wontStop, "\(it) would not stop", "It did not shut down, even when forced. Restarting your Mac’s simulator service frees it, and shuts down every other simulator on the Mac too.", restartService)
+                : problem(wontStop, "\(it) would not stop", "It did not shut down, even when forced. Quitting the Simulator app on the Mac frees it.", retry)
         }
         if errorCode == "timeout" {
             switch doing {
+            case "restart" where name != nil:
+                return problem(timedOut, "\(it) did not finish starting", "It took longer than five minutes, after a restart. Your Mac may be busy. If it is not, restarting your Mac’s simulator service usually frees it, and shuts down every other simulator on the Mac too.", restartService)
+            case "restartService":
+                return problem(timedOut, "Your Mac’s simulator service did not come back", "It was restarted and did not answer in time. Your Mac may be busy, or may need restarting itself.", retry)
             case "open", "create", "restart":
                 return problem(timedOut, "\(it) did not finish starting", "It took longer than five minutes. Your Mac may be busy. Restarting it usually helps.", name == nil ? retry : restart)
             case "list":
@@ -369,7 +384,8 @@ struct MirrorProblem: Codable, Equatable, Sendable {
         }
         let named = name.map { "“\($0)”" } ?? "the simulator"
         let verbs = ["list": "list its simulators", "open": "open \(named)", "create": "make the simulator",
-                     "shutDown": "shut \(named) down", "delete": "delete \(named)", "restart": "restart \(named)"]
+                     "shutDown": "shut \(named) down", "delete": "delete \(named)", "restart": "restart \(named)",
+                     "restartService": "restart its simulator service"]
         return problem(other, "Your Mac couldn’t \(verbs[doing] ?? "do that")", "Something went wrong on the Mac. Trying again often works.", retry)
     }
 }

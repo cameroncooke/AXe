@@ -156,6 +156,24 @@ enum MirrorSimulatorControl {
         throw CLIError(errorDescription: "The simulator did not stop, even when forced. Quit Simulator.app and try again.", code: .timeout)
     }
 
+    /// Restarts the Mac's simulator service: kills CoreSimulatorService, which runs as the user and
+    /// which launchd starts again on the next request. Every simulator on the Mac shuts down with
+    /// it. Returns once simctl lists the simulators again with none running.
+    static func restartService() async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+        process.arguments = ["-KILL", "com.apple.CoreSimulator.CoreSimulatorService"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+        process.waitUntilExit()
+        for _ in 0..<30 {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            if let listed = try? await list(), !listed.simulators.contains(where: \.booted) { return }
+        }
+        throw CLIError(errorDescription: "The simulator service did not come back after its restart.", code: .timeout)
+    }
+
     /// Whether the simulator starts a process within a few seconds. It takes about 0.25 s on one that
     /// is running well; a frozen simulator never does.
     /// The process is the simulator's own `launchctl`, which every runtime has. `/usr/bin/true` is in

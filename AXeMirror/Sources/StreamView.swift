@@ -469,6 +469,22 @@ struct StreamScreen: View {
                         .font(.caption2)
                         .foregroundStyle(.white.opacity(0.55))
                         .multilineTextAlignment(.center)
+                    // It was restarted from here and has stopped answering again: the Mac's
+                    // simulator service is the next thing to restart.
+                    if let showing = session.showing, session.restartedHere.contains(showing.udid) {
+                        Button {
+                            session.askToRestartServiceForShowing()
+                        } label: {
+                            Label("Restart Simulator Service…", systemImage: "exclamationmark.arrow.circlepath").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                        .accessibilityIdentifier("stream.restartService")
+                        Text("Restarting it did not help. This restarts every simulator’s service on your Mac.")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.55))
+                            .multilineTextAlignment(.center)
+                    }
                 } else if !session.canLeaveByChoice {
                     Text("Restart it on the Mac, or start the host without --udid to restart it from here.")
                         .font(.caption2)
@@ -486,6 +502,7 @@ struct StreamScreen: View {
         .transition(.opacity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("stream.notResponding")
+        .confirmsServiceRestart(session)
     }
 
     /// Under the 3D Duo while it is being folded: the three postures as buttons, and how to fold it
@@ -976,8 +993,14 @@ final class StreamSession {
     /// What was last asked of the Mac, to do again when a problem offers Try Again.
     private enum Asked {
         case list, open(MirrorSimulator), create(String, MirrorDeviceType, MirrorRuntime)
-        case shutDown(MirrorSimulator), delete(MirrorSimulator), restart(MirrorSimulator)
+        case shutDown(MirrorSimulator), delete(MirrorSimulator), restart(MirrorSimulator), restartService(MirrorSimulator)
     }
+    /// The simulators restarted from here since the Mac was opened. One of them that stops
+    /// answering again is offered a restart of the Mac's simulator service as well.
+    private(set) var restartedHere: Set<String> = []
+    /// The simulator a restart of the Mac's simulator service has been asked for, while the app
+    /// asks whether to go ahead: it shuts down every simulator on the Mac.
+    var confirmingServiceRestart: MirrorSimulator?
     @ObservationIgnored private var asked = Asked.list
     /// Whether the Mac has said anything about the choice under way; see `watchChoice`.
     @ObservationIgnored private var choiceAnswered = false
@@ -2026,8 +2049,29 @@ final class StreamSession {
         pictureSeen = false
         plan = ["restarting", "booting", "opening"]
         progress = MirrorSimulatorProgress(step: "restarting", udid: simulator.udid, name: simulator.name)
+        restartedHere.insert(simulator.udid)
         client?.manage(MirrorSimulatorAction(action: MirrorSimulatorAction.restart, udid: simulator.udid))
         watchChoice()
+    }
+
+    /// Restarts the Mac's simulator service, then has the simulator booted and opened again. The
+    /// caller has asked first: every simulator on the Mac shuts down.
+    func restartService(for simulator: MirrorSimulator) {
+        asked = .restartService(simulator)
+        choiceProblem = nil
+        pictureSeen = false
+        choosing = true
+        health = nil
+        plan = ["restarting", "booting", "opening"]
+        progress = MirrorSimulatorProgress(step: "restarting", udid: simulator.udid, name: simulator.name)
+        client?.manage(MirrorSimulatorAction(action: MirrorSimulatorAction.restartService, udid: simulator.udid))
+        watchChoice()
+    }
+
+    /// Asks whether to restart the Mac's simulator service for the simulator on screen.
+    func askToRestartServiceForShowing() {
+        guard canLeaveByChoice, let showing else { return }
+        confirmingServiceRestart = MirrorSimulator(udid: showing.udid, name: showing.name, booted: true, model: showing.model, os: "")
     }
 
     /// Restarts the simulator on screen, as `restart` does one in the list.
@@ -2098,11 +2142,14 @@ final class StreamSession {
         switch action {
         case MirrorProblem.restart:
             let simulator: MirrorSimulator? = switch asked {
-            case .open(let s), .restart(let s), .shutDown(let s), .delete(let s): s
+            case .open(let s), .restart(let s), .shutDown(let s), .delete(let s), .restartService(let s): s
             default: nil
             }
             guard let simulator else { return ("Try Again", { [weak self] in self?.askAgain() }) }
             return ("Restart Simulator", { [weak self] in self?.restart(simulator) })
+        case MirrorProblem.restartService:
+            guard case .restart(let simulator) = asked else { return ("Try Again", { [weak self] in self?.askAgain() }) }
+            return ("Restart Simulator Service…", { [weak self] in self?.confirmingServiceRestart = simulator })
         case MirrorProblem.refresh:
             return ("Update List", { [weak self] in self?.refreshSimulators() })
         default:
@@ -2121,6 +2168,7 @@ final class StreamSession {
         case .shutDown(let simulator): shutDown(simulator)
         case .delete(let simulator): delete(simulator)
         case .restart(let simulator): restart(simulator)
+        case .restartService(let simulator): restartService(for: simulator)
         }
     }
 }
@@ -2311,4 +2359,20 @@ final class TouchView: UIView {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { finish(2, touches) }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { finish(3, touches) }
+}
+
+extension View {
+    /// Asks before the Mac's simulator service is restarted, wherever that is offered: it shuts
+    /// down every simulator on the Mac, and someone else, or an agent, may be using one.
+    func confirmsServiceRestart(_ session: StreamSession) -> some View {
+        alert("Restart your Mac’s simulator service?", isPresented: Binding(
+            get: { session.confirmingServiceRestart != nil },
+            set: { if !$0 { session.confirmingServiceRestart = nil } }
+        ), presenting: session.confirmingServiceRestart) { simulator in
+            Button("Restart Service", role: .destructive) { session.restartService(for: simulator) }
+            Button("Cancel", role: .cancel) {}
+        } message: { simulator in
+            Text("Every simulator running on your Mac shuts down, including any that Xcode or an agent is using. Nothing saved in them is lost. “\(simulator.name)” is started again afterwards.")
+        }
+    }
 }

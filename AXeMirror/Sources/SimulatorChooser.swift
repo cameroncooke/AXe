@@ -664,6 +664,7 @@ struct ProblemCard: View {
                 }
                 Button("Dismiss") { session.dismissProblem() }
                     .buttonStyle(.bordered)
+                    .confirmsServiceRestart(session)
                 Spacer(minLength: 0)
                 if let detail = problem.detail, !detail.isEmpty {
                     Button(showsDetail ? "Hide Details" : "Details") { withAnimation { showsDetail.toggle() } }

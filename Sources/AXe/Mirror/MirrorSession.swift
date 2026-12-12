@@ -1208,8 +1208,44 @@ final class MirrorSession: NSObject, @unchecked Sendable {
         // another, or left.
         let number = choiceNumber
         let managed = MirrorLastValue()     // the simulator's name, for the words the viewer shows if this fails
+        // Opens the simulator again after a restart, as a choice is, if the viewer still wants it.
+        @Sendable func reopen(udid: String, name: String) async throws {
+            let stillWanted = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                queue.async {
+                    let wanted = number == self.choiceNumber
+                    if wanted { self.choose(MirrorSimulatorChoice(udid: udid)) }
+                    continuation.resume(returning: wanted)
+                }
+            }
+            if stillWanted { return }
+            // The viewer has moved on. The simulator is started again all the same, since
+            // a restart was asked for, and whatever the viewer is looking at is left alone.
+            mirrorNote("the viewer chose again while \(name) was restarting: booting it without opening it")
+            try await MirrorSimulatorControl.boot(udid: udid)
+        }
         Task { [self] in
             do {
+                if request.action == MirrorSimulatorAction.restartService {
+                    // The list is not read first: a stuck service may not give it. Every simulator on
+                    // the Mac stops with the service, so every other viewer is told its own has gone.
+                    guard UUID(uuidString: request.udid) != nil else {
+                        throw CLIError(errorDescription: "\(request.udid) is not a simulator's UDID.", code: .commandFailed)
+                    }
+                    queue.async { self.send(MirrorMessage.progress, json: MirrorSimulatorProgress(step: "restarting", udid: request.udid, name: nil)) }
+                    onManaging?("", request.action, false)
+                    defer { onManaging?("", request.action, true) }
+                    try await MirrorSimulatorControl.restartService()
+                    mirrorNote("restarted the simulator service for \(request.udid)")
+                    onEvent?(["event": "simulatorServiceRestarted", "udid": request.udid])
+                    // Whatever a frozen simulator left behind goes too, or its next boot does not finish.
+                    try await MirrorSimulatorControl.forceShutDown(udid: request.udid)
+                    guard let listed = try await MirrorSimulatorControl.list().simulators.first(where: { UUID(uuidString: $0.udid) == UUID(uuidString: request.udid) }) else {
+                        throw CLIError(errorDescription: "That simulator is no longer on this Mac.", code: .commandFailed)
+                    }
+                    _ = managed.changed(to: [listed.name])
+                    try await reopen(udid: listed.udid, name: listed.name)
+                    return
+                }
                 guard let listed = try await MirrorSimulatorControl.list().simulators.first(where: { UUID(uuidString: $0.udid) == UUID(uuidString: request.udid) }) else {
                     throw CLIError(errorDescription: "That simulator is no longer on this Mac.", code: .commandFailed)
                 }
@@ -1233,18 +1269,8 @@ final class MirrorSession: NSObject, @unchecked Sendable {
                     try await MirrorSimulatorControl.forceShutDown(udid: listed.udid)
                     mirrorNote("shut down simulator \(listed.name) \(listed.udid) to restart it")
                     onEvent?(["event": "simulatorRestarting", "udid": listed.udid, "name": listed.name])
-                    let stillWanted = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-                        queue.async {
-                            let wanted = number == self.choiceNumber
-                            if wanted { self.choose(MirrorSimulatorChoice(udid: listed.udid)) }
-                            continuation.resume(returning: wanted)
-                        }
-                    }
-                    if stillWanted { return }
-                    // The viewer has moved on. The simulator is started again all the same, since
-                    // a restart was asked for, and whatever the viewer is looking at is left alone.
-                    mirrorNote("the viewer chose again while \(listed.name) was restarting: booting it without opening it")
-                    try await MirrorSimulatorControl.boot(udid: listed.udid)
+                    try await reopen(udid: listed.udid, name: listed.name)
+                    return
                 default:
                     throw CLIError(errorDescription: "This host does not know how to \(request.action) a simulator.", code: .commandFailed)
                 }
@@ -1263,7 +1289,8 @@ final class MirrorSession: NSObject, @unchecked Sendable {
     /// Another viewer of this Mac is shutting down, deleting or restarting a simulator. If it is
     /// the one this viewer is watching, this viewer is told so and sent back to the list: left
     /// alone, its picture froze and it was told only, seconds later, that the simulator was not
-    /// responding. With `done`, a viewer at the list is sent the list as it now is.
+    /// responding. With `done`, a viewer at the list is sent the list as it now is. An empty UDID
+    /// is every simulator: the Mac's simulator service is being restarted.
     func simulatorManagedElsewhere(udid: String, action: String, done: Bool) {
         queue.async {
             guard self.settings.choosesSimulator else { return }
@@ -1271,8 +1298,8 @@ final class MirrorSession: NSObject, @unchecked Sendable {
                 if self.link.hasViewer, self.simulator == nil || self.awaitingChoice { self.sendSimulatorList() }
                 return
             }
-            guard let simulator = self.simulator, UUID(uuidString: simulator.udid) == UUID(uuidString: udid) else { return }
-            let name = simulator.name
+            guard let simulator = self.simulator, udid.isEmpty || UUID(uuidString: simulator.udid) == UUID(uuidString: udid) else { return }
+            let name = simulator.name, udid = simulator.udid
             self.choiceNumber += 1      // a choice of this simulator still under way is dropped with it
             self.release()
             self.awaitingChoice = true

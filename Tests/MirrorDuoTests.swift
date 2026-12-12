@@ -322,6 +322,24 @@ struct MirrorProblemTests {
         #expect(odd.code == MirrorProblem.other && odd.action == MirrorProblem.retry && odd.title == "Your Mac couldn’t delete “Demo”")
     }
 
+    @Test("A restart that did not bring the simulator back offers a restart of the Mac's simulator service")
+    func serviceRestartIsOfferedAfterAFailedRestart() {
+        let slow = describe("restart", "timeout", "simctl bootstatus did not finish within 300 seconds.")
+        #expect(slow.code == MirrorProblem.timedOut && slow.action == MirrorProblem.restartService && slow.message.contains("every other simulator"))
+        let wontStop = describe("restart", "timeout", "The simulator did not stop, even when forced. Quit Simulator.app and try again.")
+        #expect(wontStop.code == MirrorProblem.wontStop && wontStop.action == MirrorProblem.restartService)
+        // Only a restart leads there: a first open that is slow is still offered a restart of the simulator.
+        #expect(describe("open", "timeout", "simctl bootstatus did not finish within 300 seconds.").action == MirrorProblem.restart)
+        #expect(describe("shutDown", "timeout", "The simulator did not stop, even when forced.").action == MirrorProblem.retry)
+        // The service restart's own failures offer to try again, never itself by another name.
+        let noService = describe("restartService", "timeout", "The simulator service did not come back after its restart.")
+        #expect(noService.code == MirrorProblem.timedOut && noService.action == MirrorProblem.retry && noService.title.contains("simulator service"))
+        #expect(describe("restartService", "commandFailed", "odd").title == "Your Mac couldn’t restart its simulator service")
+        // A viewer watching another simulator is told why it went.
+        let other = MirrorProblem.takenAway(name: "Demo", action: MirrorSimulatorAction.restartService)
+        #expect(other.title.contains("shut down") && other.message.contains("simulator service") && other.action == MirrorProblem.refresh)
+    }
+
     @Test("A fold that a newer one has overtaken stops waiting at once, and so moves the hinge no more")
     func overtakenFoldStops() async {
         // An older fold waiting for the hinge to arrive, with five seconds to go.
