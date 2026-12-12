@@ -301,6 +301,15 @@ actor PhysicalDeviceInputOwner {
                 message: "The device reported orientation lock, so the rotation request had no effect. Turn off "
                     + "the orientation lock and rotate again.")
         }
+        // A quarter turn always changes the orientation, so a reply naming the one the display showed
+        // before the request means the display stayed where it was: the device's orientation and its
+        // display were out of step. Measured on an iPhone Duo propped up in landscape, whose display
+        // never followed a turn.
+        guard !previous.matches(deviceOrientation: reported) else {
+            throw CLIOutputFailure(code: "rotationUnconfirmed",
+                message: "The device reported \(reported), which its display already showed, so the screen did "
+                    + "not turn. A device that is held or propped up can keep the orientation it is held in.")
+        }
         let unconfirmed = CLIOutputFailure(code: "rotationUnconfirmed",
             message: "The device reported \(reported), but its display did not reach that orientation. The app or "
                 + "device may not support it, or the display state lagged. Rotate again.")
