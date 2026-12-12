@@ -852,14 +852,46 @@ def duo(t):
     simulator_split(t, landscape=True)
 
 
+MULTITASKING = 'com.apple.settings.multitaskingAndGestures'
+
+
+def multitasking(t, wanted):
+    """Puts a physical iPad in one of its multitasking modes, through Settings, and returns the mode it
+    was in. A device has no command that reads or sets the mode; the chosen row carries the Selected trait."""
+    must(['xcrun', 'devicectl', 'device', 'process', 'launch', '--terminate-existing', '--device', t.udid,
+          'com.apple.Preferences'], 90)
+    t.shown(MULTITASKING, 30)
+    t.ok('tap', '--id', MULTITASKING)
+    rows = {mode: f'{MULTITASKING}.{mode}' for mode in ('fullScreenApps', 'windowedApps', 'stageManager')}
+    tree = t.shown(rows[wanted], 20)
+    was = next((mode for mode, row in rows.items() if 'Selected' in (element(tree, row).get('traits') or [])), None)
+    expect(was, 'Settings shows no chosen multitasking mode')
+    if was != wanted:
+        t.ok('tap', '--id', rows[wanted])
+        t.wait_for(f'{wanted} to be chosen', lambda tree: 'Selected' in ((element(tree, rows[wanted]) or {}).get('traits') or []))
+    return was
+
+
 def device(t):
     role = t.result('displays')['activeScreen'].get('role')
     if role in ('inner', 'outer'):
         return device_duo(t, role)
-    if wants(t, 'full'):
-        t.launch()
-        t.checks('full')
-    commands_and_depth(t)
+    # In Windowed Apps the Playground is a small window: Home leaves it on screen, and a swipe across the
+    # page starts over the list inside it. The run fills the screen and puts the owner's mode back after.
+    listed = json.loads(must([t.axe_path, '--output', 'json', 'list-devices'], 120))['data']['result']['devices']
+    ipad = any(d['udid'] == t.udid and 'iPad' in (d.get('model') or '') for d in listed)
+    was = multitasking(t, 'fullScreenApps') if ipad else None
+    if was and was != 'fullScreenApps':
+        t.say(f'multitasking mode {was}; Full-Screen Apps for this run')
+    try:
+        if wants(t, 'full'):
+            t.launch()
+            t.checks('full')
+        commands_and_depth(t)
+    finally:
+        if was and was != 'fullScreenApps':
+            multitasking(t, was)
+            t.say(f'multitasking mode back to {was}')
 
 
 PLANS = dict(iphone=iphone, older=older, ipad=ipad, duo=duo, device=device)

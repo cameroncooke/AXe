@@ -823,12 +823,12 @@ def matrix(results, axe, chosen, out):
     if not picked or not kinds:
         return
     groups = [part for name in picked for part in ('--group', name)] if len(picked) < len(names) else []
-    placeholder = '00000000-0000-0000-0000-000000000000'
+    # The matrix wants three different simulators named even when it is told to run one of them.
+    udid = {kind: chosen.get(kind, f'00000000-0000-0000-0000-00000000000{n}') for n, kind in enumerate(('iphone', 'duo', 'ipad'))}
     base = [sys.executable, MATRIX, '--axe', axe, '--developer-dir', os.environ['DEVELOPER_DIR'],
-            '--iphone', chosen.get('iphone', placeholder), '--duo', chosen.get('duo', placeholder), '--suite', 'all', *groups]
+            '--iphone', udid['iphone'], '--duo', udid['duo'], '--ipad', udid['ipad'], '--suite', 'all', *groups]
     whole = len(kinds) == 3
-    for label, extra in ([('matrix', ['--ipad', chosen['ipad']])] if whole else
-                         [(f'matrix-{kind}', ['--ipad', chosen.get('ipad', placeholder), '--only', kind]) for kind in kinds]):
+    for label, extra in ([('matrix', [])] if whole else [(f'matrix-{kind}', ['--only', kind]) for kind in kinds]):
         folder, seen = out / label, set()
         results.say('suites', f'{len(picked)} Swift suites on ' + (', '.join(kinds) if whole else label[7:]))
 
@@ -867,9 +867,11 @@ def matrix(results, axe, chosen, out):
         collect()
         if STOP.is_set():
             raise Stopped()
+        ended = (out / f'{label}.log').read_text()[-600:]
+        if 'has no checks for the requested device profile' in ended:
+            continue    # none of the chosen suites runs on this simulator
         if process.returncode and not any(not r['passed'] for r in results.rows if r['stage'] == 'suites'):
-            results.add('suites', 'suites', f'{label} finished', 'describe-ui', False, 0,
-                        (out / f'{label}.log').read_text()[-300:], tier=E2E)
+            results.add('suites', 'suites', f'{label} finished', 'describe-ui', False, 0, ended[-300:], tier=E2E)
 
 
 def mirror(results, axe, playground, viewer):

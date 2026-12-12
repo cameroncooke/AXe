@@ -285,10 +285,17 @@ def agent_mode():
     check('tap --ref on a switch', on('Switch control', 'tap', role='switch'), lambda b, a: a['switchOn'] != b['switchOn'])
     check('tap --semantic-press --id on a switch', lambda: agent('tap', '--semantic-press', '--id', 'feature.switch'),
           lambda b, a: a['switchOn'] != b['switchOn'])
+    # Where the whole page fits (a tall iPad screen) it cannot scroll, and on a device, whose one scroll
+    # area is the whole app, the stroke can start over the list or the canvas inside the page. There the
+    # stroke itself is judged, by the app's record of where the finger went down and came up.
+    def stroke(b, a, up):
+        moved = a['windowLastY'] - a['windowFirstY']
+        return (len(a['windowTouchTrace']) > len(b['windowTouchTrace']) and abs(a['windowLastX'] - a['windowFirstX']) <= 3
+                and (moved < -60 if up else moved > 60))
     check('swipe --ref --direction up (page)', swipe('--direction', 'up', '--distance', '0.3'),
-          lambda b, a: a['pageOffsetY'] > b['pageOffsetY'] + 20)
+          lambda b, a: a['pageOffsetY'] > b['pageOffsetY'] + 20 or stroke(b, a, True))
     check('swipe --ref --direction down (page)', swipe('--direction', 'down', '--distance', '0.3'),
-          lambda b, a: a['pageOffsetY'] < b['pageOffsetY'] - 20)
+          lambda b, a: a['pageOffsetY'] < b['pageOffsetY'] - 20 or stroke(b, a, False))
     quiet(on('Show pad', 'tap')); time.sleep(.8)
     check('touch --ref --down --up --delay 0.7', on('Gesture pad', 'touch', '--down', '--up', '--delay', '0.7'), count('longPress'))
     check('gesture pinch --ref', on('Gesture pad', 'gesture', 'pinch', '--radius', '24', '--scale', '1.5'),
