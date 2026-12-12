@@ -54,13 +54,13 @@ middle is in doubt, test the part in the middle.
 | Command parsing, gesture paths (shapes, distances, pinch scale, hold and count timing), batch planning, the agent controller, output formats | shared | simulator only |
 | Folding, windowing modes, interruptions, races, long text | simulator features or shared logic | simulator only |
 | Connection: CoreDevice lookup, service directory, broker, Wi-Fi tunnel | device only | device: the fundamentals |
-| Touch, keys and buttons over the device's HID service; mapping points to the screen as it is turned | device only | device: one pass per kind of input |
-| The accessibility tree: another service, a flat tree, its own parser and point lookup | device only | device: one pass |
+| Touch, keys and buttons: the input session is shared with the simulator; the transport under it (the device's HID service) and mapping points to the screen as it is turned are the device's own | transport device only | device: one pass per kind of input |
+| The accessibility tree: another service, a flat tree, its own parser and point lookup. Choosing the element a selector names is shared (`AccessibilityTargetResolver.choice`) | reader device only | device: one pass |
 | Agent mode: the device has its own executor and names refs its own way | device only | device: one pass per agent input |
-| `slider`: its own drag-and-read algorithm | device only | device: one pass |
+| `slider`: the plan (`SliderFrameDrag`) is shared; the device drives it with its own held-finger loop, because each of its reads costs 45 to 70 ms | driver device only | device: one pass |
 | Screenshot, recording, streams, native H.264 | device only | device: one pass each |
 | `rotate` | device only | device: one pass |
-| `split-view` on an iPhone Duo (`PhysicalSplitView.swift`) | device only | device: one pass per half |
+| `split-view` on an iPhone Duo: the command's steps are shared with the simulator; only the reading of the two halves is the device's own (`PhysicalSplitView.swift`) | both | simulator: every action; device: one pass per half, which proves its reader |
 
 So a device run is the fundamentals, one input sweep plain and one in agent mode, the read and capture
 commands, `rotate`, `device-port` and Home. The full tier adds the native H.264 stream, split view on an

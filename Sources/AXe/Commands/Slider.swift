@@ -6,7 +6,7 @@ struct Slider: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Set a slider to a percentage and confirm the new value.",
         discussion: """
-        Find the slider with --id or --label. Simulators only. With --input-mode selected or --agent, --endpoint can replace --value; with --agent, --ref replaces --id and --label.
+        Find the slider with --id or --label. Works on simulators and on a connected iPhone or iPad, where --endpoint can replace --value. On a simulator, --input-mode selected or --agent also take --endpoint, and with --agent, --ref replaces --id and --label.
 
         Examples:
           axe slider --id volume --value 75 --udid <UDID>
