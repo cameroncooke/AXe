@@ -215,8 +215,8 @@ enum MirrorSimulatorControl {
     }
 
     /// simctl's state for one simulator, such as Booted or Shutdown.
-    static func state(of udid: String) async throws -> String? {
-        let data = try await simctl(["list", "devices", "--json"], timeout: 30)
+    static func state(of udid: String, timeout: TimeInterval = 30) async throws -> String? {
+        let data = try await simctl(["list", "devices", "--json"], timeout: timeout)
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let devices = json["devices"] as? [String: [[String: Any]]] else { return nil }
         for list in devices.values {

@@ -100,7 +100,7 @@ struct DeviceInspection {
             } catch {
                 try Task.checkCancellation()
                 unlockFix = "AXe could not read the lock state. Unlock the device and run doctor again."
-                lockStateFailure = error.localizedDescription
+                lockStateFailure = String(describing: error)
             }
         }
         checks.append(ReadinessCheck("deviceLocked", observed: unlocked, fix: unlockFix))
@@ -195,7 +195,7 @@ struct DeviceInspection {
         } catch {
             try Task.checkCancellation()
             guard inventoryChecks(for: listed).allSatisfy({ $0.status == .ready }) else { throw error }
-            return (nil, error.localizedDescription)
+            return (nil, String(describing: error))
         }
     }
 }

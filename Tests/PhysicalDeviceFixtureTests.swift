@@ -213,6 +213,36 @@ struct CoreDeviceInventoryJSONTests {
     }
 }
 
+@Suite("Doctor's simulator checks")
+struct DoctorSimulatorCheckTests {
+    private func statuses(_ checks: [ReadinessCheck]) -> [String: ReadinessCheck.Status] {
+        Dictionary(uniqueKeysWithValues: checks.map { ($0.id, $0.status) })
+    }
+
+    @Test("A frozen simulator is told apart from a stuck service, and each says what a restart costs")
+    func checks() {
+        let healthy = Doctor.simulatorChecks(udid: "U", state: "Booted", serviceFailure: nil, answers: true, restarted: false)
+        #expect(healthy.allSatisfy { $0.status == .ready })
+
+        let frozen = Doctor.simulatorChecks(udid: "U", state: "Booted", serviceFailure: nil, answers: false, restarted: false)
+        #expect(statuses(frozen) == ["simulatorServiceUnresponsive": .ready, "simulatorNotBooted": .ready, "simulatorNotAnswering": .blocked])
+        let advice = frozen[2].message ?? ""
+        // Restarting the one simulator comes first; the service restart says it takes every simulator down.
+        #expect(advice.contains("simctl shutdown U") && advice.contains("--restart-simulator-service") && advice.contains("every simulator"))
+
+        let off = Doctor.simulatorChecks(udid: "U", state: "Shutdown", serviceFailure: nil, answers: nil, restarted: false)
+        #expect(statuses(off) == ["simulatorServiceUnresponsive": .ready, "simulatorNotBooted": .blocked, "simulatorNotAnswering": .unchecked])
+
+        let stuck = Doctor.simulatorChecks(udid: "U", state: "unknown", serviceFailure: "simctl list did not finish.", answers: nil, restarted: false)
+        #expect(statuses(stuck) == ["simulatorServiceUnresponsive": .blocked, "simulatorNotBooted": .unchecked, "simulatorNotAnswering": .unchecked])
+        #expect(stuck[0].message?.contains("simctl list did not finish.") == true && stuck[0].message?.contains("--restart-simulator-service") == true)
+
+        // After a restart that did not help, the flag is not offered again.
+        let still = Doctor.simulatorChecks(udid: "U", state: "unknown", serviceFailure: "x", answers: nil, restarted: true)
+        #expect(still[0].message?.contains("--restart-simulator-service") == false && still[0].message?.contains("Restart the Mac") == true)
+    }
+}
+
 // MARK: - RemoteXPC wire
 
 @Suite("RemoteXPC wire codec")

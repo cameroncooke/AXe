@@ -127,13 +127,15 @@ struct DevicePort: AsyncParsableCommand {
 struct Doctor: AsyncParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Check whether a simulator or physical device is ready for AXe.",
         discussion: """
-        A physical device must be paired, in Developer Mode, connected, unlocked, with its developer disk image and screenshot service available, and CoreDevice on this Mac must answer for it; a simulator must be booted. A failed check exits nonzero.
+        A physical device must be paired, in Developer Mode, connected, unlocked, with its developer disk image and screenshot service available, and CoreDevice on this Mac must answer for it; a simulator must be booted and answering, and the Mac's simulator service must list it. A failed check exits nonzero.
 
         CoreDeviceService can stop answering for a device it still lists as connected. --restart-device-service restarts it when doctor finds it so, and checks again. Xcode and Device Hub reconnect by themselves; whatever another tool is doing with a device is cut off.
 
         Examples:
           axe doctor --udid <UDID>
           axe doctor --udid <UDID> --restart-device-service
+
+        A booted simulator can stop answering, and so can CoreSimulatorService. Restart the simulator first. --restart-simulator-service restarts the service when doctor finds either stuck: EVERY simulator on this Mac shuts down, whoever is using it, so it is never a flag to pass as a habit. Boot the simulator again afterwards.
         """)
 
     @Option(help: "UDID of the simulator or physical device.")
@@ -142,12 +144,74 @@ struct Doctor: AsyncParsableCommand {
     @Flag(help: "Restart CoreDeviceService on this Mac when it does not answer for a connected device, then check again.")
     var restartDeviceService = false
 
+    @Flag(help: "Restart CoreSimulatorService when it, or a booted simulator, does not answer. Shuts down every simulator on this Mac.")
+    var restartSimulatorService = false
+
     @OptionGroup var deviceSet: SimulatorDeviceSetOptions
+
+    /// A simulator's checks: the service lists it, it is booted, and it starts a process when asked.
+    /// `serviceFailure` is why simctl could not list, when it could not.
+    static func simulatorChecks(udid: String, state: String, serviceFailure: String?, answers: Bool?, restarted: Bool) -> [ReadinessCheck] {
+        let restart = restarted
+            ? "It was restarted and still does not answer. Restart the Mac."
+            : "Run axe doctor --udid \(udid) --restart-simulator-service to restart CoreSimulatorService. That shuts down every simulator on this Mac, whoever is using it."
+        return [
+            ReadinessCheck("simulatorServiceUnresponsive", observed: serviceFailure == nil,
+                fix: "CoreSimulator on this Mac did not answer: \(serviceFailure ?? "") \(restart)"),
+            ReadinessCheck("simulatorNotBooted", observed: serviceFailure == nil ? state == "Booted" : nil,
+                fix: serviceFailure == nil ? "Simulator state: \(state). Boot the simulator and run doctor again."
+                                           : "Resolve the simulator service check and run doctor again."),
+            ReadinessCheck("simulatorNotAnswering", observed: answers,
+                fix: answers == nil ? "Boot the simulator and run doctor again."
+                    : "It is booted but did not start a process within 8 seconds. On a busy Mac it may only be slow. Otherwise restart it: xcrun simctl shutdown \(udid), then xcrun simctl boot \(udid). If it still does not answer: \(restart)"),
+        ]
+    }
+
+    /// Doctor's report for a simulator, restarting the simulator service when asked and it is stuck.
+    private func simulatorReport(udid: String, name: String?) async throws -> (TargetReadiness, restarted: Bool) {
+        func observe() async -> (state: String, serviceFailure: String?, answers: Bool?) {
+            do {
+                let state = try await MirrorSimulatorControl.state(of: udid, timeout: 10) ?? "unknown"
+                return (state, nil, state == "Booted" ? await MirrorSimulatorControl.answers(udid: udid) : nil)
+            } catch {
+                return ("unknown", String(describing: error), nil)
+            }
+        }
+        var seen = await observe()
+        var restarted = false
+        if restartSimulatorService, seen.serviceFailure != nil || seen.answers == false {
+            try await MirrorSimulatorControl.restartService()
+            restarted = true
+            seen = await observe()
+        }
+        return (TargetReadiness(target: "simulator", udid: udid, name: name,
+            checks: Self.simulatorChecks(udid: udid, state: seen.state, serviceFailure: seen.serviceFailure,
+                                         answers: seen.answers, restarted: restarted)), restarted)
+    }
 
     @MainActor
     func run() async throws {
         let report: TargetReadiness
         var restarted = false
+        var restartedSimulators = false
+        // A simulator's UDID is a UUID. Its service is asked first, by simctl with a time limit: with
+        // the service stuck, finding the simulator in this process may never return.
+        if UUID(uuidString: udid.trimmingCharacters(in: .whitespacesAndNewlines)) != nil {
+            do {
+                _ = try await MirrorSimulatorControl.simctl(["list", "devices", "--json"], timeout: 10)
+            } catch {
+                try Task.checkCancellation()
+                guard restartSimulatorService else {
+                    let stuck = TargetReadiness(target: "simulator", udid: udid, name: nil,
+                        checks: Self.simulatorChecks(udid: udid, state: "unknown", serviceFailure: String(describing: error),
+                                                     answers: nil, restarted: false))
+                    if CLIOutput.isFormatted { try CLIOutput.writeJSON(stuck) }
+                    throw stuck.failure
+                }
+                try await MirrorSimulatorControl.restartService()
+                restartedSimulators = true
+            }
+        }
         let target: AutomationTarget
         do {
             target = try await AutomationTarget.resolve(udid: udid)
@@ -164,10 +228,9 @@ struct Doctor: AsyncParsableCommand {
         }
         switch target {
         case let .simulator(simulator):
-            let state = FBiOSTargetStateStringFromState(simulator.state).rawValue
-            report = TargetReadiness(target: "simulator", udid: simulator.udid, name: simulator.name,
-                checks: [ReadinessCheck("simulatorNotBooted", observed: simulator.state == .booted,
-                    fix: "Simulator state: \(state). Boot the simulator and run doctor again.")])
+            let seen = try await simulatorReport(udid: simulator.udid, name: simulator.name)
+            report = seen.0
+            restartedSimulators = restartedSimulators || seen.restarted
         case let .device(device):
             (report, restarted) = try await DeviceInspection.doctorReport(for: device, restartService: restartDeviceService,
                                                                              restarted: restarted)
@@ -179,6 +242,7 @@ struct Doctor: AsyncParsableCommand {
             return
         }
         if restarted { CLIOutput.message("Restarted CoreDeviceService.") }
+        if restartedSimulators { CLIOutput.message("Restarted CoreSimulatorService. Every simulator on this Mac was shut down.") }
         CLIOutput.message("\(report.name ?? report.target) (\(report.udid)): \(report.ready ? "ready" : "not ready")")
         for check in report.checks {
             let message = check.message.map { " — " + $0 } ?? ""
@@ -192,7 +256,8 @@ struct Doctor: AsyncParsableCommand {
 
     /// Text labels for the check IDs, which name the failure and double as JSON error codes.
     private static let labels = [
-        "simulatorNotBooted": "Booted", "deviceServiceUnresponsive": "Mac device service", "notPaired": "Paired", "developerModeDisabled": "Developer Mode",
+        "simulatorNotBooted": "Booted", "simulatorServiceUnresponsive": "Mac simulator service",
+        "simulatorNotAnswering": "Answering", "deviceServiceUnresponsive": "Mac device service", "notPaired": "Paired", "developerModeDisabled": "Developer Mode",
         "deviceNotConnected": "Connected", "developerDiskImageUnavailable": "Disk image",
         "deviceLocked": "Unlocked", "screenshotServiceUnavailable": "Screenshot service",
     ]

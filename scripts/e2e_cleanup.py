@@ -19,7 +19,7 @@ STANDING = ['AXe E2E iPhone', 'AXe E2E iPad', 'AXe E2E Duo', 'AXe E2E Mirror Hos
             'AXe E2E Mirror Viewer 2']
 # Made for one check and deleted by the test that made them.
 TEMPORARY = ['AXe E2E Mirror Scratch', 'AXe E2E Mirror Created', 'AXe E2E Mirror Gone', 'AXe E2E Mirror Late',
-             'AXe E2E Mirror Frozen', 'AXe E2E Mirror Duo Host', 'AXe E2E Mirror Duo Viewer',
+             'AXe E2E Mirror Frozen', 'AXe E2E Mirror Service', 'AXe E2E Mirror Duo Host', 'AXe E2E Mirror Duo Viewer',
              'AXe E2E Mirror Builds Viewer']
 FOLDERS = ['axe-mirror-e2e.', 'axe-mirror-duo-e2e.', 'axe-mirror-frozen-e2e.', 'axe-mirror-builds-e2e.']
 
