@@ -115,7 +115,7 @@ enum PhysicalAccessibilityCommands {
                 try snapshot.display.requireResolvedOrientation()
                 return .init(visible: try await visible(query, in: snapshot) { try await input.hit(at: $0, on: $1) },
                              signature: ScrollUntilOptions.signature(of: snapshot.roots))
-            } catch let failure as CLIOutputFailure where failure.code == "ambiguousElement" {
+            } catch let failure as ElementResolutionError {
                 throw failure
             } catch is CancellationError {
                 throw CancellationError()
@@ -243,11 +243,9 @@ enum PhysicalAccessibilityCommands {
         /// `ownsPoint` false takes a container whose middle another element has, for a gesture inside it.
         func target(matching query: AccessibilityQuery, elementType: String?, ownsPoint: Bool = true) throws -> Target? {
             let matches = entries.filter { query.matches($0.element, elementType: elementType) }
-            guard let match = matches.first else { return nil }
-            guard matches.count == 1 else {
-                throw CLIOutputFailure(code: "ambiguousElement",
-                    message: "Multiple accessibility elements match this selector. Use a unique identifier.")
-            }
+            guard !matches.isEmpty else { return nil }
+            // The element a selector means is chosen as on a simulator.
+            let match = matches[try AccessibilityTargetResolver.choice(among: matches.map(\.element), for: query)]
             // An application reports the display's upright size as its frame whichever way the interface
             // is turned and whichever half it has; what its elements cover is where it is.
             let reported = !ownsPoint && match.path.count == 1 ? content(of: match.path) : match.frame
@@ -257,7 +255,10 @@ enum PhysicalAccessibilityCommands {
                 throw CLIOutputFailure(code: "elementNotHittable",
                     message: "The selected accessibility element does not have a visible, enabled target inside the display.")
             }
-            let point = CGPoint(x: frame.midX, y: frame.midY)
+            // A tap touches it where a simulator's does. A gesture inside it is laid out from its frame.
+            let touch = AccessibilityTargetResolver.activationPoint(for: match.element,
+                frame: .init(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height))
+            let point = ownsPoint ? CGPoint(x: touch.x, y: touch.y) : CGPoint(x: frame.midX, y: frame.midY)
             // Elements of another branch whose frames also hold the point: the tree cannot say which is
             // on top, so the tap asks the device (see `tap`).
             let overlapped = ownsPoint && covering(point).contains {
@@ -271,8 +272,8 @@ enum PhysicalAccessibilityCommands {
             }
             return Target(path: match.path, pid: pid, rootPID: rootPID,
                 type: match.element.type, role: match.element.role, identifier: match.element.normalizedUniqueId,
-                label: match.element.AXLabel, value: match.element.AXValue, frame: frame, display: display,
-                overlapped: overlapped, json: overlapped ? json : Data())
+                label: match.element.AXLabel, value: match.element.AXValue, frame: frame, point: point,
+                display: display, overlapped: overlapped, json: overlapped ? json : Data())
         }
     }
 
@@ -301,12 +302,12 @@ enum PhysicalAccessibilityCommands {
         let label: String?
         let value: String?
         let frame: CGRect
+        /// Where a tap touches it.
+        let point: CGPoint
         let display: PhysicalDeviceDisplay
         /// Another branch's frame also holds the tap point.
         var overlapped = false
         /// The read the target came from, kept only when the device must be asked about the point.
         var json = Data()
-
-        var point: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
     }
 }

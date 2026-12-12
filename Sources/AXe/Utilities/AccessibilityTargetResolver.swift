@@ -16,6 +16,21 @@ enum AccessibilityQuery {
         }
     }
 
+    /// The option and the text a message names the selector by.
+    var kind: String {
+        switch self {
+        case .id: return "--id"
+        case .label: return "--label"
+        case .value: return "--value"
+        }
+    }
+
+    var text: String {
+        switch self {
+        case .id(let text), .label(let text), .value(let text): return text
+        }
+    }
+
     var allowsSiblingRedirection: Bool {
         switch self {
         case .label:
@@ -83,20 +98,8 @@ struct AccessibilityTargetResolver {
         elementType: String? = nil
     ) throws -> AccessibilityMatch {
         let matches = roots.flatMap { $0.flattened() }.filter { query.matches($0, elementType: elementType) }
-        let matchedElement: AccessibilityElement
-        let selectorDescription: String
-
-        switch query {
-        case .id(let rawValue):
-            matchedElement = try selectUniqueMatch(matches, kind: "--id", value: rawValue)
-            selectorDescription = "--id '\(rawValue)'"
-        case .label(let rawValue):
-            matchedElement = try selectBestLabelMatch(matches, value: rawValue)
-            selectorDescription = "--label '\(rawValue)'"
-        case .value(let rawValue):
-            matchedElement = try selectBestLabelMatch(matches, kind: "--value", value: rawValue)
-            selectorDescription = "--value '\(rawValue)'"
-        }
+        let matchedElement = matches[try choice(among: matches, for: query)]
+        let selectorDescription = "\(query.kind) '\(query.text)'"
 
         // In split view the tree holds two applications; the match belongs to one of them.
         // The owner is the application of the match's process; two apps can use the same identifier, so
@@ -180,7 +183,9 @@ struct AccessibilityTargetResolver {
         return [element.type ?? "element", name.map { "'\($0)'" }].compactMap { $0 }.joined(separator: " ")
     }
 
-    private static func activationPoint(
+    /// Where a tap touches an element: its middle, or for a switch drawn across a row the switch at the
+    /// row's trailing end, since a touch on the row's middle does not flip it.
+    static func activationPoint(
         for element: AccessibilityElement,
         frame: AccessibilityElement.Frame
     ) -> (x: Double, y: Double) {
@@ -207,47 +212,28 @@ struct AccessibilityTargetResolver {
         roots.first { $0.type == "Application" }?.frame ?? roots.first?.frame
     }
 
-    private static func selectUniqueMatch(
-        _ matches: [AccessibilityElement],
-        kind: String,
-        value: String
-    ) throws -> AccessibilityElement {
-        guard !matches.isEmpty else {
-            throw ElementResolutionError.notFound(kind: kind, value: value)
-        }
-        guard matches.count == 1 else {
-            let hasUniqueIDs = matches.contains {
-                guard let id = $0.normalizedUniqueId else { return false }
-                return !id.isEmpty
+    /// Which of the elements a selector matched it means, as an index into them. An identifier must be
+    /// unique. A label or value that several elements share means the one switch among them, or else
+    /// the one control. A simulator and a device choose with this, so a selector names the same element
+    /// on both.
+    static func choice(among matches: [AccessibilityElement], for query: AccessibilityQuery) throws -> Int {
+        func only(_ indices: [Int]) throws -> Int {
+            guard let first = indices.first else {
+                throw ElementResolutionError.notFound(kind: query.kind, value: query.text)
             }
-            throw ElementResolutionError.multipleMatches(count: matches.count, kind: kind, value: value, hasUniqueIDs: hasUniqueIDs)
+            guard indices.count == 1 else {
+                let hasUniqueIDs = indices.contains { !(matches[$0].normalizedUniqueId ?? "").isEmpty }
+                throw ElementResolutionError.multipleMatches(count: indices.count, kind: query.kind,
+                    value: query.text, hasUniqueIDs: hasUniqueIDs)
+            }
+            return first
         }
-        return matches[0]
-    }
-
-    private static func selectBestLabelMatch(
-        _ matches: [AccessibilityElement],
-        kind: String = "--label",
-        value: String
-    ) throws -> AccessibilityElement {
-        let switchLikeMatches = matches.filter(\.isSwitchLikeControl)
-        if switchLikeMatches.count == 1 {
-            return switchLikeMatches[0]
-        }
-        if switchLikeMatches.count > 1 {
-            return try selectUniqueMatch(switchLikeMatches, kind: kind, value: value)
-        }
-
-        let actionableMatches = matches.filter(\.isActionable)
-        if actionableMatches.count == 1 {
-            return actionableMatches[0]
-        }
-
-        if actionableMatches.count > 1 {
-            return try selectUniqueMatch(actionableMatches, kind: kind, value: value)
-        }
-
-        return try selectUniqueMatch(matches, kind: kind, value: value)
+        let all = Array(matches.indices)
+        if case .id = query { return try only(all) }
+        let switches = all.filter { matches[$0].isSwitchLikeControl }
+        if !switches.isEmpty { return try only(switches) }
+        let controls = all.filter { matches[$0].isActionable }
+        return try only(controls.isEmpty ? all : controls)
     }
 
     private static func selectActivationElement(

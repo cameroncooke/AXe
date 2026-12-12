@@ -35,6 +35,37 @@ struct PhysicalScrollUntilVisibilityTests {
     }
 }
 
+@Suite("Physical selector choice")
+struct PhysicalSelectorChoiceTests {
+    /// A device's flat tree: a caption and a button that share a label, and two buttons that share another.
+    static let tree = #"""
+    [{"type":"Application","AXLabel":"Playground","pid":101,"frame":{"x":0,"y":0,"width":669,"height":951},"children":[
+       {"type":"StaticText","AXLabel":"Reset","pid":101,"frame":{"x":20,"y":100,"width":200,"height":20},"children":[]},
+       {"type":"Button","AXLabel":"Reset","pid":101,"enabled":true,"frame":{"x":20,"y":200,"width":200,"height":44},"children":[]},
+       {"type":"Button","AXLabel":"Same","pid":101,"enabled":true,"frame":{"x":20,"y":300,"width":200,"height":44},"children":[]},
+       {"type":"Button","AXLabel":"Same","pid":101,"enabled":true,"frame":{"x":20,"y":400,"width":200,"height":44},"children":[]}]}]
+    """#
+
+    static func visible(_ label: String) async throws -> Bool {
+        let json = Data(tree.utf8)
+        let snapshot = PhysicalAccessibilitySnapshot(json: json,
+            roots: try JSONDecoder().decode([AccessibilityElement].self, from: json),
+            display: try PhysicalAgentTreeTests.display(current: "rot0", id: 2, secondary: true))
+        return try await PhysicalAccessibilityCommands.visible(.label(label), in: snapshot) { _, _ in nil }
+    }
+
+    @Test("A label that a caption and one control share means the control, as on a simulator")
+    func controlOverCaption() async throws {
+        #expect(try await Self.visible("Reset"))
+    }
+
+    @Test("A label two controls share is refused with the simulator's error, and one nothing has is not found")
+    func twoControls() async throws {
+        await #expect(throws: ElementResolutionError.self) { try await Self.visible("Same") }
+        #expect(try await Self.visible("Missing") == false)
+    }
+}
+
 @Suite("Physical agent tree")
 struct PhysicalAgentTreeTests {
     static let tree = #"""
