@@ -199,8 +199,11 @@ same program, and from the phone's log):
 
 The outer screen turns with the orientation held (portrait 0, landscape-right 90, landscape-left 270;
 it has no upside-down). The inner screen is a quarter turn on: portrait 90, landscape-right 180, upside
-down 270, landscape-left 0. The phone's inner screen was measured; its outer screen is taken from the
-simulator. The pose stays until the phone itself moves. On an iPad the two messages are accepted and
+down 270, landscape-left 0. Both were measured on the phone (iOS 27.3, 13 December 2026: 11 turns of
+the inner screen and 8 of the outer, each checked against `devicectl device info displays`). An app that
+does not allow an orientation keeps its screen as it was while the pose still changes: closed, with an
+app in front that is portrait only, `rotate` fails with `rotationUnconfirmed` and the next app that allows
+landscape opens turned. The pose stays until the phone itself moves. On an iPad the two messages are accepted and
 change nothing.
 
 ## Accessibility (`com.apple.accessibility.axAuditDaemon.remoteAXService`)
