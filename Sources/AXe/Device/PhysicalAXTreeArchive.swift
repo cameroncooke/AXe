@@ -53,6 +53,13 @@ struct PhysicalAXTreeArchive: Sendable {
         let childCount: Int
     }
 
+    /// One line for the trace: what a push held, and whether its shape could be worked out.
+    var traceSummary: String {
+        let root = rootIdentity.map { "root pid \($0.pid)" } ?? "no application root"
+        let shape = pairIdentity.map { "shape of \($0.children.count) nodes, \($0.unignoredChildren.count) unignored" } ?? "no shape"
+        return "\(kind), \(entries.count) records, \(root), \(shape)"
+    }
+
     static func decode(_ data: Data) throws -> Self {
         guard data.count <= maximumBytes else { throw PhysicalAXTreeArchiveError.exceedsLimit }
         guard data.starts(with: "bplist00".utf8) else { throw PhysicalAXTreeArchiveError.invalidArchive }

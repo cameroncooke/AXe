@@ -308,7 +308,7 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
                         publish(archive, generation: generation.id)
                         firstTree = false
                     case .waiting:
-                        PhysicalDeviceTrace.note("ax.part", seconds: nil, "first part, \(bytes.count) bytes")
+                        PhysicalDeviceTrace.note("ax.part", seconds: nil, "first part, \(bytes.count) bytes: \((try? PhysicalAXTreeArchive.decode(bytes))?.traceSummary ?? "unreadable")")
                     case .mismatched:
                         // The two halves disagree, so the screen changed between them, and the device
                         // sends nothing more on this subscription: before this, the read waited out its
@@ -317,7 +317,8 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
                         // ends and the session opens the next one for the same read.
                         // A later pair on a channel that already gave its tree is left as it was: the
                         // tree is withdrawn and the next read subscribes afresh.
-                        PhysicalDeviceTrace.note("ax.pair", seconds: nil, firstTree ? "mismatched, subscribing again" : "mismatched after the tree")
+                        PhysicalDeviceTrace.note("ax.pair", seconds: nil, (firstTree ? "mismatched, subscribing again" : "mismatched after the tree")
+                            + ": \(bytes.count) bytes, \((try? PhysicalAXTreeArchive.decode(bytes))?.traceSummary ?? "unreadable")")
                         if firstTree, onWire == nil {
                             Thread.sleep(forTimeInterval: Self.resubscribePause)
                             return
