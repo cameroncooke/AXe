@@ -205,7 +205,17 @@ actor PhysicalDeviceBrokerOwner {
             try await input.perform(event, on: display, edge: edge, allowPartial: allowPartial, admissionDeadline: deadline)
             return .done
         case let .rotate(direction, timeout):
-            try await input.rotate(direction, timeout: timeout)
+            let clock = ContinuousClock()
+            let started = clock.now
+            do {
+                try await input.rotate(direction, timeout: timeout)
+            } catch let lag as PhysicalRotationLag {
+                // An iPad's display report stayed a turn behind on 3 of 8 turns (iPad Pro, iPadOS 27.2.1,
+                // 13 December 2026), and each time the app's frame had turned. The tree says which it is.
+                let left = timeout - (clock.now - started).timeInterval
+                guard left > 1, let display = try? await settledDisplay(on: input, budget: ReadBudget(timeout: left)),
+                      display.interfaceMatches(deviceOrientation: lag.reported) else { throw lag.failure }
+            }
             return .done
         case let .tree(timeout):
             do {

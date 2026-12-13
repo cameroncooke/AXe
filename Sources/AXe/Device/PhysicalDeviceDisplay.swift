@@ -193,6 +193,18 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
         Self.deviceOrientation[deviceOrientation] == orientation
     }
 
+    /// Whether the interface has the orientation for a reported device orientation: as a tree read settled
+    /// it, or as the display reports it when the two never disagreed.
+    func interfaceMatches(deviceOrientation: String) -> Bool {
+        (try? resolvedOrientation()) == Self.deviceOrientation[deviceOrientation]
+    }
+
+    /// True when the device reports this orientation and the display report shows another, with nothing
+    /// yet settled: what an iPad's display report leaves when it stays a turn behind the interface.
+    func lags(behind deviceOrientation: String) -> Bool {
+        needsSettling && sensorOrientation == deviceOrientation
+    }
+
     /// The display as an input session's observation. A device's caller reads its display before each
     /// operation, so the session's own checks find it unchanged (`FBSimulatorHIDFixedObservation`).
     var observation: FBSimulatorHIDSessionObservation {

@@ -434,6 +434,25 @@ struct PhysicalDeviceDisplayTests {
         #expect(try Self.iPad("rot0", "landscapeLeft").settled(byApplicationFrames: [CGSize(width: 1389, height: 970)]) == nil)
     }
 
+    @Test("A turn the display report lags behind counts as made once the app's frame has turned, and not otherwise")
+    func iPadRotationLag() throws {
+        // Observed on 13 December 2026 after `rotate right`: the iPad reported landscapeLeft, its display
+        // report stayed upside down, and the app's frame was 1389 × 970.
+        let stale = try Self.iPad("rot270", "landscapeLeft")
+        #expect(stale.lags(behind: "landscapeLeft"))
+        #expect(!stale.interfaceMatches(deviceOrientation: "landscapeLeft"))
+        let turned = try #require(stale.settled(byApplicationFrames: [CGSize(width: 1389, height: 970)]))
+        #expect(turned.interfaceMatches(deviceOrientation: "landscapeLeft"))
+        #expect(!turned.lags(behind: "landscapeLeft"))
+        // An app that kept its portrait frame did not turn.
+        let kept = try #require(stale.settled(byApplicationFrames: [CGSize(width: 970, height: 1389)]))
+        #expect(!kept.interfaceMatches(deviceOrientation: "landscapeLeft"))
+        // A display report that agrees with the device is no lag, and an iPhone's never is one.
+        #expect(try !Self.iPad("rot0", "landscapeLeft").lags(behind: "landscapeLeft"))
+        #expect(try Self.iPad("rot0", "landscapeLeft").interfaceMatches(deviceOrientation: "landscapeLeft"))
+        #expect(try !Self.iPhone("rot90", "portraitUpsideDown").lags(behind: "portraitUpsideDown"))
+    }
+
     @Test("An iPad reply without its orientation field refuses; a reported unknown does not")
     func iPadMissingOrientation() throws {
         let missing = try PhysicalDeviceDisplay(response: Self.response(native: "rot270", current: "rot0",

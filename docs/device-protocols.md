@@ -137,7 +137,9 @@ mode size with its axes swapped for native `rot270`, here 970 × 1389 points. Wi
 with orientation lock, the interface rotation was `(currentOrientation + nativeOrientation) mod 360`:
 portrait `rot90`, camera-right landscape `rot180`, upside down `rot270`, camera-left landscape `rot0`.
 After some simulated `OrientationRequest` rotations, `currentOrientation` lagged one step behind the
-interface, and the screenshot service sometimes returned sideways images. On the iPad,
+interface, and the screenshot service sometimes returned sideways images. On iPadOS 27.2.1 this happened
+on 3 turns of 8 made a few seconds apart and on none of 12 made back to back; `rotate` then confirms
+the turn from the app's frame in a tree read. On the iPad,
 `orientation.currentDeviceNonFlatOrientation` followed the interface in every consistent state,
 including under orientation lock. AXe compares the two before input on panels whose native
 orientation is not `rot0`. The reply's `currentDeviceOrientation` maps to the display the same way

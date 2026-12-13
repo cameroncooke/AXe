@@ -5,6 +5,15 @@ import Foundation
 
 enum PhysicalRotationDirection: String, Codable, Sendable { case left, right }
 
+/// A turn the device reported and its display report did not show in the wait, while that report
+/// disagreed with the device's own orientation. An iPad's display report can stay a turn behind its
+/// interface; a tree read tells that from a screen that did not turn, and `failure` is what to say
+/// when it did not.
+struct PhysicalRotationLag: Error {
+    let reported: String
+    let failure: CLIOutputFailure
+}
+
 /// Holds one RSD and HID connection. Its input runs through an `FBSimulatorHIDSession`, as a
 /// simulator's does, which owns every contact, key and button it starts.
 actor PhysicalDeviceInputOwner {
@@ -279,6 +288,7 @@ actor PhysicalDeviceInputOwner {
         var previous = try await readDisplay(timeout: remaining())
         let turned: (PhysicalDeviceDisplay) -> Bool
         let unconfirmed: CLIOutputFailure
+        var reportedOrientation: String?
         if previous.turnsFromPose {
             let turn = try await turnPose(direction, from: previous)
             turned = { (try? $0.interfaceDegrees) == turn }
@@ -288,6 +298,7 @@ actor PhysicalDeviceInputOwner {
         } else {
             let reported = try await requestOrientation(direction, showing: previous, timeout: remaining())
             turned = { $0.matches(deviceOrientation: reported) }
+            reportedOrientation = reported
             unconfirmed = CLIOutputFailure(code: "rotationUnconfirmed",
                 message: "The device reported \(reported), but its display did not reach that orientation. The app or "
                     + "device may not support it, or the display state lagged. Rotate again.")
@@ -296,15 +307,22 @@ actor PhysicalDeviceInputOwner {
         // display state lagged, never changed afterwards, so stop once the display has stood still this long.
         let settle: Duration = .milliseconds(2_500)
         var lastChange = clock.now
+        var last = previous
         while true {
             let now = clock.now
-            guard now.duration(to: deadline) > .milliseconds(150), now - lastChange < settle else { throw unconfirmed }
+            guard now.duration(to: deadline) > .milliseconds(150), now - lastChange < settle else {
+                if let reportedOrientation, last.lags(behind: reportedOrientation) {
+                    throw PhysicalRotationLag(reported: reportedOrientation, failure: unconfirmed)
+                }
+                throw unconfirmed
+            }
             let after: PhysicalDeviceDisplay
             do {
                 after = try await readDisplay(timeout: remaining())
             } catch DeviceServiceError.timeout {
                 throw unconfirmed
             }
+            last = after
             if turned(after), (try? after.requireResolvedOrientation()) != nil { return }
             if after != previous {
                 previous = after
@@ -360,7 +378,7 @@ actor PhysicalDeviceInputOwner {
         // before the request means the display stayed where it was. An iPad's display report can lag a
         // turn behind its interface, and then names the next orientation before the turn: that report
         // disagrees with the device's own orientation, and says nothing here.
-        guard !previous.matches(deviceOrientation: reported) else {
+        guard previous.needsSettling || !previous.matches(deviceOrientation: reported) else {
             throw CLIOutputFailure(code: "rotationUnconfirmed",
                 message: "The device reported \(reported), which its display already showed, so the screen did "
                     + "not turn.")
