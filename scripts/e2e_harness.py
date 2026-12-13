@@ -589,7 +589,8 @@ class Target(Runner):
         if 0 < len(failed) <= 4:
             quiet_mac()
             again, _ = self.sweep_once(mode, f'{self.name}-{layout}-retry', pid, only=failed)
-            second = {row['check']: row for row in (again or {}).get('results', []) if row['passed']}
+            second = {row['check']: row for row in (again or {}).get('results', [])
+                      if row['passed'] and row['check'] in failed}
         for row in report['results']:
             word = row['check'].split()[0]
             retried = not row['passed'] and row['check'] in second
