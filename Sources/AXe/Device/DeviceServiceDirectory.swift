@@ -45,6 +45,7 @@ final class DeviceServiceDirectory: @unchecked Sendable {
     private static let screenshotService = "com.apple.coredevice.screencaptureservice"
     private static let hidService = "com.apple.coredevice.hid.indigo"
     private static let displayService = "com.apple.coredevice.deviceinfo"
+    private static let universalHIDService = "com.apple.coredevice.hid.universalhidservice"
 
     private let queue = DispatchQueue(label: "axe.device-services")
     private let tunnel: DeviceTunnelAddress
@@ -52,6 +53,7 @@ final class DeviceServiceDirectory: @unchecked Sendable {
     // The queue owns the session from the moment the directory is published.
     private var session: RemoteXPCConnection?
     private var hidConnection: RemoteXPCConnection?
+    private var universalHIDConnection: RemoteXPCConnection?
 
     var hasScreenshotService: Bool { servicePorts[Self.screenshotService] != nil }
 
@@ -125,6 +127,7 @@ final class DeviceServiceDirectory: @unchecked Sendable {
     func close() {
         queue.sync {
             hidConnection = nil
+            universalHIDConnection = nil
             session = nil
         }
     }
@@ -236,6 +239,27 @@ final class DeviceServiceDirectory: @unchecked Sendable {
     func drainHID() async throws {
         try await Self.run(on: queue, checkCancellation: false) {
             try self.hidConnection?.drainEvents()
+        }
+    }
+
+    /// Sends an iPhone Duo its pose: `standbyOff` to the universal HID service, then `orientation` to
+    /// the HID service, each read by the device before this returns. Both connections stay open with
+    /// the directory, as Xcode's Device Hub keeps its own open while it shows a device.
+    func sendDuoPose(standbyOff: [String: RemoteXPCValue], orientation: [String: RemoteXPCValue]) async throws {
+        try await Self.run(on: queue) {
+            if self.universalHIDConnection == nil {
+                self.universalHIDConnection = try self.open(Self.universalHIDService, timeout: 8)
+            }
+            if self.hidConnection == nil {
+                self.hidConnection = try self.open(Self.hidService, timeout: 8)
+            }
+            guard let universal = self.universalHIDConnection, let hid = self.hidConnection else {
+                throw DeviceServiceError.connectionFailed("the HID connection is closed")
+            }
+            try universal.sendEvent(standbyOff)
+            try universal.drainEvents()
+            try hid.sendEvent(orientation)
+            try hid.drainEvents()
         }
     }
 

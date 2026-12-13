@@ -46,12 +46,6 @@ def expect(condition, message):
         raise Fail(message)
 
 
-class LeftOut(Exception):
-    """Raised by a check that cannot be made on this target as it stands, for a reason only its owner
-    can change (a phone that is folded, or propped up so that it will not turn). The check is reported
-    as not run, with what to do, and is neither a pass nor a failure."""
-
-
 class Stopped(BaseException):
     """The run was told to stop. Not an Exception, so no check records it as its own failure."""
 
@@ -398,10 +392,6 @@ class Runner:
             if not check.rows:
                 self.results.add(self.name, self.stage, check.name, check.command, True, round(time.time() - started, 2),
                                  tier=check.tier, detail=detail if isinstance(detail, str) else None)
-            return True
-        except LeftOut as reason:
-            self.say(f'{check.name}: not run. {reason}')
-            self.results.leave_out(self.name, check.name, str(reason))
             return True
         except FAILURES as failure:
             self.results.add(self.name, self.stage, check.name, check.command, False, round(time.time() - started, 2),

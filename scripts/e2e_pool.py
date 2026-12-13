@@ -8,7 +8,7 @@ too; they are listed in scripts/playground-suite-counts.json and run by the harn
 `scripts/e2e.py --list` prints the pool."""
 import json, os, re, signal, subprocess, threading, time, uuid
 
-from e2e_harness import (E2E, FUNDAMENTALS, LeftOut, PASTEBOARD, ROOT, Fail, check, element, expect, must, run, spawn, value,
+from e2e_harness import (E2E, FUNDAMENTALS, PASTEBOARD, ROOT, Fail, check, element, expect, must, run, spawn, value,
                          walk, CHILDREN, CHILDREN_LOCK, Runner)
 
 SIMULATORS = ('iphone', 'ipad', 'duo', 'older')
@@ -214,11 +214,6 @@ def agent(t):
 def rotate(t):
     before = t.result('displays')['activeScreen']['orientation']
     turn, code, reply = t.json('rotate', 'left')
-    if t.kind == 'device' and code == 'rotationUnconfirmed' \
-            and t.result('displays')['activeScreen']['orientation'] == before:
-        # Measured on an iPhone Duo propped up in landscape: its screen follows no turn it is asked for.
-        raise LeftOut('The device did not turn when asked: one that is held or propped up can keep the '
-                      'orientation it is held in. To include this check, lay it flat and run again.')
     expect(code is None, f'rotate left: {code} {reply.get("error", {}).get("message", "")[:200]}')
     turned = t.result('displays')['activeScreen']['orientation']
     t.ok('rotate', 'right')

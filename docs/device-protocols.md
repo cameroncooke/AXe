@@ -153,6 +153,7 @@ RemoteXPC requests without a reply, each a dictionary `messageType`, `featureIde
 | `IndigoDigitizerEvent` | `com.apple.coredevice.feature.remote.hid.digitizer` | `pointOne {x, y}` (0..1, portrait), optional `pointTwo`, `eventType` uint64 0 start / 1 move / 2 end, `edge` uint64, `target` uint64: 0, or a display's `displayId` |
 | `IndigoKeyboardButtonEvent` | `com.apple.coredevice.feature.remote.hid.keyboard` | `usageCode` uint64 HID usage, `state` uint64 1 down / 2 up |
 | `IndigoButtonEvent` | `com.apple.coredevice.feature.remote.hid.button` | `usagePage`, `usageCode`, `state` |
+| `IndigoVendorDefinedEvent` | `com.apple.coredevice.feature.remote.hid.vendordefined` | `usagePage`, `usage`, `version` uint64, `data`: see Rotation |
 
 Edge values verified by effect: 1 = left (back), 3 = bottom (home); top swipes work with 0. They name the panel's edges in its native orientation. 4 is its right edge: on an iPhone Duo's inner screen in landscape, camera on the right, a stroke from the bottom of the interface with edge 4 sent a split-view half to the home screen, and snapped a full-screen app into a half. Buttons:
 usage page `0x0C`, home `0x40`, lock `0x30`, siri `0xCF`, volume up `0xE9`, volume down `0xEA`.
@@ -168,6 +169,37 @@ effect still needs a screen check.
 `featureIdentifier: com.apple.coredevice.feature.remote.devicecontrol.orientation`,
 `messageType: OrientationRequest`, `payload: {rotate: {_0: "left" | "right"}}`. The reply reports
 `currentDeviceOrientation`, `currentDeviceNonFlatOrientation`, `currentDeviceOrientationLocked`.
+
+### iPhone Duo: the pose (`com.apple.coredevice.hid.universalhidservice`, `com.apple.coredevice.hid.indigo`)
+
+An `OrientationRequest` does not turn an iPhone Duo's screens. `dtmotiond` takes it and the device
+orientation changes, but the Duo's SpringBoard turns its screens from CoreMotion's "magic pose", which
+`locationd` works out from three inputs: an orientation, the hinge angle and a standby state. On a phone
+nothing has told its standby state, so an orientation alone gets `Unable to compute new magic pose
+event. Missing inputs` in `locationd`'s log and the screen stays as it was. `devicectl device
+orientation` fails on a Duo the same way. Xcode's Device Hub turns it, with two messages (iOS 27.3,
+13 December 2026; the messages were read from Device Hub on a Duo simulator, whose `dtuhidd` is the
+same program, and from the phone's log):
+
+1. Standby off, to `com.apple.coredevice.hid.universalhidservice`: a request with no reply and no
+   `messageType`, `featureIdentifier: com.apple.coredevice.feature.remote.universalhidservice`,
+   `payload: {send: {_0: <data>, _1: <uint64 0x500>}}`. `_1` is the HID service the report is for
+   (`avpCustom`), `_0` the report, six bytes `81 61 FF 5B 00 00`: report ID `0x81`, usage page `0xFF61`
+   and usage `0x5B` little-endian, and a button state of up. `dtuhidd` logs `service avpCustom(0x500),
+   report type identifier 129` and `locationd` reads the keyboard event it becomes as standby off. The
+   same service answers `payload: {connectedServices: {}}` with the HID services it holds.
+2. The orientation to hold, to the HID service: an `IndigoVendorDefinedEvent` with `usagePage` `0xFF61`,
+   `usage` `0x5B`, `version` 0 and `data` an IOKit binary-serialized dictionary (`IOCFSerialize`,
+   binary) `{provider: "com.apple.Virtualization.VirtualMachines", source: "orientation-picker-control",
+   type: "enum", value: "portrait" | "landscape-right" | "pud" | "landscape-left"}`. The hinge angle goes
+   the same way, `source: "hinge-slider-control"`, `type: "range"`, `value` degrees as a number; a phone
+   has its own angle and AXe does not send one.
+
+The outer screen turns with the orientation held (portrait 0, landscape-right 90, landscape-left 270;
+it has no upside-down). The inner screen is a quarter turn on: portrait 90, landscape-right 180, upside
+down 270, landscape-left 0. The phone's inner screen was measured; its outer screen is taken from the
+simulator. The pose stays until the phone itself moves. On an iPad the two messages are accepted and
+change nothing.
 
 ## Accessibility (`com.apple.accessibility.axAuditDaemon.remoteAXService`)
 

@@ -533,6 +533,14 @@ struct PhysicalDeviceDisplayTests {
         #expect(display != (try PhysicalDeviceDisplay(response: Self.duo(outerActive: false, innerActive: true))))
     }
 
+    @Test("Only an iPhone Duo's screens turn from its pose; an iPhone's and an iPad's turn from the device orientation")
+    func duoTurnsFromPose() throws {
+        #expect(try PhysicalDeviceDisplay(response: Self.duo(outerActive: false, innerActive: true)).turnsFromPose)
+        #expect(try PhysicalDeviceDisplay(response: Self.duo(outerActive: true, innerActive: false)).turnsFromPose)
+        #expect(try !Self.iPhone("rot0", "portrait").turnsFromPose)
+        #expect(try !Self.iPad("rot0", "landscapeLeft").turnsFromPose)
+    }
+
     @Test("A folding iPhone Duo with no single active display is refused as a screen change", arguments: [
         (true, true), (false, false), (nil, nil),
     ] as [(Bool?, Bool?)])

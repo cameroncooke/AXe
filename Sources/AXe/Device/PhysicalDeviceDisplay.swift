@@ -35,6 +35,9 @@ struct PhysicalDeviceDisplay: Codable, Sendable, Equatable {
     /// True when this is the active display of a device with several built-in displays and not its primary
     /// one: an iPhone Duo's inner screen, the only one that shows two apps side by side.
     let isSecondaryBuiltIn: Bool
+    /// True on a device with several built-in displays, an iPhone Duo, whose screens turn from its pose
+    /// (see `FBSimulatorDuoOrientation.quarterTurn`) and not from the device orientation every other device turns from.
+    var turnsFromPose: Bool { screenshotDisplayUniqueID != nil }
     /// The interface orientation a tree read chose when the display and the device orientation disagreed.
     private var settledOrientation: FBSimulatorHIDDisplayRotation?
 

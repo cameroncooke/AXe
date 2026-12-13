@@ -100,23 +100,11 @@ actor NativeHingeBackend: FBSimulatorHingeBackend {
   }
 
   static func vendorMessage(source: String, type: String, value: NSObject) throws -> xpc_object_t {
-    let payload: [String: NSObject] = ["provider": "com.apple.Virtualization.VirtualMachines" as NSString,
-      "source": source as NSString, "type": type as NSString, "value": value]
-    guard let serialized = IOCFSerialize(payload as CFDictionary, 1) else {
+    guard var message = CoreDeviceHIDMessage.vendorDefined(source: source, type: type, value: value) else {
       throw FBSimulatorHingeFailure(reason: .unavailable, detail: "Cannot serialize vendor event", delivery: .notDispatched)
     }
-    let data = serialized as Data
-    let event = xpc_dictionary_create(nil, nil, 0)
-    xpc_dictionary_set_uint64(event, "usagePage", 0xFF61)
-    xpc_dictionary_set_uint64(event, "usage", 0x5B)
-    xpc_dictionary_set_uint64(event, "version", 0)
-    data.withUnsafeBytes { xpc_dictionary_set_data(event, "data", $0.baseAddress, $0.count) }
-    let envelope = xpc_dictionary_create(nil, nil, 0)
-    xpc_dictionary_set_string(envelope, "messageType", "IndigoVendorDefinedEvent")
-    xpc_dictionary_set_bool(envelope, "isBarrier", false)
-    xpc_dictionary_set_string(envelope, "featureIdentifier", service)
-    xpc_dictionary_set_value(envelope, "payload", event)
-    return envelope
+    message["isBarrier"] = .bool(false)
+    return RemoteXPCValue.dictionary(message).xpcObject
   }
 
   static func bootIdentity(_ udid: String) throws -> String {
@@ -167,6 +155,20 @@ public enum FBSimulatorDuoOrientation: String, Codable, Sendable, CaseIterable {
 
   /// The rotation the inner screen reports with the device held this way.
   public var innerRotation: Int { (degrees + 90) % 360 }
+
+  /// A quarter turn of the screen in use: the rotation it then shows, and the way the device must
+  /// be held for iOS to turn it there. The outer screen, like an iPhone's, has no upside-down. Nil
+  /// for a rotation that screen never shows. A Duo simulator and an iPhone Duo turn alike: the
+  /// phone's inner screen went 90, 180, 270, 0, 90 as Xcode's Device Hub held it portrait,
+  /// landscape right, upside down, landscape left and portrait (iOS 27.3, 13 December 2026).
+  public static func quarterTurn(_ direction: FBSimulatorRotationDirection, fromRotation current: Int,
+                                 outerScreen: Bool) -> (rotation: Int, orientation: FBSimulatorDuoOrientation)? {
+    let positions = outerScreen ? [0, 90, 270] : [0, 90, 180, 270]
+    guard let index = positions.firstIndex(of: current) else { return nil }
+    let rotation = positions[(index + (direction == .right ? 1 : positions.count - 1)) % positions.count]
+    let held = allCases.first { (outerScreen ? $0.degrees : $0.innerRotation) == rotation }
+    return held.map { (rotation, $0) }
+  }
 }
 
 /// Moves an iPhone Duo's hinge and turns the device, one message each, on one connection kept open,
@@ -350,22 +352,10 @@ public enum FBSimulatorRotationNative {
           capability.hinge == .supported, capability.integratedDigitizerIDs == [1, 3] else {
       throw FBSimulatorContextError.unavailable("Rotation mapping is not verified for this device profile")
     }
-    let outer = readback.observation.screenID == 1
-    let positions = outer ? [0, 90, 270] : [0, 90, 180, 270]
-    guard let index = positions.firstIndex(of: readback.observation.rotation) else {
+    guard let turn = FBSimulatorDuoOrientation.quarterTurn(direction, fromRotation: readback.observation.rotation,
+                                                           outerScreen: readback.observation.screenID == 1) else {
       throw FBSimulatorContextError.unavailable("Current panel rotation is not supported")
     }
-    let step = direction == .right ? 1 : positions.count - 1
-    let rotation = positions[(index + step) % positions.count]
-    // Vendor values describe physical device orientation. Inner UI has a 90-degree offset.
-    let physical = (rotation + (outer ? 0 : 270)) % 360
-    let vendor: String
-    switch physical {
-    case 0: vendor = "portrait"
-    case 90: vendor = "landscape-right"
-    case 180: vendor = "pud"
-    default: vendor = "landscape-left"
-    }
-    return (rotation, vendor)
+    return (turn.rotation, turn.orientation.rawValue)
   }
 }

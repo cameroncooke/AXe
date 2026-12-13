@@ -25,7 +25,7 @@ How AXe drives a connected iPhone or iPad, what it supports and where it stops. 
 | Screenshots, screenshot streams and recordings | `com.apple.coredevice.screencaptureservice` |
 | Display size and orientation | `com.apple.coredevice.deviceinfo` (`displayinfo`) |
 | Touch, keyboard and buttons | `com.apple.coredevice.hid.indigo` |
-| `rotate` | `com.apple.coredevice.devicecontrol` |
+| `rotate` | `com.apple.coredevice.devicecontrol`; on an iPhone Duo `com.apple.coredevice.hid.universalhidservice` and `com.apple.coredevice.hid.indigo` |
 | Accessibility trees, point lookups, semantic press, slider values | `com.apple.accessibility.axAuditDaemon.remoteAXService` (DTX) |
 | Native H.264 (`stream-video --format h264`, `record-video`) | `com.apple.coredevice.displayservice` |
 | `settings` | `xcrun devicectl` |

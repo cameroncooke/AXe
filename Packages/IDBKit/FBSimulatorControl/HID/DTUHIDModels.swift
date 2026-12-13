@@ -7,6 +7,7 @@
 
 import CoreGraphics
 import Foundation
+import IOKit
 import XPC
 
 /// An XPC value as a tree, which a device's RemoteXPC connection and a simulator's plain XPC
@@ -122,6 +123,39 @@ public enum CoreDeviceHIDMessage {
     message("IndigoButtonEvent", feature: "button",
             ["usagePage": .uint64(page), "usageCode": .uint64(usage), "state": .uint64(down ? 1 : 2)])
   }
+
+  /// Holds an iPhone Duo in an orientation. iOS turns a Duo's screens from its pose, which
+  /// `locationd` works out from an orientation, a hinge angle and a standby state. This message
+  /// and `duoStandbyOff` are what Xcode's Device Hub sends (captured from it on a simulator,
+  /// iOS 27.3, 13 December 2026); it sends the hinge angle the same way, from
+  /// `hinge-slider-control` as a `range`.
+  public static func duoOrientation(_ orientation: FBSimulatorDuoOrientation) -> [String: RemoteXPCValue]? {
+    vendorDefined(source: "orientation-picker-control", type: "enum", value: orientation.rawValue as NSString)
+  }
+
+  /// A vendor-defined HID event with the page and usage `locationd` reads a Duo's pose from.
+  /// Its data is an IOKit-serialized dictionary naming the control and its value.
+  static func vendorDefined(source: String, type: String, value: NSObject) -> [String: RemoteXPCValue]? {
+    let control: [String: NSObject] = ["provider": "com.apple.Virtualization.VirtualMachines" as NSString,
+      "source": source as NSString, "type": type as NSString, "value": value]
+    guard let data = IOCFSerialize(control as CFDictionary, 1) else { return nil }
+    return message("IndigoVendorDefinedEvent", feature: "vendordefined", [
+      "usagePage": .uint64(duoPoseUsage.page), "usage": .uint64(duoPoseUsage.usage), "version": .uint64(0),
+      "data": .data(data as Data)])
+  }
+
+  private static let duoPoseUsage: (page: UInt64, usage: UInt64) = (0xFF61, 0x5B)
+
+  /// Tells a Duo it is not in standby, the third thing its pose needs. A device has no value for
+  /// it until it is told, and without one `locationd` works out no pose, so no orientation turns
+  /// the screen ("Unable to compute new magic pose event. Missing inputs"). This goes to the
+  /// universal HID service, not the Indigo one: a six-byte report for HID service 0x500
+  /// (`avpCustom`) of report ID 0x81, the usage page, the usage and a button state of up, which
+  /// `dtuhidd` turns into a keyboard event that `locationd` reads as "standby off".
+  public static let duoStandbyOff: [String: RemoteXPCValue] = [
+    "featureIdentifier": .string("com.apple.coredevice.feature.remote.universalhidservice"),
+    "payload": .dictionary(["send": .dictionary([
+      "_0": .data(Data([0x81, 0x61, 0xFF, 0x5B, 0x00, 0x00])), "_1": .uint64(0x500)])])]
 
   private static func message(_ type: String, feature: String, _ payload: [String: RemoteXPCValue]) -> [String: RemoteXPCValue] {
     ["messageType": .string(type), "featureIdentifier": .string("com.apple.coredevice.feature.remote.hid.\(feature)"),

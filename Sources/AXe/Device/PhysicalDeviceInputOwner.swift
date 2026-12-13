@@ -277,11 +277,71 @@ actor PhysicalDeviceInputOwner {
         settled = nil
         // Fail before rotating if the display cannot be read.
         var previous = try await readDisplay(timeout: remaining())
+        let turned: (PhysicalDeviceDisplay) -> Bool
+        let unconfirmed: CLIOutputFailure
+        if previous.turnsFromPose {
+            let turn = try await turnPose(direction, from: previous)
+            turned = { (try? $0.interfaceDegrees) == turn }
+            unconfirmed = CLIOutputFailure(code: "rotationUnconfirmed",
+                message: "AXe turned the device's pose, but its screen did not follow. The app in front may not "
+                    + "support that orientation, or orientation lock is on.")
+        } else {
+            let reported = try await requestOrientation(direction, showing: previous, timeout: remaining())
+            turned = { $0.matches(deviceOrientation: reported) }
+            unconfirmed = CLIOutputFailure(code: "rotationUnconfirmed",
+                message: "The device reported \(reported), but its display did not reach that orientation. The app or "
+                    + "device may not support it, or the display state lagged. Rotate again.")
+        }
+        // Confirmed turns matched within about a second. An iPhone asked to turn upside down, or an iPad whose
+        // display state lagged, never changed afterwards, so stop once the display has stood still this long.
+        let settle: Duration = .milliseconds(2_500)
+        var lastChange = clock.now
+        while true {
+            let now = clock.now
+            guard now.duration(to: deadline) > .milliseconds(150), now - lastChange < settle else { throw unconfirmed }
+            let after: PhysicalDeviceDisplay
+            do {
+                after = try await readDisplay(timeout: remaining())
+            } catch DeviceServiceError.timeout {
+                throw unconfirmed
+            }
+            if turned(after), (try? after.requireResolvedOrientation()) != nil { return }
+            if after != previous {
+                previous = after
+                lastChange = clock.now
+            }
+            try await Self.wait(min(0.1, try remaining()))
+        }
+    }
+
+    /// Turns an iPhone Duo by the pose its screens follow, as Xcode's Device Hub does. The orientation
+    /// request every other device takes changes a Duo's device orientation and leaves its screens as
+    /// they were: iOS turns them from the pose `locationd` works out, and on a phone that has not been
+    /// told its standby state there is no pose to work out. So this sends the standby state, then the
+    /// orientation to hold, and returns the rotation the screen should then show. The hinge angle, the
+    /// pose's third input, is the phone's own.
+    private func turnPose(_ direction: PhysicalRotationDirection, from display: PhysicalDeviceDisplay) async throws -> Int {
+        guard let turn = FBSimulatorDuoOrientation.quarterTurn(direction == .left ? .left : .right,
+                  fromRotation: try display.interfaceDegrees, outerScreen: !display.isSecondaryBuiltIn),
+              let orientation = CoreDeviceHIDMessage.duoOrientation(turn.orientation) else {
+            throw CLIOutputFailure(code: "rotationUnconfirmed",
+                message: "The device's screen reports an orientation AXe does not turn it from. Read the screen again.")
+        }
+        try await PhysicalDeviceTrace.measure("rotate.pose") {
+            try await directory.sendDuoPose(standbyOff: CoreDeviceHIDMessage.duoStandbyOff, orientation: orientation)
+        }
+        PhysicalDeviceTrace.note("rotate.pose", "held \(turn.orientation.rawValue), screen to show \(turn.rotation)")
+        return turn.rotation
+    }
+
+    /// Asks the device to turn its orientation a quarter turn, and returns the orientation it then reports.
+    private func requestOrientation(_ direction: PhysicalRotationDirection, showing previous: PhysicalDeviceDisplay,
+                                    timeout: TimeInterval) async throws -> String {
         let reply = try await directory.request(service: Self.controlService, body: [
             "featureIdentifier": .string("com.apple.coredevice.feature.remote.devicecontrol.orientation"),
             "messageType": .string("OrientationRequest"),
             "payload": .dictionary(["rotate": .dictionary(["_0": .string(direction.rawValue)])]),
-        ], timeout: remaining())
+        ], timeout: timeout)
         let payload = reply["payload"]?.dictionaryValue ?? reply
         guard let reported = payload["currentDeviceOrientation"]?.stringValue,
               let locked = payload["currentDeviceOrientationLocked"],
@@ -297,37 +357,15 @@ actor PhysicalDeviceInputOwner {
                     + "the orientation lock and rotate again.")
         }
         // A quarter turn always changes the orientation, so a reply naming the one the display showed
-        // before the request means the display stayed where it was: the device's orientation and its
-        // display were out of step. Measured on an iPhone Duo propped up in landscape, whose display
-        // never followed a turn.
+        // before the request means the display stayed where it was. An iPad's display report can lag a
+        // turn behind its interface, and then names the next orientation before the turn: that report
+        // disagrees with the device's own orientation, and says nothing here.
         guard !previous.matches(deviceOrientation: reported) else {
             throw CLIOutputFailure(code: "rotationUnconfirmed",
                 message: "The device reported \(reported), which its display already showed, so the screen did "
-                    + "not turn. A device that is held or propped up can keep the orientation it is held in.")
+                    + "not turn.")
         }
-        let unconfirmed = CLIOutputFailure(code: "rotationUnconfirmed",
-            message: "The device reported \(reported), but its display did not reach that orientation. The app or "
-                + "device may not support it, or the display state lagged. Rotate again.")
-        // Confirmed turns matched within about a second. An iPhone asked to turn upside down, or an iPad whose
-        // display state lagged, never changed afterwards, so stop once the display has stood still this long.
-        let settle: Duration = .milliseconds(2_500)
-        var lastChange = clock.now
-        while true {
-            let now = clock.now
-            guard now.duration(to: deadline) > .milliseconds(150), now - lastChange < settle else { throw unconfirmed }
-            let after: PhysicalDeviceDisplay
-            do {
-                after = try await readDisplay(timeout: remaining())
-            } catch DeviceServiceError.timeout {
-                throw unconfirmed
-            }
-            if after.matches(deviceOrientation: reported), (try? after.requireResolvedOrientation()) != nil { return }
-            if after != previous {
-                previous = after
-                lastChange = clock.now
-            }
-            try await Self.wait(min(0.1, try remaining()))
-        }
+        return reported
     }
 
     func close() async throws {
