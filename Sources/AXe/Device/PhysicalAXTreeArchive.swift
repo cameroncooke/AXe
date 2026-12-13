@@ -60,6 +60,12 @@ struct PhysicalAXTreeArchive: Sendable {
         return "\(kind), \(entries.count) records, \(root), \(shape)"
     }
 
+    /// The application a push names when its tree has no shape to compare: one the device presents as
+    /// frontmost but that gives no tree, as Siri AI did on an iPhone Duo (iOS 27.3, 13 December 2026).
+    var unreadableRootPID: Int32? {
+        pairIdentity == nil ? rootIdentity?.pid : nil
+    }
+
     static func decode(_ data: Data) throws -> Self {
         guard data.count <= maximumBytes else { throw PhysicalAXTreeArchiveError.exceedsLimit }
         guard data.starts(with: "bplist00".utf8) else { throw PhysicalAXTreeArchiveError.invalidArchive }

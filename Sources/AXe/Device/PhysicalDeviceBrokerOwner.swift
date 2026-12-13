@@ -300,9 +300,41 @@ actor PhysicalDeviceBrokerOwner {
             : try await session.readArchive(timeout: budget.remaining())
     }
 
+    /// A read, and when it fails because the device keeps naming a process with no tree as frontmost,
+    /// the name of that process. Siri AI in that state is ended and the read tried once more: an
+    /// iPhone Duo (iOS 27.3, 13 December 2026) named it for every read, with nothing of it on screen.
     private func readTree(on input: PhysicalDeviceInputOwner, budget: ReadBudget,
                           additionalKeys: Set<FBAXKeys> = [],
                           whole: PhysicalAccessibility.Bound? = nil) async throws -> PhysicalAccessibilitySnapshot {
+        do {
+            return try await readTreeOnce(on: input, budget: budget, additionalKeys: additionalKeys, whole: whole)
+        } catch let failure as CLIOutputFailure where failure.code == "treeUnavailable" {
+            guard let pid = DeviceAccessibilitySession.unreadableRoot.withLock({ $0 }), let device,
+                  let name = await CoreDeviceInventory.processName(pid: pid, on: device) else { throw failure }
+            PhysicalDeviceTrace.note("tree.unreadable", seconds: nil, "\(name), process \(pid)")
+            guard name == Self.restartableFrontmost else {
+                throw CLIOutputFailure(code: "treeUnavailable",
+                    message: "The device names \(name) (process \(pid)) as its frontmost app, and that gives no "
+                        + "accessibility tree AXe can read. Close it or restart the device, then try again.")
+            }
+            await CoreDeviceInventory.terminate(pid: pid, on: device)
+            await closeAccessibility()
+            do {
+                return try await readTreeOnce(on: input, budget: ReadBudget(timeout: 8), additionalKeys: additionalKeys, whole: whole)
+            } catch let second as CLIOutputFailure where second.code == "treeUnavailable" {
+                throw CLIOutputFailure(code: "treeUnavailable",
+                    message: "The device named \(name) as its frontmost app with no accessibility tree. AXe ended that "
+                        + "process and the read still failed. Restart the device, then try again.")
+            }
+        }
+    }
+
+    /// The system process AXe ends when the device presents it as frontmost with no tree.
+    private static let restartableFrontmost = "Siri AI"
+
+    private func readTreeOnce(on input: PhysicalDeviceInputOwner, budget: ReadBudget,
+                              additionalKeys: Set<FBAXKeys> = [],
+                              whole: PhysicalAccessibility.Bound? = nil) async throws -> PhysicalAccessibilitySnapshot {
         let before = try await input.display(timeout: budget.remaining())
         let (session, connected) = try await accessibilitySession(on: input, budget: budget)
         let tree = try await PhysicalDeviceTrace.measure("tree.archive") {

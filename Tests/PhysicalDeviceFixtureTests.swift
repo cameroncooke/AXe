@@ -952,3 +952,21 @@ extension FBSimulatorHIDEvent {
     /// For tests: a key event's code.
     var keyCodes: [UInt32] { [self].keyCodes }
 }
+
+@Suite("A device's process names")
+struct DeviceProcessNameTests {
+    private let list = Data(#"{"result":{"deviceIdentifier":"X","runningProcesses":[{"executable":"file:///Applications/Siri%20AI.app/Siri%20AI","processIdentifier":223},{"processIdentifier":9},{"executable":"file:///usr/libexec/nesessionmanager","processIdentifier":2450}]}}"#.utf8)
+
+    @Test("The name is the executable's last path component, unescaped")
+    func nameOfAProcess() {
+        #expect(CoreDeviceInventory.processName(pid: 223, fromProcessesJSON: list) == "Siri AI")
+        #expect(CoreDeviceInventory.processName(pid: 2450, fromProcessesJSON: list) == "nesessionmanager")
+    }
+
+    @Test("A process that is not listed, or has no executable, has no name")
+    func noName() {
+        #expect(CoreDeviceInventory.processName(pid: 1, fromProcessesJSON: list) == nil)
+        #expect(CoreDeviceInventory.processName(pid: 9, fromProcessesJSON: list) == nil)
+        #expect(CoreDeviceInventory.processName(pid: 223, fromProcessesJSON: Data("{}".utf8)) == nil)
+    }
+}

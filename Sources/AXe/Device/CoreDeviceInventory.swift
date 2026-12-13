@@ -79,6 +79,30 @@ enum CoreDeviceInventory {
         process.waitUntilExit()
     }
 
+    /// The name of a process on the device, from devicectl's list of them: "Siri AI" for
+    /// `/Applications/Siri AI.app/Siri AI`. Nil when the list cannot be read or does not hold it.
+    static func processName(pid: Int32, on device: CoreDevice) async -> String? {
+        guard let json = try? await run(["device", "info", "processes", "--device", device.identifier]).json else { return nil }
+        return processName(pid: pid, fromProcessesJSON: json.contents)
+    }
+
+    static func processName(pid: Int32, fromProcessesJSON data: Data) -> String? {
+        struct Reply: Decodable {
+            struct Result: Decodable { let runningProcesses: [Entry] }
+            struct Entry: Decodable { let executable: String?; let processIdentifier: Int32 }
+            let result: Result
+        }
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: data),
+              let executable = reply.result.runningProcesses.first(where: { $0.processIdentifier == pid })?.executable,
+              let name = URL(string: executable)?.lastPathComponent, !name.isEmpty else { return nil }
+        return name
+    }
+
+    /// Asks the device to end one process. iOS starts a system process such as Siri AI again by itself.
+    static func terminate(pid: Int32, on device: CoreDevice) async {
+        _ = try? await run(["device", "process", "terminate", "--device", device.identifier, "--pid", String(pid)])
+    }
+
     private static func query<Result: Decodable>(_ arguments: [String]) async throws -> Response<Result> {
         let operation = arguments.prefix(3).joined(separator: " ")
         guard let data = try await run(arguments).json else {

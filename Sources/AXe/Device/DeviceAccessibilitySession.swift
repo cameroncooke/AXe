@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct DeviceAccessibilitySnapshot: Sendable {
     let sequence: UInt64
@@ -305,6 +306,7 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
                     switch try admission.admit(bytes) {
                     case .complete(let archive):
                         PhysicalDeviceTrace.note("ax.pair", seconds: nil, "complete, \(archive.entries.count) records")
+                        Self.unreadableRoot.withLock { $0 = nil }
                         publish(archive, generation: generation.id)
                         firstTree = false
                     case .waiting:
@@ -319,6 +321,9 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
                         // tree is withdrawn and the next read subscribes afresh.
                         PhysicalDeviceTrace.note("ax.pair", seconds: nil, (firstTree ? "mismatched, subscribing again" : "mismatched after the tree")
                             + ": \(bytes.count) bytes, \((try? PhysicalAXTreeArchive.decode(bytes))?.traceSummary ?? "unreadable")")
+                        if firstTree, let pid = (try? PhysicalAXTreeArchive.decode(bytes))?.unreadableRootPID {
+                            Self.unreadableRoot.withLock { $0 = pid }
+                        }
                         if firstTree, onWire == nil {
                             Thread.sleep(forTimeInterval: Self.resubscribePause)
                             return
@@ -447,6 +452,10 @@ final class DeviceAccessibilitySession: @unchecked Sendable {
     private static var busy: CLIOutputFailure {
         CLIOutputFailure(code: "busy", message: "Another operation owns the device accessibility connection.")
     }
+
+    /// The process the device last named as frontmost with a tree that could not be read, until a
+    /// whole tree arrives. A failed read asks for it, to say which process is in the way.
+    static let unreadableRoot = OSAllocatedUnfairLock<Int32?>(initialState: nil)
 
     private static var treeUnavailable: CLIOutputFailure {
         CLIOutputFailure(code: "treeUnavailable", message: "The device did not send a complete accessibility tree. Dismiss any system or web alert and try again.")
