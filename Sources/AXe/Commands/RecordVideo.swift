@@ -192,11 +192,7 @@ struct RecordVideo: AsyncParsableCommand {
         scale: Double,
         cancellationFlag: CancellationFlag
     ) async throws -> (width: Int, height: Int, frames: Int64) {
-        let initialFrameData = try await VideoFrameUtilities.captureScreenshotData(from: simulator)
-        guard let initialImage = VideoFrameUtilities.makeCGImage(from: initialFrameData) else {
-            throw CLIError(errorDescription: "Failed to decode simulator screenshot", code: .captureFailed)
-        }
-
+        let initialImage = try await VideoFrameUtilities.captureScreenshotImage(from: simulator)
         let dimensions = VideoFrameUtilities.computeDimensions(for: initialImage, scale: scale)
         let recorder = try H264StreamRecorder(
             outputURL: outputURL,
@@ -227,11 +223,7 @@ struct RecordVideo: AsyncParsableCommand {
             let frameStart = Date()
 
             do {
-                let frameData = try await VideoFrameUtilities.captureScreenshotData(from: simulator)
-                guard let cgImage = VideoFrameUtilities.makeCGImage(from: frameData) else {
-                    FileHandle.standardError.write(Data("Unable to decode screenshot frame\n".utf8))
-                    continue
-                }
+                let cgImage = try await VideoFrameUtilities.captureScreenshotImage(from: simulator)
 
                 let now = Date()
                 var presentationTime = CMTime(seconds: now.timeIntervalSince(writerStartTime), preferredTimescale: 600)

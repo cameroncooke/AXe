@@ -93,12 +93,23 @@ struct VideoFrameUtilities {
         return (image.width, image.height)
     }
 
+    @MainActor
+    static func captureScreenshotData(from simulator: FBSimulator) async throws -> Data {
+        try await captureScreenshot(from: simulator) { try await simulator.takeScreenshot(format: .png) }
+    }
+
+    @MainActor
+    static func captureScreenshotImage(from simulator: FBSimulator) async throws -> CGImage {
+        try await captureScreenshot(from: simulator) { try await simulator.takeScreenshotImage() }
+    }
+
     /// A device type with no built-in touch display (Apple TV) has no main screen surface; a failed
     /// capture reports that instead of the framebuffer error. A capture that works never checks.
     @MainActor
-    static func captureScreenshotData(from simulator: FBSimulator) async throws -> Data {
+    private static func captureScreenshot<Frame>(from simulator: FBSimulator,
+        capture: @MainActor () async throws -> Frame) async throws -> Frame {
         do {
-            return try await simulator.takeScreenshot(format: .png)
+            return try await capture()
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -183,6 +194,12 @@ struct VideoFrameUtilities {
     }
 
     #if os(macOS)
+    static func encodeJPEG(_ image: CGImage, scale: Double, quality: Int) throws -> Data {
+        let width = scale < 1 ? max(1, Int(Double(image.width) * scale)) : image.width
+        let height = scale < 1 ? max(1, Int(Double(image.height) * scale)) : image.height
+        return try encodeJPEG(image, width: width, height: height, quality: quality)
+    }
+
     private static func encodeJPEG(
         _ image: CGImage,
         width: Int,

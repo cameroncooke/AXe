@@ -37,6 +37,7 @@ extension AgentModeSnapshot {
                 }
             }
             let duplicateEntries = entries.filter { $0.value.count > 1 }
+            var buttonLeaves: FBSimulatorAXButtonLeafSelection.Index?
             for (key, entry) in duplicateEntries {
                 guard key.type == nil || key.type == "Button" else { continue }
                 let selector: FBSimulatorAXSelector
@@ -45,7 +46,8 @@ extension AgentModeSnapshot {
                 } else if key.kind == SelectedAXRequest.SelectorKind.label.rawValue {
                     selector = key.type == nil ? .label(key.value) : .labelWithType(key.value, elementType: "Button")
                 } else { continue }
-                guard let leaf = FBSimulatorAXButtonLeafSelection.resolve(in: roots, selector: selector),
+                if buttonLeaves == nil { buttonLeaves = .init(roots: roots) }
+                guard let leaf = buttonLeaves?.resolve(selector),
                       leaf.matchingIndices.count == entry.count else { continue }
                 entries[key] = Entry(count: 1, index: leaf.index, buttonLeaf: true)
                 buttonChainAncestors.formUnion(leaf.matchingIndices.dropLast())
