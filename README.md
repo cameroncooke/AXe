@@ -12,6 +12,8 @@ brew install cameroncooke/axe/axe
 axe --help
 ```
 
+For `axe remote` from the menu bar, there is also [AXe Remote](#axe-remote-for-the-mac), a Mac app with `axe` inside.
+
 ### AI skill
 
 `axe init` installs the skill bundled with your AXe binary for the AI clients it detects (`--client claude|agents`, `--dest <dir>`, `--force`, `--uninstall`, `--print`). To keep the skill updated as releases ship, install it from this repository's marketplace instead, and keep the CLI on the latest release:
@@ -259,7 +261,15 @@ axe remote mirror --udid "$UDID" --demo --demo-app com.example.MyApp
 
 `--demo` runs a public demo host: any viewer may connect without pairing, one at a time, for three minutes when someone else is waiting. It keeps the viewer inside one app: the hardware buttons are off, touches that start at the top or bottom edge of the screen are dropped, and the bitrate is capped. `--demo-app` names that app, and `--demo` is refused without it. It is started afresh for each visitor, and while one is connected the host checks four times a second which app is in front: if it is another, the visitor's touches are dropped and the app is brought back. The app is started with the arguments `--launch-arg demo=1`, so that it can hide whatever leads out of it; a text field does, because its menu offers Search Web and Share. If the app cannot be started, the host reports an `error` event and stops. A demo host has its own key, so it never opens this Mac's paired host.
 
-`axe remote` needs an Apple silicon Mac with macOS 14.5 or later and works on simulators only; the rest of AXe is unchanged. The host key and the list of paired viewers are in `~/Library/Application Support/AXe/mirror/` (`host.key`, `viewers.json`), readable by you only. The commands were `axe mirror …` before AXe 2.2 (`axe mirror viewers` for `axe remote devices`), and still run under that name. The app's source is in [AXeMirror/](AXeMirror/README.md).
+`axe remote` needs an Apple silicon Mac with macOS 14.5 or later. The Mirror host shares simulators and builds. Access to an [Xcode-paired physical device](#developer-vpn-for-a-remote-device) uses a separate, optional service. The host key and the list of paired viewers are in `~/Library/Application Support/AXe/mirror/` (`host.key`, `viewers.json`), readable by you only. The commands were `axe mirror …` before AXe 2.2 (`axe mirror viewers` for `axe remote devices`), and still run under that name. The app's source is in [AXeMirror/](AXeMirror/README.md).
+
+To run the default host in the background, use `axe remote service start server`. `axe remote status` shows it (`--json` for a script, `--watch` to follow it as it changes) and `axe remote service stop server` stops it. A host that reads `external` was started in a terminal, and is stopped there.
+
+### AXe Remote for the Mac
+
+AXe Remote is a menu bar app for the same two services: a switch each for AXe Server (this host) and the Wireless Bridge, what each is doing, who is connected, and pairing with a QR code. It starts them again if they stop, picks them up if they are already running, and can open with your Mac. Download [AXe-Remote.dmg](https://github.com/cameroncooke/AXe/releases/latest/download/AXe-Remote.dmg), drag it to Applications and open it.
+
+The app has its own copy of `axe` inside, the one it was released with, so it needs nothing else installed, and it updates itself along with that copy. Every AXe release ships both: use the app, the command line, or the two together, since they run the same services and see the same paired devices. Settings > Advanced can point the app at another `axe`, and can put the one inside on your `PATH`. It needs an Apple silicon Mac with macOS 14 or later. The source is in [AXeRemote/](AXeRemote/README.md).
 
 ## Displays, hinge and rotation
 
@@ -402,6 +412,43 @@ If `doctor` reports "The CoreDevice service directory port was not found", AXe c
 Agent mode (`--agent`) is the same on a device as on a simulator: a capture, refs, checked input and the settled screen in every reply. What differs is in [docs/device-support.md](docs/device-support.md#agent-mode); the three an agent meets first: A device's accessibility tree is the list of an app's accessibility elements, without the views that hold them, so a capture has one scroll area per app, around its elements, and `gesture <preset> --inside-id` takes an element or an app's label, not a scroll view's ID. A ref names an element by its type, ID and label, because the device numbers its elements afresh in every read. And each read takes 1.3 to 2.1 seconds, so a capture takes about 3.5 seconds and an action 5 to 7. `slider`, plain or with `--agent`, drags the knob with one held finger and reads the slider's value back after each move.
 
 A device on Wi-Fi needs nothing else open: AXe keeps CoreDevice's tunnel to it up while it works. Without that the tunnel closes about ten seconds after the last `devicectl` call and commands time out, which Xcode's Device Hub used to hide by holding it open. Physical `record-video` prints the output path; JSON is `{path, pixelWidth, pixelHeight, frames}`, and `--verbose` prints the full receipt. It saves the device's own H.264 stream, about 56 frames a second, without encoding it again. The movie has the size the device chooses (2016 × 1408 for an iPhone Duo's inner screen, where a screenshot is 2853 × 2007), and like native `stream-video` it cannot run beside Device Hub's screen view. After Ctrl+C the file is complete at once and the command returns when the device has ended its stream, up to 20 seconds later. With `--fps`, `--quality` or `--scale` it builds the movie from screenshots instead, at full size and about 2 frames a second. A failed batch step keeps the step's own code. Device-specific codes include `deviceLocked`, `rotationLocked`, `rotationUnconfirmed`, `displayOrientationMismatch` and `deviceStreamReplaced`. Read the [physical device reference](agent-plugin/skills/axe/references/physical-device-reference.md) for input rules and video, and [docs/device-support.md](docs/device-support.md) for the design and limitations.
+
+### Developer VPN for a remote device
+
+This source prototype lets a Mac reach an Xcode-paired iPhone or iPad on another network. The iOS packet tunnel runs in the background. Regular Mirror sessions and build installs work without the VPN.
+
+Use an Apple silicon Mac with macOS 14.5 or later, Xcode, XcodeGen, Python 3 and Go 1.27.4 or later. From the repository root, with the IDBKit frameworks already built, install the VPN runtime beside the local CLI.
+
+```bash
+swift build --product axe
+AXeVPNAgent/build-host.sh
+AXeVPNAgent/install-runtime.sh .build/debug/axe
+export PATH="$PWD/.build/debug:$PATH"
+```
+
+1. Pair the physical device with Xcode on this Mac. Enable Developer Mode. Install the [VPN-enabled Mirror build](AXeMirror/DEVELOPER-VPN.md). AXe Mirror Dev installs alongside the regular app.
+2. Run `axe remote pair` and scan the code in Mirror. Use `axe remote devices --json` to find the viewer's `id`. If `vpnDeviceID` is absent, pair again with the VPN build. Pairing leaves the VPN off.
+3. Unlock the device on the Mac's Wi-Fi. With one paired iPhone that Xcode knows, the options below can be left out: AXe works out which device and network to use. Otherwise set `DEVICE_UDID` to the hardware UDID from Xcode and `VIEWER` to the viewer's name or ID. Replace `en0` with the Mac's trusted LAN interface from `networksetup -listallhardwareports`. The bridge advertises the saved Bonjour record on that network.
+
+   ```bash
+   axe remote capture --udid "$DEVICE_UDID"
+   axe remote service setup bridge          # what the bridge needs, and what is missing
+   axe remote service start bridge --viewer "$VIEWER" --udid "$DEVICE_UDID" --lan en0
+   axe remote status --json
+   ```
+
+4. On the paired Mac card in AXe Mirror Dev, select **Developer VPN**, then **Connect VPN**. The separate **Mirror** row opens simulators and builds. Approve the iOS prompt only for a trusted development Mac. This can disconnect another VPN and use mobile data. The Mac's Mirror host can stay off.
+5. Disconnect USB and move the device off the Mac's LAN. Keep the VPN on. Join another Wi-Fi network or another phone's hotspot to establish the Xcode tunnel. If you have only one Wi-Fi network, switch to mobile data and check `axe remote status --json` until `bridge.detail` asks you to rejoin Wi-Fi. Rejoin the original network then. Xcode can still select the direct route.
+6. Wait for `bridge.state` to reach `ready` before leaving Wi-Fi for mobile use. A state of `connected` alone does not confirm Xcode access. Check the live device before and after the switch. If the Xcode tunnel drops, you may need Wi-Fi again.
+
+```bash
+xcrun devicectl device info lockState --device "$DEVICE_UDID"
+axe doctor --udid "$DEVICE_UDID"
+```
+
+To finish, use `axe remote service stop bridge` on the Mac and **Disconnect VPN** in Mirror. To revoke the viewer's Mirror and managed VPN access, use `axe remote unpair "$VIEWER"`. Xcode pairing remains separate.
+
+The [AXe Mirror Dev handoff](AXeMirror/DEVELOPER-VPN.md#changeover-to-axe-mirror-dev) verified single-code pairing, CLI startup, live Xcode reads and AXe device checks on an iPhone Duo over mobile data. The [standalone VPN Agent](AXeVPNAgent/README.md) also demonstrated app installation, console output and LLDB. The Duo refused a [fresh Xcode connection over mobile data alone](experiments/remote-device/CELLULAR.md). See the [bridge notes](experiments/remote-device/README.md) for network limits.
 
 ## Simulator shutdown and clipboard
 

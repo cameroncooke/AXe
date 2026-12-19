@@ -5,6 +5,36 @@ All notable changes to the AXe iOS testing framework will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### AXe Remote: `axe remote` in your Mac's menu bar
+
+AXe Remote is a new Mac app that runs AXe's remote services for you, so the simulators and builds on your Mac are there when you pick up your iPhone or iPad, without a terminal left open. Download [AXe-Remote.dmg](https://github.com/cameroncooke/AXe/releases/latest/download/AXe-Remote.dmg), drag it to Applications and open it.
+
+- A switch for each service, with what it is doing now: who is connected, which simulator they are on, and what happened lately.
+- It looks after them. A service that stops is started again, one you started in Terminal is picked up and shown, and it can open when you log in.
+- Pair an iPhone or iPad from the menu, with a QR code.
+- A short welcome explains what each service does before anything is switched on.
+- It has its own copy of `axe` inside and updates itself. Every AXe release now ships both the app and the command line, at the same version: use either, or both together.
+
+It needs an Apple silicon Mac with macOS 14 or later. See [AXe Remote for the Mac](README.md#axe-remote-for-the-mac).
+
+### Run the host in the background
+
+`axe remote` no longer needs a terminal of its own.
+
+```bash
+axe remote service start server   # share simulators and builds, in the background
+axe remote status                 # what is running, and who is connected
+axe remote service stop server
+```
+
+`axe remote status --json` gives a script the same, and `--watch` follows it as it changes. `axe remote pair --json` and `axe remote devices --json` now say enough for another tool to pair and list devices, which is how the app does it.
+
+### Experimental: keep Xcode connected to an iPhone that has left your network
+
+The Wireless Bridge lets Xcode build, run and debug on an iPhone that is no longer on your Mac's Wi-Fi. It is an early prototype: it needs a build of AXe Mirror with Developer VPN, which is not in the App Store yet, and a runtime that is built from source. `axe remote service setup bridge` says what is missing, `axe remote service start bridge` starts it, and AXe Remote has a switch for it, marked Beta. See [Developer VPN for a remote device](README.md#developer-vpn-for-a-remote-device).
+
 ## [v2.3.0] - 2026-12-13
 
 ### Agent mode on a real iPhone or iPad

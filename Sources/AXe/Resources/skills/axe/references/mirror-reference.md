@@ -1,6 +1,31 @@
-# Mirror a simulator to an iPhone or iPad
+# AXe Mirror and the developer VPN
 
-`axe remote` serves this Mac's simulators and builds to the AXe Mirror app on iPhone and iPad, where a person sees a simulator's screen live, touches it, and installs builds. Before AXe 2.2 these commands were `axe mirror …`, which still runs. Use it when the user wants to see or touch a simulator from a phone or tablet, or to pair a device. It is not a way for you to read or drive the app: keep using agent mode for that. Needs an Apple silicon Mac with macOS 14.5 or later; simulators only. No `--agent`.
+`axe remote` serves this Mac's simulators and builds to AXe Mirror on iPhone and iPad. The optional developer VPN lets the Mac reach one Xcode-paired physical device on another network. These services run independently. Use agent mode for UI actions once the target is available. The remote commands need an Apple silicon Mac with macOS 14.5 or later and take no `--agent` flag. The older `axe mirror` spelling still runs the original Mirror commands.
+
+## Background hosts
+
+Check `axe remote status --json` first. It returns `server` (the host that shares simulators and builds) and `bridge` (the developer VPN), each with a `state` (`stopped`, `starting`, `running`, `ready`, `connected`, `waiting`, `offline`, `failed` or `external`) and, when there is something to say, `detail`, `pid`, `devices` (who is connected) and `activity` (what happened lately). `--watch` prints a new line each time it changes. To share simulators and builds in the background, use `axe remote service start server`. Use `axe remote service stop server` to end that host. An `external` host belongs to another session. Leave it running unless the user asks to stop it where it was started. Use the foreground host below for per-viewer events or a specific simulator.
+
+The user may run these services from AXe Remote, the menu bar app, which uses the same commands: a service it started shows here like any other, and it starts one again if it stops, so ask before stopping a service you did not start.
+
+## Reach an Xcode-paired device remotely
+
+Use this experimental path only for a device the user wants to connect remotely. The Mac needs the AXeVPN runtime beside `axe`. The device needs Developer Mode, prior Xcode pairing with this Mac and the optional VPN-enabled Mirror build. Ordinary Mirror and Ad Hoc build delivery do not need a VPN.
+
+1. Pair the viewer as below. Read `axe remote devices --json`. If the viewer has no `vpnDeviceID`, pair again with the VPN build. Use the viewer's `id` or name for `VIEWER` and the same device's hardware UDID from Xcode for `DEVICE_UDID`. These are different identifiers.
+2. With the device unlocked on the Mac's Wi-Fi, capture its Bonjour record. Choose the Mac's trusted LAN interface from `networksetup -listallhardwareports` for `LAN`. The bridge advertises the record there. With one paired device that Xcode knows, `--viewer`, `--udid` and `--lan` can be left out.
+
+   ```bash
+   axe remote service setup bridge --json   # what is missing, as `problem` with a `code`
+   axe remote capture --udid "$DEVICE_UDID"
+   axe remote service start bridge --viewer "$VIEWER" --udid "$DEVICE_UDID" --lan "$LAN"
+   axe remote status --json
+   ```
+
+3. The owner selects the **Developer VPN** row on the paired Mac card in AXe Mirror Dev, taps **Connect VPN** and approves iOS setup. This may interrupt another VPN and use mobile data. Mirror can then run in the background.
+4. Disconnect USB and leave the Mac's LAN. Start the Xcode connection on another Wi-Fi network or another phone's hotspot. With only one network, the owner can switch to mobile data and rejoin Wi-Fi when `bridge.detail` requests it. Xcode can still select the direct route. Wait for `bridge.state` to be `ready` before moving to mobile data for development. If the tunnel drops, Wi-Fi may be required again.
+5. Verify a live read with `xcrun devicectl device info lockState --device "$DEVICE_UDID"` after each handoff. A `connected` bridge can still be waiting for Xcode. Run `axe doctor --udid "$DEVICE_UDID"` before [physical device actions](physical-device-reference.md). Report each install, debug or test result separately.
+6. Stop the managed host with `axe remote service stop bridge`. The owner can select **Disconnect VPN** on the device. Removing the viewer with `axe remote unpair "$VIEWER"` revokes its managed VPN access and Mirror pairing. Leave Xcode pairing intact.
 
 ## Pair a viewer
 
@@ -54,7 +79,7 @@ axe remote devices --json
 axe remote unpair <NAME_OR_ID>
 ```
 
-- Only paired viewers can connect. `axe remote devices --json` prints `{viewers: [{id, name, paired}]}`.
+- Only paired viewers can connect. `axe remote devices --json` prints `{viewers: [{id, name, paired, vpnDeviceID?}]}`.
 - `unpair` takes a name, an ID or the first six or more characters of an ID, and closes that viewer's open session at once. A second device with a name already paired is listed with a number ("iPhone 2"). A name that matches several viewers is refused; use the ID.
 - `pair --relay-url <URL>`: the QR code carries the relay, a typed code does not; tell the user to scan.
 
