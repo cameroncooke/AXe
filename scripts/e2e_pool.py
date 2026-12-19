@@ -7,8 +7,9 @@ too; they are listed in scripts/playground-suite-counts.json and run by the harn
 
 `scripts/e2e.py --list` prints the pool."""
 import json, os, re, signal, subprocess, threading, time, uuid
+from pathlib import Path
 
-from e2e_harness import (E2E, FUNDAMENTALS, PASTEBOARD, ROOT, Fail, check, element, expect, must, run, spawn, value,
+from e2e_harness import (CACHE, E2E, FUNDAMENTALS, PASTEBOARD, ROOT, Fail, check, element, expect, must, run, spawn, value,
                          walk, CHILDREN, CHILDREN_LOCK, Runner)
 
 SIMULATORS = ('iphone', 'ipad', 'duo', 'older')
@@ -349,6 +350,190 @@ def remote_devices(m):
 @check('remote builds --json lists the builds on offer', 'remote', ('mac',), 'commands')
 def remote_builds(m):
     json.loads(must([m.axe_path, 'remote', 'builds', '--json']))['builds']
+
+
+# MARK: AXe Remote, the Mac app, with the axe under test inside it
+#
+# The app is built once a run and started afresh for each check, with a records folder (AXE_REMOTE_HOME)
+# and preferences of its own, so it never meets the hosts, viewers or settings of whoever runs this.
+# What it does is read two ways: from `axe remote status`, which is what really runs, and from the file
+# the app keeps of what its menu shows.
+
+REMOTE_APP = {}
+SERVICE_UP = ('starting', 'running', 'ready', 'connected', 'offline')
+
+
+def remote_app(m):
+    if 'path' not in REMOTE_APP:
+        out = m.results.out / 'remote-app'
+        must(['/bin/bash', ROOT / 'AXeRemote/build-app.sh', '--payload', os.path.dirname(m.axe_path), '--out', out, '--version', '0.0.1'],
+             900, env=dict(os.environ, AXE_REMOTE_DERIVED_DATA=str(CACHE / 'remote-app')))
+        REMOTE_APP['path'] = out / 'AXe Remote.app'
+    return REMOTE_APP['path']
+
+
+class RemoteApp:
+    """One run of AXe Remote. Leaving the block quits it, stops what it started and removes its preferences."""
+
+    def __init__(self, m, **preferences):
+        self.app = remote_app(m)
+        self.axe = self.app / 'Contents/Resources/axe/axe'
+        self.home = m.results.out / f'remote-home-{uuid.uuid4().hex[:6]}'
+        self.home.mkdir()
+        self.suite = 'axe-remote-e2e-' + uuid.uuid4().hex[:8]
+        self.env = dict(os.environ, AXE_REMOTE_HOME=str(self.home), AXE_REMOTE_DEFAULTS=self.suite,
+                        AXE_REMOTE_STATE_FILE=str(self.home / 'app.json'))
+        self.process = None
+        self.set(**preferences)
+
+    def set(self, **preferences):
+        for key, value in preferences.items():
+            must(['defaults', 'write', self.suite, key, '-bool', 'YES' if value else 'NO'])
+
+    def launch(self, show=None):
+        (self.home / 'app.json').unlink(missing_ok=True)
+        self.process = spawn([self.app / 'Contents/MacOS/AXe Remote'], env=dict(self.env, AXE_REMOTE_SHOW=show) if show else self.env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.wait('the app to read the status', lambda: self.shown().get('summary') not in (None, 'Checking', 'Unavailable'))
+
+    def shown(self):
+        """What the menu says now."""
+        try:
+            return json.loads((self.home / 'app.json').read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def service(self, name='server'):
+        """What `axe remote status` says of a service."""
+        return json.loads(must([self.axe, 'remote', 'status', '--json'], env=self.env))[name]
+
+    def wait(self, what, met, seconds=45):
+        deadline = time.time() + seconds
+        while not met():
+            expect(time.time() < deadline, f'timed out waiting for {what}; the menu shows {json.dumps(self.shown())[:400]}')
+            time.sleep(.25)
+
+    def wait_up(self):
+        self.wait('AXe Server to be running', lambda: self.service()['state'] in SERVICE_UP and self.service().get('pid'))
+        self.wait('the menu to show AXe Server on', lambda: self.shown()['server']['on'] and self.shown()['server']['status'] != 'Starting')
+        return self.service()['pid']
+
+    def quit(self):
+        process, self.process = self.process, None
+        if not process:
+            return
+        try:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(30)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    raise Fail('the app did not quit within 30 s of being asked to')
+        finally:
+            with CHILDREN_LOCK:
+                CHILDREN.discard(process)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        try:
+            self.quit()
+        finally:
+            for name in ('server', 'bridge'):
+                run([self.axe, 'remote', 'service', 'stop', name], env=self.env)
+            run(['defaults', 'delete', self.suite])
+            # `defaults delete` empties the suite and leaves its file.
+            (Path.home() / 'Library/Preferences' / f'{self.suite}.plist').unlink(missing_ok=True)
+
+
+@check('AXe Remote opens to its welcome window and starts nothing until asked', 'remote', ('mac',), 'commands', tier=E2E)
+def remote_first_run(m):
+    with RemoteApp(m) as app:
+        app.launch()
+        shown = app.shown()
+        expect(shown['windows'] == ['welcome'] and not shown['welcomed'], f'no welcome window on a first run: {shown["windows"]}')
+        expect(shown['iconVisible'], 'the icon is not in the menu bar')
+        expect(shown['summary'] == 'Both off' and not shown['server']['on'], f'the menu shows {shown["summary"]}')
+        version = must([app.axe, '--version']).strip()
+        expect(shown['axe'] and shown['axe'] in version, f'the app reads axe {shown["axe"]!r}, the one inside it is {version!r}')
+        time.sleep(3)
+        expect(app.service()['state'] == 'stopped' and app.service('bridge')['state'] == 'stopped', 'something was started before the welcome was finished')
+
+
+@check('AXe Remote starts AXe Server when it opens and stops it when it quits', 'remote', ('mac',), 'commands', tier=E2E)
+def remote_starts_and_stops(m):
+    with RemoteApp(m, welcomed=True, startServerOnOpen=True) as app:
+        app.launch()
+        app.wait_up()
+        shown = app.shown()
+        expect(shown['windows'] == [], f'a window opened by itself: {shown["windows"]}')
+        expect(shown['icon'] in ('on', 'attention') and not shown['bridge']['on'], f'the menu shows {json.dumps(shown)[:300]}')
+        app.quit()
+        expect(app.service()['state'] == 'stopped', f'AXe Server is {app.service()["state"]} after the app quit')
+
+
+@check('AXe Remote starts AXe Server again when its host is killed', 'remote', ('mac',), 'commands', tier=E2E)
+def remote_recovers(m):
+    with RemoteApp(m, welcomed=True, startServerOnOpen=True) as app:
+        app.launch()
+        first = app.wait_up()
+        os.kill(first, signal.SIGKILL)
+        app.wait('a new host', lambda: app.service()['state'] in SERVICE_UP and app.service().get('pid') not in (None, first), 60)
+        app.wait('the menu to say it restarted', lambda: 'AXe Server restarted' in app.shown()['activity'])
+        expect('AXe Server stopped unexpectedly' in app.shown()['activity'], f'the activity is {app.shown()["activity"]}')
+        expect(app.shown()['server']['on'], 'the switch went off')
+
+
+@check('AXe Remote turns the switch off when AXe Server is stopped from Terminal', 'remote', ('mac',), 'commands', tier=E2E)
+def remote_follows_terminal(m):
+    with RemoteApp(m, welcomed=True, startServerOnOpen=True) as app:
+        app.launch()
+        app.wait_up()
+        must([app.axe, 'remote', 'service', 'stop', 'server'], env=app.env)
+        app.wait('the switch to go off', lambda: not app.shown()['server']['on'])
+        time.sleep(5)
+        expect(app.service()['state'] == 'stopped', 'the app started it again')
+        expect(app.shown()['server']['detail'] == 'It was stopped from Terminal.', f'the menu says {app.shown()["server"]["detail"]!r}')
+
+
+@check('AXe Remote leaves AXe Server running on quit when asked to, and takes it over when next opened', 'remote', ('mac',), 'commands', tier=E2E)
+def remote_leaves_running(m):
+    with RemoteApp(m, welcomed=True, startServerOnOpen=True, stopOnQuit=False) as app:
+        app.launch()
+        host = app.wait_up()
+        app.quit()
+        time.sleep(2)
+        expect(app.service()['state'] in SERVICE_UP and app.service().get('pid') == host, f'AXe Server is {app.service()} after the app quit')
+        app.set(startServerOnOpen=False, stopOnQuit=True)
+        app.launch()
+        app.wait('the app to take the running server over', lambda: app.shown()['server']['on'])
+        expect(app.service().get('pid') == host, 'the app started another host in place of the one running')
+        app.quit()
+        expect(app.service()['state'] == 'stopped', f'AXe Server is {app.service()["state"]} after the app quit')
+
+
+@check('AXe Remote leaves a bridge that is not set up off, and says what it needs', 'remote', ('mac',), 'commands', tier=E2E)
+def remote_bridge_not_set_up(m):
+    with RemoteApp(m, welcomed=True, startBridgeOnOpen=True) as app:
+        app.launch()
+        app.wait('the menu to say the bridge is not set up', lambda: app.shown()['bridge']['status'] == 'Not set up', 90)
+        shown = app.shown()['bridge']
+        expect(not shown['on'] and shown['detail'], f'the menu shows {shown}')
+        expect(app.service('bridge')['state'] == 'stopped', f'the bridge is {app.service("bridge")["state"]}')
+
+
+@check('AXe Remote pairs a device with the code it shows, and lists it', 'remote', ('mac',), 'commands', tier=E2E)
+def remote_pairs(m):
+    with RemoteApp(m, welcomed=True) as app:
+        app.launch(show='pair')
+        app.wait('a pairing code', lambda: app.shown().get('pairCode'), 60)
+        must([app.axe, 'remote', 'test-pair', '--code', app.shown()['pairCode'], '--name', 'E2E iPhone', '--key-file', app.home / 'viewer.key'],
+             120, env=app.env)
+        app.wait('the device to be listed in the app', lambda: 'E2E iPhone' in app.shown()['paired'], 30)
+        listed = json.loads(must([app.axe, 'remote', 'devices', '--json'], env=app.env))['viewers']
+        expect('E2E iPhone' in [viewer['name'] for viewer in listed], f'axe lists {listed}')
 
 
 # MARK: In depth (E2E tier). Each starts the Playground afresh on the screen it needs and reads its result

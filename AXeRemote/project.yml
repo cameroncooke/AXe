@@ -1,0 +1,51 @@
+name: AXeRemote
+options:
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+packages:
+  RemoteCore:
+    path: Core
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: "2.6.4"
+targets:
+  AXeRemote:
+    type: application
+    platform: macOS
+    sources:
+      - Sources
+      - Resources
+    dependencies:
+      - package: RemoteCore
+      - package: Sparkle
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: AXe Remote
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSHumanReadableCopyright: Open source under the MIT licence.
+        # Both empty in a development build, which turns updates off. build-app.sh sets them for a release.
+        SUFeedURL: $(AXE_REMOTE_FEED_URL)
+        SUPublicEDKey: $(AXE_REMOTE_UPDATE_KEY)
+        SUEnableInstallerLauncherService: false
+        SUScheduledCheckInterval: 86400
+    settings:
+      base:
+        PRODUCT_NAME: AXe Remote
+        PRODUCT_BUNDLE_IDENTIFIER: com.cameroncooke.axeremote
+        MARKETING_VERSION: "0.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        AXE_REMOTE_FEED_URL: ""
+        AXE_REMOTE_UPDATE_KEY: ""
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        SWIFT_VERSION: "6.0"
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        DEAD_CODE_STRIPPING: YES

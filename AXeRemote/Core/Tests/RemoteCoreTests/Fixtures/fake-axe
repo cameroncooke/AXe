@@ -1,0 +1,127 @@
+#!/usr/bin/python3
+"""A stand-in for `axe`, for AXe Remote's tests.
+
+It answers the `axe remote` commands the app uses, from files in the folder FAKE_AXE_DIR names:
+
+  state.json     what `status` reports: {"server": {...}, "bridge": {...}}
+  script.json    how commands behave, all optional:
+                   "start": {"server": "ok" | "fail:<reason>" | "flaky:<n>"}   flaky fails the first n starts
+                   "status": "old" | "garbage"                                 an axe from before the status command
+                   "schema": 2
+  devices.json   the paired devices: {"viewers": [...]}
+  setup.json     what `service setup bridge --json` prints
+  pair-now       created by a test to make the pending pairing succeed
+  calls.log      every command received, one per line
+
+A test changes state.json to play a host crashing or being stopped from Terminal.
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(os.environ["FAKE_AXE_DIR"])
+STOPPED = {"state": "stopped"}
+
+
+def read(name, default):
+    try:
+        return json.loads((ROOT / name).read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def write(name, value):
+    temporary = ROOT / (name + f".{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(value))
+    os.replace(temporary, ROOT / name)
+
+
+def status():
+    state = read("state.json", {})
+    script = read("script.json", {})
+    return {"schema": script.get("schema", 1), "axe": "9.9.9-fake",
+            "server": state.get("server", STOPPED), "bridge": state.get("bridge", STOPPED)}
+
+
+def set_state(service, entry):
+    state = read("state.json", {})
+    state[service] = entry
+    write("state.json", state)
+
+
+def fail(message, code=1):
+    print("Error: " + message, file=sys.stderr)
+    sys.exit(code)
+
+
+def main():
+    args = sys.argv[1:]
+    with open(ROOT / "calls.log", "a") as log:
+        log.write(" ".join(args) + "\n")
+    script = read("script.json", {})
+    if args[:2] == ["remote", "status"]:
+        if script.get("status") == "old":
+            print("Error: Unexpected argument 'status'\nUsage: axe remote [--relay-url <relay-url>]", file=sys.stderr)
+            sys.exit(64)
+        if script.get("status") == "garbage":
+            print("this is not JSON", flush=True)
+            time.sleep(600)
+        last = None
+        parent = os.getppid()
+        while os.getppid() == parent:
+            now = json.dumps(status(), sort_keys=True)
+            if now != last:
+                print(now, flush=True)
+                last = now
+            if "--watch" not in args:
+                return
+            time.sleep(0.03)
+    elif args[:3] == ["remote", "service", "start"]:
+        service = args[3]
+        plan = script.get("start", {}).get(service, "ok")
+        if plan.startswith("flaky:"):
+            count = read("starts.json", {})
+            count[service] = count.get(service, 0) + 1
+            write("starts.json", count)
+            plan = "fail:It could not start (1)." if count[service] <= int(plan[6:]) else "ok"
+        if plan.startswith("fail:"):
+            set_state(service, {"state": "failed", "detail": plan[5:]})
+            fail(plan[5:])
+        set_state(service, {"state": "ready", "pid": 4242})
+        print(f"{service}\tready")
+    elif args[:3] == ["remote", "service", "stop"]:
+        set_state(args[3], STOPPED)
+        print(f"{args[3]}\tstopped")
+    elif args[:4] == ["remote", "service", "setup", "bridge"]:
+        default = {"available": True, "paired": [], "xcodeDevices": [], "seen": False,
+                   "problem": {"code": "notPaired", "message": "Pair an iPhone with AXe Mirror first."}}
+        print(json.dumps(read("setup.json", default)))
+    elif args[:2] == ["remote", "devices"]:
+        print(json.dumps(read("devices.json", {"viewers": []})))
+    elif args[:2] == ["remote", "unpair"]:
+        devices = read("devices.json", {"viewers": []})
+        kept = [item for item in devices["viewers"] if item["id"] != args[2]]
+        if len(kept) == len(devices["viewers"]):
+            fail(f'No paired device matches "{args[2]}".')
+        write("devices.json", {"viewers": kept})
+    elif args[:2] == ["remote", "pair"]:
+        print(json.dumps({"event": "code", "code": "7K2M 9QXD", "link": "https://axe-cli.com/pair#7K2M9QXD",
+                          "expires": "2030-01-01T00:10:00Z", "relay": "https://relay.example/"}), flush=True)
+        parent = os.getppid()
+        while not (ROOT / "pair-now").exists():
+            if os.getppid() != parent:
+                return
+            time.sleep(0.03)
+        devices = read("devices.json", {"viewers": []})
+        devices["viewers"].append({"id": "aa11", "name": "iPhone Duo", "paired": "2029-12-31T23:59:00Z", "vpnDeviceID": "bb22"})
+        write("devices.json", devices)
+        print(json.dumps({"event": "paired", "viewer": "aa11", "name": "iPhone Duo", "vpnDeviceID": "bb22"}), flush=True)
+    else:
+        fail("Unknown command: " + " ".join(args), 64)
+
+
+if __name__ == "__main__":
+    main()

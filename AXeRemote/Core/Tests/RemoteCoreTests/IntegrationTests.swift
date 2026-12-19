@@ -1,0 +1,282 @@
+import Foundation
+import Testing
+@testable import RemoteCore
+
+/// The real controller and the real process client, against a stand-in `axe` (Fixtures/fake-axe)
+/// that a test can make crash, refuse to start, be too old or be stopped from "Terminal".
+/// These are the cases a person meets: they cover the wiring the logic tests cannot.
+@MainActor
+final class Stage {
+    let folder: URL
+    let controller: RemoteController
+    let settings: RemoteSettings
+    var attention: [String] = []
+    var setupRequests = 0
+
+    /// Short waits, so a retry takes a fraction of a second.
+    static let quick = RetryTiming(delays: [0.15, 0.3], giveUpAfter: 3, stableAfter: 60, commandGrace: 2)
+
+    init(startServer: Bool = false, startBridge: Bool = false, state: [String: Any] = [:], script: [String: Any] = [:]) throws {
+        folder = FileManager.default.temporaryDirectory.appending(path: "axe-remote-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        settings = RemoteSettings(store: MemoryDefaults())
+        settings.startServerOnOpen = startServer
+        settings.startBridgeOnOpen = startBridge
+        controller = RemoteController(client: try Stage.client(folder), settings: settings, timing: Stage.quick)
+        try write("state.json", state)
+        try write("script.json", script)
+        controller.onAttention = { [weak self] title, _ in self?.attention.append(title) }
+        controller.onNeedsSetup = { [weak self] in self?.setupRequests += 1 }
+    }
+
+    static func client(_ folder: URL) throws -> ProcessAxeClient {
+        let fake = try #require(Bundle.module.url(forResource: "fake-axe", withExtension: nil, subdirectory: "Fixtures"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        return ProcessAxeClient(executable: fake, environment: ["FAKE_AXE_DIR": folder.path])
+    }
+
+    func write(_ name: String, _ value: [String: Any]) throws {
+        try JSONSerialization.data(withJSONObject: value).write(to: folder.appending(path: name), options: .atomic)
+    }
+
+    /// The commands the stand-in received, without the status and listing calls.
+    var commands: [String] {
+        let text = (try? String(contentsOf: folder.appending(path: "calls.log"), encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").map(String.init).filter { $0.hasPrefix("remote service st") }
+    }
+
+    var server: ServiceRow { controller.presentation().server }
+    var bridge: ServiceRow { controller.presentation().bridge }
+
+    func until(_ what: String, within seconds: Double = 8, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition() {
+            if Date() > deadline {
+                Issue.record("Timed out waiting for \(what). Server: \(server.status) / \(server.detail). Commands: \(commands)")
+                throw CancellationError()
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    func close() async {
+        await controller.shutdown(stopServices: false)
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
+
+/// Preferences that last as long as the test and are written nowhere.
+final class MemoryDefaults: UserDefaults, @unchecked Sendable {
+    private var values: [String: Any] = [:]
+    private var registered: [String: Any] = [:]
+
+    init() { super.init(suiteName: nil)! }
+
+    override func register(defaults: [String: Any]) { registered.merge(defaults) { $1 } }
+    override func object(forKey key: String) -> Any? { values[key] ?? registered[key] }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func set(_ value: Bool, forKey key: String) { values[key] = value }
+    override func removeObject(forKey key: String) { values[key] = nil }
+    override func bool(forKey key: String) -> Bool { object(forKey: key) as? Bool ?? false }
+    override func string(forKey key: String) -> String? { object(forKey: key) as? String }
+    override func stringArray(forKey key: String) -> [String]? { object(forKey: key) as? [String] }
+}
+
+@Suite("AXe Remote against a stand-in axe", .serialized)
+@MainActor
+struct IntegrationTests {
+    @Test("A service set to start when the app opens is started, and the menu shows it ready")
+    func startsOnOpen() async throws {
+        let stage = try Stage(startServer: true)
+        stage.controller.launch()
+        try await stage.until("the server to be ready") { stage.server.status == "Ready" }
+        #expect(stage.commands == ["remote service start server"])
+        #expect(stage.server.isOn)
+        #expect(!stage.bridge.isOn)
+        #expect(stage.controller.axeVersion == "9.9.9-fake")
+        await stage.close()
+    }
+
+    @Test("A service already running when the app opens is adopted, not started again, and off stops it")
+    func adoptsAndStops() async throws {
+        let stage = try Stage(state: ["server": ["state": "connected", "pid": 7, "devices": [["id": "aa11", "name": "iPhone Duo"]]]])
+        stage.controller.launch()
+        try await stage.until("the server to show") { stage.server.status == "Connected" }
+        #expect(stage.server.isOn)
+        #expect(stage.commands.isEmpty)
+
+        stage.controller.set(.server, on: false)
+        try await stage.until("the server to stop") { stage.server.status == "Off" && stage.server.canToggle }
+        #expect(stage.commands == ["remote service stop server"])
+        await stage.close()
+    }
+
+    @Test("A host that crashes is started again, and the activity says so")
+    func recoversFromACrash() async throws {
+        let stage = try Stage(startServer: true)
+        stage.controller.launch()
+        try await stage.until("the server to be ready") { stage.server.status == "Ready" }
+
+        try stage.write("state.json", ["server": ["state": "failed", "detail": "It stopped unexpectedly (9)."]])
+        try await stage.until("the restart to be announced") { stage.server.status == "Restarting" }
+        #expect(stage.server.action == .tryNow)
+        try await stage.until("the server to be ready again") { stage.server.status == "Ready" }
+        #expect(stage.commands == ["remote service start server", "remote service start server"])
+        let lines = stage.controller.activity.items.map(\.text)
+        #expect(lines.contains("AXe Server stopped unexpectedly"))
+        #expect(lines.contains("AXe Server restarted"))
+        #expect(stage.attention.isEmpty)
+        await stage.close()
+    }
+
+    @Test("A service that will not start is tried three times, left off, and starts when asked again")
+    func givesUpThenStartsAgain() async throws {
+        let stage = try Stage(startServer: true, script: ["start": ["server": "fail:The host key cannot be read."]])
+        stage.controller.launch()
+        try await stage.until("the server to be left off") { stage.server.status == "Stopped" }
+        #expect(stage.commands.count == 3)
+        #expect(!stage.server.isOn)
+        #expect(stage.server.detail == "It stopped 3 times in a row, so it has been left off. The host key cannot be read.")
+        #expect(stage.server.action == .startAgain)
+        #expect(stage.attention == ["AXe Server has stopped"])
+        #expect(stage.controller.presentation().icon == .attention)
+
+        try stage.write("script.json", [:])
+        stage.controller.set(.server, on: true)
+        try await stage.until("the server to be ready") { stage.server.status == "Ready" }
+        #expect(stage.commands.count == 4)
+        await stage.close()
+    }
+
+    @Test("A service that fails once and then starts is not given up on")
+    func flakyStart() async throws {
+        let stage = try Stage(startServer: true, script: ["start": ["server": "flaky:1"]])
+        stage.controller.launch()
+        try await stage.until("the server to be ready") { stage.server.status == "Ready" }
+        #expect(stage.commands.count == 2)
+        #expect(stage.server.isOn)
+        await stage.close()
+    }
+
+    @Test("A service stopped from Terminal turns its switch off and is not started again")
+    func stoppedFromTerminal() async throws {
+        let stage = try Stage(startServer: true)
+        stage.controller.launch()
+        try await stage.until("the server to be ready") { stage.server.status == "Ready" }
+        try stage.write("state.json", ["server": ["state": "stopped"]])
+        try await stage.until("the switch to go off") { !stage.server.isOn }
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(stage.commands == ["remote service start server"])
+        #expect(stage.server.detail == "It was stopped from Terminal.")
+        await stage.close()
+    }
+
+    @Test("An axe that is too old is said plainly, and choosing a good copy recovers")
+    func tooOldThenReplaced() async throws {
+        let stage = try Stage(startServer: true, script: ["status": "old"])
+        stage.controller.launch()
+        try await stage.until("the problem to show") { stage.server.status == "Unavailable" }
+        #expect(stage.controller.problem == .tooOld(version: nil))
+        #expect(stage.commands.isEmpty)
+        #expect(stage.attention == ["AXe Remote cannot use axe"])
+
+        try stage.write("script.json", [:])
+        stage.controller.use(try Stage.client(stage.folder))
+        try await stage.until("the server to be ready") { stage.server.status == "Ready" }
+        await stage.close()
+    }
+
+    @Test("An axe that prints something else, or is missing, is a problem and not a crash")
+    func garbageAndMissing() async throws {
+        let stage = try Stage(script: ["status": "garbage"])
+        stage.controller.launch()
+        try await stage.until("the problem to show") { stage.controller.problem != nil }
+        stage.controller.use(ProcessAxeClient(executable: URL(fileURLWithPath: "/nonexistent/axe")))
+        try await stage.until("the missing copy to be reported") { stage.controller.problem == .missing(path: "/nonexistent/axe") }
+        #expect(stage.server.detail == "There is no axe at /nonexistent/axe. Choose another copy in Settings.")
+        await stage.close()
+    }
+
+    @Test("If the status watcher dies, another takes over and changes still arrive")
+    func watcherDies() async throws {
+        let stage = try Stage(startServer: true)
+        stage.controller.launch()
+        try await stage.until("the server to be ready") { stage.server.status == "Ready" }
+
+        let killer = Process()
+        killer.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        killer.arguments = ["-9", "-f", "fake-axe remote status --json --watch"]
+        try killer.run()
+        killer.waitUntilExit()
+        try await Task.sleep(for: .milliseconds(200))
+        try stage.write("state.json", ["server": ["state": "connected", "pid": 4242, "busy": true,
+                                                  "devices": [["id": "aa11", "name": "iPhone Duo", "simulator": "iPhone 17 Pro", "path": "direct"]]]])
+        try await stage.until("the change to arrive through a new watcher") { stage.server.status == "In use" }
+        #expect(stage.controller.presentation().icon == .working)
+        await stage.close()
+    }
+
+    @Test("Quitting stops what is running, or leaves it, as Settings says")
+    func quitting() async throws {
+        let stopping = try Stage(startServer: true)
+        stopping.controller.launch()
+        try await stopping.until("the server to be ready") { stopping.server.status == "Ready" }
+        #expect(await stopping.controller.shutdown(stopServices: true) == [.server])
+        #expect(stopping.commands.last == "remote service stop server")
+        await stopping.close()
+
+        let leaving = try Stage(startServer: true)
+        leaving.controller.launch()
+        try await leaving.until("the server to be ready") { leaving.server.status == "Ready" }
+        #expect(await leaving.controller.shutdown(stopServices: false) == [.server])
+        #expect(leaving.commands == ["remote service start server"])
+        await leaving.close()
+    }
+
+    @Test("Turning on a bridge that is not set up asks for set-up instead of failing three times")
+    func bridgeNotSetUp() async throws {
+        let stage = try Stage()
+        stage.controller.launch()
+        try await stage.until("the first status") { stage.controller.status != nil }
+        stage.controller.set(.bridge, on: true)
+        try await stage.until("set-up to be asked for") { stage.setupRequests == 1 }
+        #expect(!stage.bridge.isOn)
+        #expect(stage.bridge.status == "Not set up")
+        #expect(stage.commands.isEmpty)
+
+        try stage.write("setup.json", ["available": true, "paired": [["id": "aa11", "name": "iPhone Duo", "bridgeID": "bb22"]],
+                                       "phone": ["id": "aa11", "name": "iPhone Duo", "bridgeID": "bb22"],
+                                       "xcodeDevices": [["name": "iPhone Duo", "udid": "00008160-001844641E280036"]],
+                                       "xcodeDevice": ["name": "iPhone Duo", "udid": "00008160-001844641E280036"], "seen": true, "interface": "en0"])
+        stage.controller.set(.bridge, on: true)
+        try await stage.until("the bridge to start") { stage.bridge.status == "Connected" }
+        #expect(stage.commands == ["remote service start bridge"])
+        await stage.close()
+    }
+
+    @Test("Pairing shows a code, then the device, which is then listed and can be removed")
+    func pairing() async throws {
+        let stage = try Stage()
+        stage.controller.launch()
+        var events: [PairEvent] = []
+        for try await event in stage.controller.pair() {
+            events.append(event)
+            if case .code = event { FileManager.default.createFile(atPath: stage.folder.appending(path: "pair-now").path, contents: nil) }
+        }
+        #expect(events.count == 2)
+        #expect(events.last == .paired(name: "iPhone Duo"))
+        if case .code(let code, let link, _) = try #require(events.first) {
+            #expect(code == "7K2M 9QXD")
+            #expect(link.hasPrefix("https://"))
+        } else {
+            Issue.record("The first event was not a code")
+        }
+        await stage.controller.refreshDevices()
+        let device = try #require(stage.controller.devices?.first)
+        #expect(device.name == "iPhone Duo")
+        #expect(device.hasDeveloperVPN)
+        await stage.controller.unpair(device)
+        #expect(stage.controller.devices?.isEmpty == true)
+        await stage.close()
+    }
+}
