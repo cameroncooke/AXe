@@ -140,6 +140,20 @@ if (stagingValidate.publishRelease !== 'false' || stagingValidate.uploadArtifact
 }
 NODE
 
+echo "[release-dry-run] Checking AXe Remote's release steps"
+# The app itself is built by the staging run; here, the rules a release leans on.
+[[ "$(./scripts/remote-app.sh version 2.4.0)" == "2.4.0" ]]
+[[ "$(./scripts/remote-app.sh build 2.4.0)" == "2.4.0.1" ]]
+[[ "$(./scripts/remote-app.sh build 2.4.0-beta.1)" == "2.4.0.0" ]]
+[[ "$(./scripts/remote-app.sh build 0.0.0-staging.42)" == "0.0.0.0" ]]
+! AXE_REMOTE_UPDATE_KEY_FILE="$WORK_DIR/no-such-key.pub" ./scripts/remote-app.sh check-update-key >/dev/null 2>&1
+printf 'ZHJ5IHJ1biBvbmx5LCBub3QgYW4gdXBkYXRlIGtleS4=\n' > "$WORK_DIR/update-key.pub"
+AXE_REMOTE_UPDATE_KEY_FILE="$WORK_DIR/update-key.pub" ./scripts/remote-app.sh check-update-key >/dev/null
+grep -q "scripts/remote-app.sh check-update-key --private" .github/workflows/release-shared.yml
+grep -q 'scripts/remote-app.sh package "${PACKAGE_ARGS\[@\]}"' .github/workflows/release-shared.yml
+grep -q 'scripts/remote-app.sh smoke-test "${SMOKE_ARGS\[@\]}"' .github/workflows/release-shared.yml
+grep -q 'RELEASE_ARGS+=(--asset AXe-Remote.dmg)' .github/workflows/release-shared.yml
+
 # Pull requests run only fast checks; the staging build runs on main and on request.
 ! grep -q '^  pull_request:$' .github/workflows/release-staging.yml
 grep -q '^  workflow_dispatch:$' .github/workflows/release-staging.yml

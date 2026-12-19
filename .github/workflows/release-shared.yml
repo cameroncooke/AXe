@@ -49,6 +49,7 @@ jobs:
           chmod +x scripts/release-artifacts.sh
           chmod +x scripts/publish-github-release.sh
           chmod +x scripts/update-homebrew-tap.sh
+          chmod +x scripts/remote-app.sh AXeRemote/build-app.sh
 
       - name: Resolve release context
         id: context
@@ -80,6 +81,19 @@ jobs:
             --ref "${{ inputs.requested_ref }}" \
             --commit-sha "${{ steps.context.outputs.commitSha }}" \
             --out "$RUNNER_TEMP/release-notes-check.md"
+
+      - name: Check AXe Remote's update key
+        # Every release ships AXe Remote. One released without its update key, or signed with
+        # another, could never be updated, so stop before building anything.
+        if: steps.context.outputs.channel == 'production'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          if [ "${{ steps.context.outputs.publishRelease }}" = "true" ]; then
+            scripts/remote-app.sh check-update-key --private
+          else
+            scripts/remote-app.sh check-update-key
+          fi
 
       - name: Resolve IDBKit cache inputs
         id: idb_inputs
@@ -366,6 +380,46 @@ jobs:
           "$BREW_AXE_PREFIX/bin/axe" init --print | grep "name: axe" >/dev/null
           ! otool -l "$BREW_AXE_PREFIX/libexec/axe" | grep -q "/Applications/Xcode"
 
+      - name: Build - Wireless Bridge runtime for AXe Remote
+        # Off until the bridge is ready for everyone: set the repository variable
+        # AXE_REMOTE_BRIDGE to "true" to ship its runtime inside the app.
+        if: vars.AXE_REMOTE_BRIDGE == 'true'
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install go
+          AXeVPNAgent/build-host.sh
+
+      - name: Package - AXe Remote app
+        env:
+          NOTARIZATION_API_KEY_PATH: keys/AuthKey_${{ secrets.NOTARIZE_APP_STORE_CONNECT_API_KEY_ID }}.p8
+          NOTARIZATION_KEY_ID: ${{ secrets.NOTARIZE_APP_STORE_CONNECT_API_KEY_ID }}
+          NOTARIZATION_ISSUER_ID: ${{ secrets.NOTARIZE_APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          # The app is built around the axe staged above, so the two are always the same release.
+          PACKAGE_ARGS=(
+            --stage-dir "$RUNNER_TEMP/release-stage"
+            --version "${{ steps.context.outputs.version }}"
+            --dmg AXe-Remote.dmg
+          )
+          # Only a production app looks for updates: a staging build would replace itself with the latest release.
+          if [ "${{ steps.context.outputs.channel }}" = "production" ]; then
+            PACKAGE_ARGS+=(--updates)
+          fi
+          if [ "${{ steps.context.outputs.stageSource }}" = "notarized-package" ]; then
+            PACKAGE_ARGS+=(--notarize)
+          fi
+          if [ "${{ vars.AXE_REMOTE_BRIDGE }}" = "true" ]; then
+            PACKAGE_ARGS+=(--bridge AXeVPNAgent/.build/Build/Products/Release)
+          fi
+          scripts/remote-app.sh package "${PACKAGE_ARGS[@]}"
+
+      - name: Smoke test AXe Remote app
+        run: |
+          SMOKE_ARGS=(--dmg AXe-Remote.dmg --version "${{ steps.context.outputs.version }}")
+          if [ "${{ steps.context.outputs.stageSource }}" = "notarized-package" ]; then
+            SMOKE_ARGS+=(--notarized)
+          fi
+          scripts/remote-app.sh smoke-test "${SMOKE_ARGS[@]}"
+
       - name: Generate release notes
         if: steps.context.outputs.notesMode != 'none'
         run: |
@@ -379,6 +433,22 @@ jobs:
             --commit-sha "${{ steps.context.outputs.commitSha }}" \
             --out github-release-body.md
 
+      - name: Write AXe Remote's appcast
+        # Installed apps read the appcast of the latest release, which is never a prerelease,
+        # so only a full production release writes one.
+        id: appcast
+        if: steps.context.outputs.publishRelease == 'true' && steps.context.outputs.channel == 'production' && steps.context.outputs.prerelease == 'false'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          scripts/remote-app.sh appcast \
+            --dmg AXe-Remote.dmg \
+            --version "${{ steps.context.outputs.version }}" \
+            --url "https://github.com/${{ github.repository }}/releases/download/${{ steps.context.outputs.releaseTag }}/AXe-Remote.dmg" \
+            --notes github-release-body.md \
+            --out appcast.xml
+          echo "written=true" >> "$GITHUB_OUTPUT"
+
       - name: Upload build artifacts
         if: steps.context.outputs.uploadArtifacts == 'true'
         uses: actions/upload-artifact@v4
@@ -387,6 +457,7 @@ jobs:
           path: |
             ${{ steps.create_archive.outputs.archive_name }}
             ${{ steps.create_homebrew_archive.outputs.archive_name }}
+            AXe-Remote.dmg
           retention-days: 30
 
       - name: Publish GitHub release
@@ -402,6 +473,11 @@ jobs:
             --asset "${{ steps.create_archive.outputs.archive_name }}"
             --asset "${{ steps.create_homebrew_archive.outputs.archive_name }}"
           )
+
+          RELEASE_ARGS+=(--asset AXe-Remote.dmg)
+          if [ "${{ steps.appcast.outputs.written }}" = "true" ]; then
+            RELEASE_ARGS+=(--asset appcast.xml)
+          fi
 
           if [ "${{ steps.context.outputs.prerelease }}" = "true" ]; then
             RELEASE_ARGS+=(--prerelease)

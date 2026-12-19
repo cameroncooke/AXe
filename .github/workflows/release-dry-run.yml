@@ -14,6 +14,9 @@ on:
       - 'scripts/release-context.mjs'
       - 'scripts/release-dry-run.sh'
       - 'scripts/release-payload.sh'
+      - 'scripts/remote-app.sh'
+      - 'scripts/remote-app-appcast.py'
+      - 'AXeRemote/build-app.sh'
       - 'scripts/update-homebrew-tap.sh'
       - 'scripts/fixtures/homebrew-formula.expected.rb'
   workflow_dispatch:
@@ -47,6 +50,9 @@ jobs:
           bash -n scripts/release-artifacts.sh
           bash -n scripts/release-dry-run.sh
           bash -n scripts/release-payload.sh
+          bash -n scripts/remote-app.sh
+          bash -n AXeRemote/build-app.sh
+          python3 -m py_compile scripts/remote-app-appcast.py
           bash -n scripts/update-homebrew-tap.sh
           node scripts/release-context.mjs --help >/dev/null
           node scripts/generate-github-release-notes.mjs --help >/dev/null

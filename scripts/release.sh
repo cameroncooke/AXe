@@ -439,6 +439,17 @@ else
   fi
 fi
 
+# --- AXe Remote's update key ---
+
+# Every release ships AXe Remote with this axe inside. The release workflow stops a release whose app
+# could never be updated; say so here, before a tag exists.
+if ! scripts/remote-app.sh check-update-key >/dev/null; then
+  if ! $DRY_RUN; then
+    exit 1
+  fi
+  echo "Warning: Dry-run: AXe Remote's update key is not set up (continuing)."
+fi
+
 # --- Changelog handling ---
 
 CHANGELOG_PATH="CHANGELOG.md"
