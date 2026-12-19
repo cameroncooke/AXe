@@ -105,6 +105,8 @@ struct MirrorPairRequest: Codable, Equatable {
     var requestId: String       // random; a viewer repeating a request whose answer was lost sends the same one
     var code: String
     var name: String
+    // A separate public identity for the packet tunnel. Mirror works without it.
+    var vpnDeviceID: String?
 }
 
 /// What the Mac answers.
@@ -116,6 +118,7 @@ struct MirrorPairReply: Codable, Equatable {
     var homeRelay: String       // where this Mac listens now; empty when on iroh's public relays
     var relays: [String]        // our relays this Mac may move to
     var mode = "paired"
+    var vpnHostID: String?
 }
 
 /// The pairing connection's messages: a four-byte little-endian length, then JSON, at most 4 KiB.
@@ -211,7 +214,8 @@ enum MirrorPairClient {
     /// equally near relays is made by its own seed. So all of them are tried at once, and the
     /// first to reach the Mac is used; the wait is one dial, however many relays there are. A
     /// relay named in a scanned link is tried with them.
-    static func pair(code text: String, name: String, viewerSecret: Data, relays: [String], dialSeconds: TimeInterval = 10) async -> Result<MirrorPairReply, Failure> {
+    static func pair(code text: String, name: String, viewerSecret: Data, relays: [String],
+                     vpnDeviceID: String? = nil, dialSeconds: TimeInterval = 10) async -> Result<MirrorPairReply, Failure> {
         guard let code = MirrorPairingCode.fromScan(text),
               let target = try? SecretKey.fromBytes(bytes: MirrorPairingCode.endpointSecret(for: code)).public() else { return .failure(.badCode) }
         var candidates = relays.isEmpty ? publicRelays : relays
@@ -219,7 +223,7 @@ enum MirrorPairClient {
         guard let endpoint = try? await Endpoint.bind(options: EndpointOptions(
             preset: MirrorUnannouncedPreset(relayURLs: candidates), secretKey: viewerSecret, alpns: [])) else { return .failure(.notFound) }
         defer { Task { try? await endpoint.close() } }
-        let request = MirrorPairRequest(requestId: UUID().uuidString, code: code, name: name)
+        let request = MirrorPairRequest(requestId: UUID().uuidString, code: code, name: name, vpnDeviceID: vpnDeviceID)
         let dials = candidates.map { relay in
             { @Sendable () async -> Connection? in
                 let address = EndpointAddr(id: target, relayUrl: relay, addresses: [])
@@ -248,6 +252,10 @@ enum MirrorPairClient {
             } ?? nil
             try? connection.close(errorCode: MirrorClose.stopped, reason: Data())
             guard let reply else { continue }
+            if let vpn = reply.vpnHostID {
+                guard vpnDeviceID != nil, vpn != reply.hostId,
+                      (try? EndpointId.fromString(s: vpn).description) == vpn else { return .failure(.badReply) }
+            }
             return reply.v == 1 && reply.requestId == request.requestId && !reply.hostId.isEmpty ? .success(reply) : .failure(.badReply)
         }
         // Reaching the endpoint proves the code named a pairing in progress; no answer means the Mac said no.

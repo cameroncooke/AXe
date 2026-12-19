@@ -43,6 +43,9 @@ final class MirrorEndpoint: @unchecked Sendable {
     var onFailed: ((String) -> Void)?
     /// Something a person should know while the host carries on: a code and a sentence.
     var onWarning: ((String, String) -> Void)?
+    /// The endpoint's home relay has changed: its address, or nil when it has none, which is how
+    /// a Mac that has lost its network looks from here.
+    var onHomeRelay: ((String?) -> Void)?
     /// How long the endpoint may take to reach a relay before the host says it has not.
     static let onlineWithin: TimeInterval = 20
     /// How many times in a row binding again is tried before the host gives up.
@@ -90,6 +93,7 @@ final class MirrorEndpoint: @unchecked Sendable {
             homeWatch = endpoint.watchHomeRelay(callback: MirrorHomeRelayWatcher { [weak self] urls in
                 guard last.changed(to: urls) else { return }
                 self?.onNote?(urls.isEmpty ? "home relay: none" : "home relay: \(urls.joined(separator: " "))")
+                self?.onHomeRelay?(urls.first)
             })
             while let incoming = await endpoint.acceptNext() {
                 Task {

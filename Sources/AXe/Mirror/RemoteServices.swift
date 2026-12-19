@@ -1,0 +1,463 @@
+import Darwin
+import Foundation
+
+/// One supervisor per service. Only the supervisor can signal its own, unreaped
+/// child. PID values in status files and process listings are for display only.
+enum RemoteServices {
+    /// `server` is the Mirror host (`axe remote`): simulators and builds for AXe Mirror.
+    /// `bridge` is the device VPN and Xcode's link through it.
+    enum Service: String, Sendable { case server, bridge }
+
+    /// A device connected to a service now.
+    struct Device: Codable, Equatable, Sendable {
+        var id: String
+        var name: String
+        /// The simulator it has open.
+        var simulator: String?
+        /// "direct" or "relay".
+        var path: String?
+    }
+
+    struct Activity: Codable, Equatable, Sendable {
+        var at: Date
+        var text: String
+    }
+
+    /// `state` is one of stopped, starting, running, ready, connected, waiting, offline, failed
+    /// and external. `step` names what a waiting bridge is waiting for.
+    struct Entry: Codable, Equatable, Sendable {
+        var state: String
+        var detail: String?
+        var pid: Int?
+        var step: String?
+        var devices: [Device]?
+        var activity: [Activity]?
+        /// A device has a simulator open, or Xcode is moving data through the bridge.
+        var busy: Bool?
+
+        init(_ state: String, _ detail: String? = nil, pid: Int? = nil) {
+            self.state = state
+            self.detail = detail
+            self.pid = pid
+        }
+    }
+
+    struct Status: Codable, Equatable, Sendable {
+        /// Raised when a reader of an older shape could no longer read this one.
+        var schema = 1
+        var axe = VERSION
+        let server: Entry
+        let bridge: Entry
+    }
+
+    static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return encoder
+    }()
+
+    private static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }()
+
+    private struct Failure: LocalizedError {
+        let errorDescription: String?
+        init(_ message: String) { errorDescription = message }
+    }
+
+    /// Sent once through an anonymous pipe. Never write arguments or raw events to disk.
+    private struct Job: Codable {
+        let id: UUID
+        let executable: URL
+        let arguments: [String]
+        /// The bridge's device, by name, for the status to say.
+        var label: String?
+    }
+
+    private struct Record: Codable {
+        let id: UUID
+        let entry: Entry
+    }
+
+    final class Lease {
+        private var descriptor: Int32
+        private var parent: DispatchSourceProcess?
+
+        fileprivate init(_ descriptor: Int32) { self.descriptor = descriptor }
+
+        /// If the supervisor crashes, stop this managed host with the same
+        /// signal as a normal shutdown. A foreground host never installs this.
+        fileprivate init(watching pid: pid_t) throws {
+            descriptor = -1
+            guard pid > 1, getppid() == pid else { throw Failure("The remote supervisor exited.") }
+            let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global())
+            source.setEventHandler { kill(getpid(), SIGTERM) }
+            source.resume()
+            parent = source
+            guard getppid() == pid else { throw Failure("The remote supervisor exited.") }
+        }
+
+        func close() {
+            parent?.cancel()
+            parent = nil
+            if descriptor >= 0 {
+                Darwin.close(descriptor)
+                descriptor = -1
+            }
+        }
+
+        deinit { close() }
+    }
+
+    private struct Files {
+        let service: Service
+        let root: URL
+
+        init(_ service: Service) throws {
+            self.service = service
+            root = RemoteHome.root.appending(path: "remote-services")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
+
+        func file(_ suffix: String) -> URL { root.appending(path: "\(service.rawValue).\(suffix)") }
+
+        /// When the status file was last written, for a watcher to know that it has changed.
+        var written: Date? {
+            (try? FileManager.default.attributesOfItem(atPath: file("json").path))?[.modificationDate] as? Date
+        }
+
+        /// Serialize short control operations separately from the lifetime lock.
+        func control() throws -> Lease {
+            guard let lease = try lock("control", wait: true) else { throw Failure("Cannot lock remote controls.") }
+            return lease
+        }
+
+        func claim() throws -> Lease? { try lock("running", wait: false) }
+
+        private func lock(_ name: String, wait: Bool) throws -> Lease? {
+            let fd = open(file(name).path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+            guard fd >= 0 else { throw Failure("Cannot open the \(service.rawValue) lock.") }
+            if flock(fd, wait ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 { return Lease(fd) }
+            let busy = errno == EWOULDBLOCK
+            close(fd)
+            if busy && !wait { return nil }
+            throw Failure("Cannot lock \(service.rawValue).")
+        }
+
+        func record() throws -> Record? {
+            do {
+                return try RemoteServices.decoder.decode(Record.self, from: Data(contentsOf: file("json")))
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                return nil
+            }
+        }
+
+        func save(_ id: UUID, _ entry: Entry) throws {
+            try RemoteServices.encoder.encode(Record(id: id, entry: entry)).write(to: file("json"), options: .atomic)
+        }
+
+        func stopFile(_ id: UUID) -> URL { file("stop." + id.uuidString) }
+
+        func current() throws -> Entry {
+            guard let lease = try claim() else { return try record()?.entry ?? Entry("starting") }
+            defer { lease.close() }
+            if let pid = try RemoteServices.external(service) {
+                return Entry("external", "Started outside AXe service control.", pid: pid)
+            }
+            if let previous = try record()?.entry, previous.state == "failed" {
+                return Entry("failed", previous.detail)
+            }
+            return Entry("stopped")
+        }
+    }
+
+    /// Recognize hosts started by earlier AXe versions and the standalone VPN host.
+    /// A match can only prevent a duplicate start. It never grants control.
+    private static func external(_ service: Service) throws -> Int? {
+        // A folder of its own is shared only by commands that take its locks.
+        guard !RemoteHome.isOwn else { return nil }
+        let pattern = service == .server
+            ? "^(.*/)?axe (remote|mirror)( start| mirror)?( --.*)?$"
+            : "^(.*/)?axe-vpn-host serve [0-9a-f]{64}( --hold-first-open)?$"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        process.arguments = ["-U", String(getuid()), "-fl", pattern]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let result = try pipe.fileHandleForReading.readToEnd() ?? Data()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 || process.terminationStatus == 1 else {
+            throw Failure("Cannot check for existing \(service.rawValue) hosts.")
+        }
+        for row in String(decoding: result, as: UTF8.self).split(separator: "\n") {
+            let args = row.split(whereSeparator: \.isWhitespace)
+            guard let first = args.first, let pid = pid_t(first), pid != getpid() else { continue }
+            // A shell script can contain the full command as an argument.
+            // Check the process name before reporting an external host.
+            var name = [CChar](repeating: 0, count: 64)
+            guard proc_name(pid, &name, UInt32(name.count)) > 0,
+                  String(cString: name) == (service == .server ? "axe" : "axe-vpn-host") else { continue }
+            if service == .server, args.contains(where: { arg in
+                ["--demo", "--key-file", "--viewers-file", "--allow-unpaired"].contains(String(arg.prefix { $0 != "=" }))
+            }) { continue }
+            return Int(pid)
+        }
+        return nil
+    }
+
+    static func foreground(_ service: Service) throws -> Lease {
+        let prefix = service.rawValue + ":"
+        if let parent = ProcessInfo.processInfo.environment["AXE_REMOTE_PARENT"], parent.hasPrefix(prefix),
+           let pid = pid_t(parent.dropFirst(prefix.count)) {
+            return try Lease(watching: pid)
+        }
+        let files = try Files(service)
+        let control = try files.control()
+        defer { control.close() }
+        guard let running = try files.claim(), try external(service) == nil else {
+            throw Failure("A \(service.rawValue) host is already running.")
+        }
+        try files.save(UUID(), Entry("external", "Started in the foreground.", pid: Int(getpid())))
+        return running
+    }
+
+    static func status() throws -> Status {
+        func entry(_ service: Service) throws -> Entry {
+            let files = try Files(service)
+            let control = try files.control()
+            defer { control.close() }
+            return try files.current()
+        }
+        return try Status(server: entry(.server), bridge: entry(.bridge))
+    }
+
+    /// Calls `changed` with the status now, and again each time it changes, until the process that
+    /// started this one has gone. The status files are looked at four times a second and read when
+    /// one has been written; everything is read again every two seconds, which is how a host that
+    /// was killed, or one started outside service control, is noticed.
+    static func watch(_ changed: (Status) -> Void) throws {
+        let parent = getppid()
+        let files = try [Files(.server), Files(.bridge)]
+        var last: Status?
+        var stamps: [Date?] = []
+        var read = ContinuousClock.now - .seconds(10)
+        while getppid() == parent {
+            let now = files.map(\.written)
+            if now != stamps || ContinuousClock.now - read >= .seconds(2) {
+                stamps = now
+                read = ContinuousClock.now
+                let current = try status()
+                if current != last {
+                    last = current
+                    changed(current)
+                }
+            }
+            usleep(250_000)
+        }
+    }
+
+    @discardableResult
+    static func start(_ service: Service, executable: URL, arguments: [String], label: String? = nil) throws -> Entry {
+        let files = try Files(service)
+        let control = try files.control()
+        defer { control.close() }
+        let before = try files.current()
+        guard before.state == "stopped" || (before.state == "failed" && before.pid == nil) else { return before }
+        guard let axe = Bundle.main.executableURL else { throw Failure("Cannot locate AXe.") }
+        let job = Job(id: UUID(), executable: executable, arguments: arguments, label: label)
+        let input = Pipe()
+        let supervisor = Process()
+        supervisor.executableURL = axe
+        supervisor.arguments = ["remote", "worker", service.rawValue]
+        supervisor.environment = ProcessInfo.processInfo.environment.merging(["AXE_REMOTE_JOB": job.id.uuidString]) { _, new in new }
+        supervisor.standardInput = input
+        supervisor.standardOutput = FileHandle.nullDevice
+        supervisor.standardError = FileHandle.nullDevice
+        try supervisor.run()
+        try input.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(job))
+        try input.fileHandleForWriting.close()
+        let grace = ContinuousClock.now + .milliseconds(800)
+        let deadline = ContinuousClock.now + .seconds(6)
+        repeat {
+            if let current = try files.record(), current.id == job.id {
+                // Catch immediate configuration failures without waiting for a device.
+                if current.entry.state != "starting" || ContinuousClock.now >= grace { return current.entry }
+            }
+            if !supervisor.isRunning {
+                if let current = try files.record(), current.id == job.id { return current.entry }
+                throw Failure("The \(service.rawValue) supervisor exited before startup.")
+            }
+            usleep(50_000)
+        } while ContinuousClock.now < deadline
+        try Data().write(to: files.stopFile(job.id))
+        throw Failure("The \(service.rawValue) supervisor did not start.")
+    }
+
+    @discardableResult
+    static func stop(_ service: Service) throws -> Entry {
+        let files = try Files(service)
+        let control = try files.control()
+        defer { control.close() }
+        let current = try files.current()
+        if current.state == "external" || current.state == "stopped" { return current }
+        if let idle = try files.claim() {
+            defer { idle.close() }
+            try files.save(UUID(), Entry("stopped"))
+            return Entry("stopped")
+        }
+        guard let record = try files.record() else { throw Failure("Missing service status.") }
+        try Data().write(to: files.stopFile(record.id))
+        let deadline = ContinuousClock.now + .seconds(10)
+        repeat {
+            if let idle = try files.claim() {
+                defer { idle.close() }
+                // Report the outcome of this stop. A separate foreground host
+                // can still appear in the next status query.
+                if let final = try files.record(), final.id == record.id, final.entry.state == "failed" {
+                    return Entry("failed", final.entry.detail)
+                }
+                return Entry("stopped")
+            }
+            usleep(100_000)
+        } while ContinuousClock.now < deadline
+        throw Failure("The \(service.rawValue) host has not stopped.")
+    }
+
+    static func worker(_ service: Service) throws {
+        guard let token = ProcessInfo.processInfo.environment["AXE_REMOTE_JOB"] else {
+            throw Failure("Start a service with axe remote service start.")
+        }
+        let job = try JSONDecoder().decode(Job.self, from: FileHandle.standardInput.readDataToEndOfFile())
+        guard job.id.uuidString == token else { throw Failure("Invalid service request.") }
+        let files = try Files(service)
+        guard let lease = try files.claim() else { throw Failure("The service is already running.") }
+        let stop = files.stopFile(job.id)
+        defer { unlink(stop.path); lease.close() }
+        guard !FileManager.default.fileExists(atPath: stop.path) else { return }
+        signal(SIGHUP, SIG_IGN)
+        let signals = [SIGTERM, SIGINT].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+            source.setEventHandler { try? Data().write(to: stop) }
+            source.resume()
+            return source
+        }
+        defer { signals.forEach { $0.cancel() } }
+        do {
+            try supervise(job, files, stop)
+        } catch {
+            try files.save(job.id, Entry("failed", "The \(service.rawValue) could not be run."))
+            throw error
+        }
+    }
+
+    /// What a host wrote to standard error, for whoever has to find out why it stopped. Started
+    /// afresh with each run; past a megabyte the file is put aside as `.log.1` and begun again,
+    /// so a host that runs for months keeps the last of what it said and no more.
+    private final class Log: @unchecked Sendable {
+        static let limit = 1 << 20
+        private let url: URL
+        private var size = 0
+        private var file: FileHandle?
+
+        init(_ url: URL) {
+            self.url = url
+            open()
+        }
+
+        private func open() {
+            _ = FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            file = try? FileHandle(forWritingTo: url)
+            size = 0
+        }
+
+        /// Reads until the host closes its end, on a thread of its own: a host must never wait
+        /// for its log to be written.
+        func follow(_ input: FileHandle) {
+            Thread.detachNewThread { [self] in
+                while true {
+                    let data = input.availableData
+                    if data.isEmpty { break }
+                    if size + data.count > Self.limit {
+                        try? file?.close()
+                        let old = url.appendingPathExtension("1")
+                        try? FileManager.default.removeItem(at: old)
+                        try? FileManager.default.moveItem(at: url, to: old)
+                        open()
+                    }
+                    try? file?.write(contentsOf: data)
+                    size += data.count
+                }
+                try? file?.close()
+            }
+        }
+    }
+
+    /// Where a service's log is, for `axe remote status` and the AXe Remote app to point at.
+    static func logURL(_ service: Service) -> URL? { try? Files(service).file("log") }
+
+    private static func supervise(_ job: Job, _ files: Files, _ stop: URL) throws {
+        let process = Process()
+        process.executableURL = job.executable
+        process.arguments = job.arguments
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "AXE_REMOTE_JOB")
+        environment["AXE_REMOTE_PARENT"] = "\(files.service.rawValue):\(getpid())"
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        let events = Pipe()
+        process.standardOutput = events
+        // Hosts send structured events on stdout. Diagnostic text can include
+        // sensitive data, so it must never reach the status file or block a pipe:
+        // it goes to a log of its own, which only the user can read.
+        let diagnostics = Pipe()
+        process.standardError = diagnostics
+        try process.run()
+        try? diagnostics.fileHandleForWriting.close()
+        Log(files.file("log")).follow(diagnostics.fileHandleForReading)
+        defer { if process.isRunning { process.terminate(); process.waitUntilExit() } }
+        var report = RemoteServiceReport(service: files.service, pid: Int(process.processIdentifier), label: job.label)
+        try files.save(job.id, report.entry)
+        var pending = Data()
+        var bytes = [UInt8](repeating: 0, count: 16384)
+        let input = events.fileHandleForReading
+        var fd = pollfd(fd: input.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        var stopping = false
+        while true {
+            if !stopping && process.isRunning && FileManager.default.fileExists(atPath: stop.path) {
+                stopping = true
+                process.terminate()
+            }
+            let result = poll(&fd, 1, 250)
+            if result < 0 && errno != EINTR { throw Failure("Cannot read host events.") }
+            guard result > 0 else {
+                if !process.isRunning { break }
+                continue
+            }
+            let count = read(fd.fd, &bytes, bytes.count)
+            if count < 0 && errno != EINTR { throw Failure("Cannot read host events.") }
+            if count <= 0 {
+                if !process.isRunning { break }
+                usleep(50_000)
+                continue
+            }
+            pending.append(contentsOf: bytes.prefix(count))
+            let previous = report.entry
+            while let end = pending.firstIndex(of: 10) {
+                report.consume(pending[..<end])
+                pending.removeSubrange(...end)
+            }
+            if pending.count > 65536 { pending.removeAll() }
+            if report.entry != previous { try files.save(job.id, report.entry) }
+        }
+        process.waitUntilExit()
+        let final = stopping ? Entry("stopped") : report.exited(process.terminationStatus)
+        try files.save(job.id, final)
+    }
+}

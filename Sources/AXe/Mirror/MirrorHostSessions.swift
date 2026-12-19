@@ -72,6 +72,7 @@ final class MirrorHostSessions: @unchecked Sendable {
                 self.onEvent?(ready)
             }
         }
+        endpoint.onHomeRelay = { [weak self] url in self?.onEvent?(["event": "homeRelay", "url": url ?? ""]) }
         endpoint.onFailed = { [weak self] message in self?.onFatal?(message) }
         endpoint.onWarning = { [weak self] code, message in
             mirrorNote("Warning: " + message)

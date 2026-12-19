@@ -26,7 +26,8 @@ struct RemoteCommand: AsyncParsableCommand {
         discussion: MirrorHelp.discussion + "\n\n" + MirrorHelp.hostOptions,
         subcommands: [MirrorStartCommand.self, RemoteMirrorCommand.self, MirrorPairCommand.self, RemoteDevicesCommand.self,
                       MirrorUnpairCommand.self, MirrorBuildCommand.self, MirrorPublishCommand.self, MirrorBuildsCommand.self,
-                      MirrorTestPairCommand.self],
+                      RemoteStatusCommand.self, RemoteServiceCommand.self, RemoteCaptureCommand.self,
+                      RemoteWorkerCommand.self, MirrorTestPairCommand.self],
         defaultSubcommand: MirrorStartCommand.self
     )
 }
@@ -61,7 +62,7 @@ enum MirrorHelp {
         }
     }
 
-    static let abstract = "Serve this Mac's simulators and builds to the AXe Mirror app on an iPhone or iPad."
+    static let abstract = "Share simulators and builds with AXe Mirror, and keep Xcode connected to an iPhone that is away."
 
     /// One line per thing a person can type. `MirrorHelpTests` checks that every subcommand shown
     /// to users is here, so a new one cannot be left out.
@@ -74,6 +75,9 @@ enum MirrorHelp {
         ("axe remote build", "Build an app and offer it to install."),
         ("axe remote publish <ipa>", "Offer a signed IPA to install."),
         ("axe remote builds", "List the builds on offer, and manage them."),
+        ("axe remote status", "Show the server and the bridge."),
+        ("axe remote service", "Run them in the background."),
+        ("axe remote capture", "Save where Xcode finds an iPhone."),
     ]
 
     static let usage = """
@@ -81,6 +85,10 @@ enum MirrorHelp {
     axe remote mirror --udid <udid> [--relay-url <relay-url>] [--demo --demo-app <demo-app>]
     axe remote pair [--name <name>] [--json] [--relay-url <relay-url>]
     axe remote devices [--json]
+    axe remote status [--json] [--watch]
+    axe remote service start|stop server|bridge
+    axe remote service setup bridge [--viewer <viewer>] [--udid <udid>] [--lan <lan>] [--capture] [--json]
+    axe remote capture --udid <udid>
     axe remote unpair <device>
     axe remote build (--project <project> | --workspace <workspace>) --scheme <scheme> [--notes <notes>]
     axe remote publish <ipa> [--notes <notes>]
@@ -97,6 +105,8 @@ enum MirrorHelp {
         \(table.joined(separator: "\n"))
 
         The host prints one JSON line per event, starting with the host ID. Logs go to standard error. Stop it with Ctrl+C, SIGTERM or SIGHUP.
+
+        axe remote service start server runs the same host in the background, and axe remote service start bridge keeps Xcode connected to a paired iPhone after it leaves this Mac's network (experimental: it needs an AXe Mirror with Developer VPN, and the iPhone trusted by Xcode). axe remote status shows both. The AXe Remote app for the Mac's menu bar uses the same commands.
 
         Each command has its own help, for example axe remote pair --help. The commands were under axe mirror before AXe 2.2, and still run from there.
         """
@@ -227,6 +237,9 @@ struct MirrorHostOptions: ParsableArguments {
 
     func run(mirror: MirrorSimulatorOptions, logger: AxeLogger) async throws {
         #if AXE_MIRROR
+        let personal = !mirror.demo && keyFile == nil && viewersFile == nil && !allowUnpaired
+        let lease = personal ? try RemoteServices.foreground(.server) : nil
+        defer { lease?.close() }
         // Without --udid no simulator is opened yet: the viewer chooses one (see `MirrorSimulatorList`).
         var simulator: FBSimulator?
         if let simulatorUDID = mirror.simulatorUDID { simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger) }
@@ -416,8 +429,10 @@ struct MirrorPairCommand: AsyncParsableCommand {
         let relays = await MirrorRelays.choose(explicit: relayURL, seed: MirrorRelays.seed(for: secret), record: relayList)
         let json = json
         let dates = ISO8601DateFormatter()
+        let vpnHostID = keyFile == nil && viewersFile == nil ? RemoteBridge.publicID() : nil
         let viewer = try await MirrorPairHost.run(hostSecret: secret, relays: relays, viewers: viewers,
-                                                  hostName: name ?? Host.current().localizedName ?? "Mac", lifetime: lifetime) { shown in
+                                                  hostName: name ?? Host.current().localizedName ?? "Mac",
+                                                  lifetime: lifetime, vpnHostID: vpnHostID) { shown in
             if json {
                 MirrorHost.emit(["event": "code", "code": MirrorPairingCode.display(shown.code), "link": shown.link,
                                  "expires": dates.string(from: shown.expires), "relay": shown.relay])
@@ -431,7 +446,9 @@ struct MirrorPairCommand: AsyncParsableCommand {
             }
         }
         if json {
-            MirrorHost.emit(["event": "paired", "viewer": viewer.id, "name": viewer.name])
+            var result = ["event": "paired", "viewer": viewer.id, "name": viewer.name]
+            result["vpnDeviceID"] = viewer.vpnDeviceID
+            MirrorHost.emit(result)
         } else {
             print("Paired with \(viewer.name).")
         }
@@ -502,7 +519,11 @@ struct RemoteDevicesCommand: AsyncParsableCommand {
         let dates = ISO8601DateFormatter()
         if json {
             // "viewers" is the name this list had in AXe 2.1, and scripts read it.
-            let list = viewers.map { ["id": $0.id, "name": $0.name, "paired": dates.string(from: $0.paired)] }
+            let list = viewers.map { viewer in
+                var item = ["id": viewer.id, "name": viewer.name, "paired": dates.string(from: viewer.paired)]
+                item["vpnDeviceID"] = viewer.vpnDeviceID
+                return item
+            }
             let data = try JSONSerialization.data(withJSONObject: ["viewers": list], options: [.sortedKeys, .withoutEscapingSlashes])
             print(String(decoding: data, as: UTF8.self))
         } else if viewers.isEmpty {
@@ -550,8 +571,7 @@ struct MirrorUnpairCommand: AsyncParsableCommand {
 /// readable by the user alone. The host ID viewers use is the public half.
 enum MirrorIdentity {
     static var keyURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("AXe/mirror/host.key")
+        RemoteHome.root.appendingPathComponent("mirror/host.key")
     }
 
     /// Reads the key, or creates it on first use. A key that exists is never replaced: not when it

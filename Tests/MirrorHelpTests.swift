@@ -41,7 +41,7 @@ struct MirrorHelpTests {
             #expect(inTable, "\(prefix) has no line in MirrorHelp.commands")
             #expect(inUsage, "\(prefix) is missing from MirrorHelp.usage")
         }
-        #expect(names == ["mirror", "pair", "devices", "unpair", "build", "publish", "builds"])
+        #expect(names == ["mirror", "pair", "devices", "unpair", "build", "publish", "builds", "status", "service", "capture"])
     }
 
     @Test("The table fits an 80-column terminal, so no line of it is wrapped")

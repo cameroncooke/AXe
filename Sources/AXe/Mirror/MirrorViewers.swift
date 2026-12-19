@@ -8,6 +8,7 @@ struct MirrorViewer: Codable, Equatable, Sendable {
     var id: String
     var name: String
     var paired: Date
+    var vpnDeviceID: String?
 }
 
 /// The list of paired viewers, kept in a file beside the host key and readable by the user alone.
@@ -78,8 +79,8 @@ struct MirrorViewers: Sendable {
     /// can be told from the others in `axe remote devices` and in the host's events, and removed
     /// by its name.
     @discardableResult
-    func add(id: String, name: String, now: Date = Date()) throws -> MirrorViewer {
-        var viewer = MirrorViewer(id: id, name: Self.clean(name), paired: now)
+    func add(id: String, name: String, now: Date = Date(), vpnDeviceID: String? = nil) throws -> MirrorViewer {
+        var viewer = MirrorViewer(id: id, name: Self.clean(name), paired: now, vpnDeviceID: vpnDeviceID)
         try change { viewers in
             viewers.removeAll { $0.id == id }
             viewer.name = Self.unique(viewer.name, among: viewers.map(\.name))
