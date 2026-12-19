@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.developer.networking.networkextension</key>
+    <array><string>packet-tunnel-provider</string></array>
+    <key>keychain-access-groups</key>
+    <array>
+        <!-- Keep the existing viewer key in the app's original group. -->
+        <string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+        <string>$(AppIdentifierPrefix)com.cameroncooke.axemirror.dev.vpn.shared</string>
+    </array>
+</dict>
+</plist>

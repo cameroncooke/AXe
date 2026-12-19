@@ -1,0 +1,56 @@
+# Build an opt-in variant without changing the signing requirements of project.yml.
+include:
+  - project.yml
+name: AXeMirrorVPN
+targets:
+  AXeMirror:
+    sources:
+      - VPN
+      - path: ../AXeVPNAgent/Shared
+      - path: ../AXeVPNAgent/App/VPNManager.swift
+    dependencies:
+      - sdk: NetworkExtension.framework
+      - target: AXeMirrorTunnel
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cameroncooke.axemirror.dev
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) AXE_MIRROR AXE_MIRROR_VPN
+        CODE_SIGN_ENTITLEMENTS: MirrorVPN.entitlements
+    info:
+      path: MirrorVPN-Info.plist
+      properties:
+        CFBundleDisplayName: AXe Mirror Dev
+        AXeKeychainGroup: $(AppIdentifierPrefix)com.cameroncooke.axemirror.dev.vpn.shared
+  AXeMirrorTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../AXeVPNAgent/Tunnel
+      - path: ../AXeVPNAgent/Shared
+    dependencies:
+      - package: IrohFFI
+        product: IrohLib
+      - sdk: NetworkExtension.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cameroncooke.axemirror.dev.tunnel
+        CODE_SIGN_ENTITLEMENTS: MirrorTunnel.entitlements
+        DEVELOPMENT_TEAM: BR6WD3M6ZD
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.2"
+        CURRENT_PROJECT_VERSION: "43"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: MirrorTunnel-Info.plist
+      properties:
+        CFBundleDisplayName: AXe Mirror Dev VPN
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AXeKeychainGroup: $(AppIdentifierPrefix)com.cameroncooke.axemirror.dev.vpn.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider

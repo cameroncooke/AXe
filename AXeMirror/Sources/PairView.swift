@@ -146,9 +146,16 @@ struct PairView: View {
                 Text("axe remote")
                     .font(.body.monospaced().weight(.semibold))
                     .textSelection(.enabled)
+#if AXE_MIRROR_VPN
+                Text("Then tap Mirror beside this Mac. Developer VPN is a separate option for Xcode.")
+                    .multilineTextAlignment(.center)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+#else
                 Text("Then tap the Mac in the list.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+#endif
             }
             Button {
                 dismiss()

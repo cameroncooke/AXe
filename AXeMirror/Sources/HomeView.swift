@@ -20,6 +20,10 @@ struct HomeView: View {
     @State private var pairing = false
     @State private var showingAbout = false
     @State private var forgetting: PairedHost?
+#if AXE_MIRROR_VPN
+    @State private var vpnHost: PairedHost?
+    @State private var pairAfterVPN = false
+#endif
 
     var body: some View {
         NavigationStack {
@@ -53,11 +57,19 @@ struct HomeView: View {
                         Button { pairing = true } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "qrcode.viewfinder")
+#if AXE_MIRROR_VPN
+                                Text("Add Mac")
+#else
                                 Text("Pair")
+#endif
                             }
                             .font(.subheadline.weight(.semibold))
                         }
+#if AXE_MIRROR_VPN
+                        .accessibilityLabel("Pair another Mac")
+#else
                         .accessibilityLabel("Pair a Mac")
+#endif
                         .accessibilityIdentifier("home.pairToolbar")
                     }
                 }
@@ -68,6 +80,24 @@ struct HomeView: View {
         }
         .sheet(isPresented: $pairing) { PairView(model: model) }
         .sheet(isPresented: $showingAbout) { AboutView(model: model) }
+#if AXE_MIRROR_VPN
+        .modifier(VPNStatusMonitor(vpn: model.vpn))
+        .sheet(item: $vpnHost, onDismiss: {
+            if pairAfterVPN {
+                pairAfterVPN = false
+                pairing = true
+            }
+        }) { host in
+            MirrorVPNView(host: host, vpn: model.vpn, hosts: model.hosts) { pairAfterVPN = true }
+        }
+        .alert("Could not remove the previous VPN", isPresented: Binding(
+            get: { model.vpnRemovalError != nil }, set: { if !$0 { model.vpnRemovalError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("\(model.vpnRemovalError ?? "") Check the AXe Mirror VPN in Settings before you reconnect.")
+        }
+#endif
     }
 
     /// With no Mac paired yet: what the app does, the three things to do on the Mac, and the way
@@ -105,6 +135,15 @@ struct HomeView: View {
     private func welcomeHero(width: CGFloat) -> some View {
         VStack(spacing: 8) {
             Artwork(scene: .mirroring, width: width)
+#if AXE_MIRROR_VPN
+            Text("Pair your first Mac")
+                .font(.title2.weight(.bold))
+                .multilineTextAlignment(.center)
+            Text("Pair once for Mirror and Developer VPN. You choose when to use each one.")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+#else
             Text("Your simulator, in your hand")
                 .font(.title2.weight(.bold))
                 .multilineTextAlignment(.center)
@@ -112,6 +151,7 @@ struct HomeView: View {
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+#endif
         }
     }
 
@@ -173,9 +213,7 @@ struct HomeView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The Macs this device is paired with, under a picture of what the app does. Each Mac is a
-    /// card with one action, Connect, the one filled button on the screen; pairing another and the
-    /// demo are two quieter buttons beneath, and what to run on the Mac is one line under those.
+    /// The Macs this device is paired with, under a picture of what the app does.
     /// On a wide screen the picture stands at one side and the Macs at the other.
     private var list: some View {
         GeometryReader { proxy in
@@ -183,14 +221,27 @@ struct HomeView: View {
             ScrollView {
                 Group {
                     if balance.wide {
+#if AXE_MIRROR_VPN
+                        HStack(alignment: .center, spacing: 24) {
+                            hero(width: balance.short ? 180 : 240).frame(maxWidth: 290)
+                            macs.frame(maxWidth: 390)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, minHeight: proxy.size.height * 0.9)
+#else
                         HStack(alignment: .center, spacing: 44) {
                             hero(width: balance.short ? 220 : 300).frame(width: 330)
                             macs.frame(width: 390)
                         }
                         .frame(maxWidth: .infinity, minHeight: proxy.size.height * 0.9)
+#endif
                     } else {
                         VStack(spacing: 24) {
+#if AXE_MIRROR_VPN
+                            hero(width: balance.short ? 120 : 172)
+#else
                             hero(width: 250)
+#endif
                             macs
                         }
                         .padding(.horizontal, 18)
@@ -216,13 +267,40 @@ struct HomeView: View {
     private func hero(width: CGFloat) -> some View {
         VStack(spacing: 8) {
             Artwork(scene: .mirroring, width: width)
+#if AXE_MIRROR_VPN
+            Text("Your paired Macs").font(.title2.weight(.bold)).multilineTextAlignment(.center)
+            Text("Use Mirror for simulators and builds. Turn on Developer VPN to let Xcode reach this device.")
+                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+#else
             Text("Your simulator, in your hand").font(.title2.weight(.bold)).multilineTextAlignment(.center)
             Text("Open a Mac to use its simulators and install its builds.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+#endif
         }
     }
 
     private var macs: some View {
+#if AXE_MIRROR_VPN
+        VStack(spacing: 14) {
+            ForEach(model.hosts) { host in
+                DeveloperMacCard(
+                    host: host, vpn: model.vpn,
+                    mirror: { stream = model.destination(for: host) },
+                    developerVPN: { vpnHost = host },
+                    forget: { forgetting = host }
+                )
+            }
+            Button("Pair Another Mac", systemImage: "qrcode.viewfinder") { pairing = true }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+                .accessibilityIdentifier("home.pairAnother")
+            if let demo = model.demo {
+                Button("Try the Demo", systemImage: "play.circle") { stream = demo }
+                    .accessibilityIdentifier("home.demo")
+            }
+        }
+#else
         VStack(alignment: .leading, spacing: 10) {
             Text("Your Macs").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 6)
             ForEach(model.hosts) { macCard($0) }
@@ -245,8 +323,10 @@ struct HomeView: View {
             Text("Start the host on your Mac with **axe remote**, then tap Connect.")
                 .font(.footnote).foregroundStyle(.secondary).padding(.leading, 6).padding(.top, 2)
         }
+#endif
     }
 
+#if !AXE_MIRROR_VPN
     /// One paired Mac. The card connects; forgetting the Mac is behind the three dots, or a press
     /// and hold.
     private func macCard(_ host: PairedHost) -> some View {
@@ -296,6 +376,7 @@ struct HomeView: View {
             Button("Forget This Mac", systemImage: "trash", role: .destructive) { forgetting = host }
         }
     }
+#endif
 }
 
 /// Version, links and the short story of how the app works.
@@ -316,8 +397,13 @@ struct AboutView: View {
                     Link(destination: URL(string: "https://axe-cli.com")!) { Label("AXe for your Mac", systemImage: "terminal") }
                 }
                 Section("Privacy") {
+#if AXE_MIRROR_VPN
+                    Text("No account, no tracking, no analytics. This device stores your paired Macs and separate keys for Mirror and the optional developer VPN. iOS saves the VPN configuration when you approve it.")
+                        .font(.subheadline)
+#else
                     Text("No account, no tracking, no analytics. This device keeps a random identity key and the list of Macs you paired with; nothing else is stored.")
                         .font(.subheadline)
+#endif
                 }
                 Section {
                     LabeledContent("Version", value: "\(model.version) (\(model.build))")

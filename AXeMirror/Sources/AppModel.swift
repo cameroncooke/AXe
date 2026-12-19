@@ -11,6 +11,7 @@ struct PairedHost: Codable, Identifiable, Equatable {
     var homeRelay: String       // where the Mac listened when it was paired; empty for iroh's public relays
     var relays: [String]
     var paired: Date
+    var vpnHostID: String?
 }
 
 /// What a stream connects to: one of the user's Macs, or the public demo.
@@ -26,6 +27,10 @@ struct StreamDestination: Identifiable, Equatable {
 @MainActor
 @Observable
 final class AppModel {
+#if AXE_MIRROR_VPN
+    let vpn = VPNManager(profileName: "AXe Mirror VPN")
+    var vpnRemovalError: String?
+#endif
     private(set) var hosts: [PairedHost] = []
     private(set) var config = MirrorConfig.builtIn
     /// Our relays in order of preference; empty means iroh's public relays.
@@ -97,11 +102,26 @@ final class AppModel {
         await loadSettings()
         guard !Task.isCancelled else { return .failure(.cancelled) }
         let name = UIDevice.current.name
-        let result = await MirrorPairClient.pair(code: code, name: name, viewerSecret: identity, relays: pairingRelays)
+        // A missing VPN entitlement or locked Keychain must not block ordinary Mirror pairing.
+#if AXE_MIRROR_VPN && !targetEnvironment(simulator)
+        let vpnID = try? await VPNManager.publicDeviceID()
+        guard !Task.isCancelled else { return .failure(.cancelled) }
+#else
+        let vpnID: String? = nil
+#endif
+        let result = await MirrorPairClient.pair(code: code, name: name, viewerSecret: identity,
+                                                 relays: pairingRelays, vpnDeviceID: vpnID)
         guard !Task.isCancelled else { return .failure(.cancelled) }
         switch result {
         case .success(let reply):
-            let host = PairedHost(id: reply.hostId, name: reply.name, homeRelay: reply.homeRelay, relays: reply.relays, paired: Date())
+            let host = PairedHost(id: reply.hostId, name: reply.name, homeRelay: reply.homeRelay,
+                                  relays: reply.relays, paired: Date(), vpnHostID: vpnID == nil ? nil : reply.vpnHostID)
+#if AXE_MIRROR_VPN
+            if let previous = hosts.first(where: { $0.id == host.id }), previous.vpnHostID != host.vpnHostID {
+                _ = await removeVPN(for: previous)
+                guard !Task.isCancelled else { return .failure(.cancelled) }
+            }
+#endif
             hosts.removeAll { $0.id == host.id }
             hosts.append(host)
             save()
@@ -114,9 +134,30 @@ final class AppModel {
     }
 
     func remove(_ host: PairedHost) {
+#if AXE_MIRROR_VPN
+        Task {
+            guard await removeVPN(for: host) else { return }
+            hosts.removeAll { $0 == host }
+            save()
+        }
+#else
         hosts.removeAll { $0.id == host.id }
         save()
+#endif
     }
+
+#if AXE_MIRROR_VPN
+    private func removeVPN(for host: PairedHost) async -> Bool {
+        guard let id = host.vpnHostID else { return true }
+        do {
+            try await vpn.removeProfile(for: id)
+            return true
+        } catch {
+            vpnRemovalError = error.localizedDescription
+            return false
+        }
+    }
+#endif
 
     private func save() {
         let encoder = JSONEncoder()

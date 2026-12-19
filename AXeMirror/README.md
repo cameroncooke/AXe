@@ -2,6 +2,8 @@
 
 AXe Mirror is the iPhone and iPad app that shows an iOS Simulator running on your Mac. You see the simulator's screen live and touch it from the device in your hand.
 
+For development access from the Mac to a physical device, see [AXe Mirror Dev](DEVELOPER-VPN.md). It adds a separate, optional VPN to the same pairing screen. The standard app and simulator streaming work without it.
+
 The app is the viewer for the `axe remote` command. The Mac runs the host:
 
 ```bash
