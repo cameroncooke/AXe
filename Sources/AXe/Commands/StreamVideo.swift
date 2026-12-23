@@ -186,8 +186,8 @@ struct StreamVideo: AsyncParsableCommand {
             let frameStartTime = Date()
 
             do {
-                let screenshotData = try await VideoFrameUtilities.captureScreenshotData(from: simulator)
-                let processedData = try await VideoFrameUtilities.processJPEGData(screenshotData, scale: scale, quality: quality)
+                let screenshotImage = try await VideoFrameUtilities.captureScreenshotImage(from: simulator)
+                let processedData = try VideoFrameUtilities.encodeJPEG(screenshotImage, scale: scale, quality: quality)
 
                 switch format {
                 case .mjpeg:

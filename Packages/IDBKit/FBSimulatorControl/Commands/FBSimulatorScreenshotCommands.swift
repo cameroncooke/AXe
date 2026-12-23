@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+import CoreGraphics
 import FBControlCore
 import Foundation
 
@@ -43,6 +44,14 @@ public final class FBSimulatorScreenshotCommands: NSObject, FBiOSTargetCommand {
     }
   }
 
+  fileprivate func takeScreenshotImageAsync() async throws -> CGImage {
+    let image = try await connectToImage()
+    guard let frame = image.image() else {
+      throw FBSimulatorError.describe("No Image available to capture").build()
+    }
+    return frame
+  }
+
   private func connectToImage() async throws -> FBSimulatorImage {
     if let image = self.image {
       return image
@@ -60,5 +69,9 @@ extension FBSimulator: AsyncScreenshotCommands {
 
   public func takeScreenshot(format: FBScreenshotFormat) async throws -> Data {
     try await screenshotCommands().takeScreenshotAsync(format: format)
+  }
+
+  public func takeScreenshotImage() async throws -> CGImage {
+    try await screenshotCommands().takeScreenshotImageAsync()
   }
 }

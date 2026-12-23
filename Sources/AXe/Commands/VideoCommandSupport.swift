@@ -58,12 +58,15 @@ final class SignalObserver {
 
 enum VideoProcessingError: LocalizedError, UserFacingError {
     case failedToDecodeImage
+    case failedToEncodeImage
     case failedToAllocatePixelBuffer
 
     var userFacingDescription: String {
         switch self {
         case .failedToDecodeImage:
             return "AXe could not decode a simulator video frame."
+        case .failedToEncodeImage:
+            return "AXe could not encode a simulator video frame."
         case .failedToAllocatePixelBuffer:
             return "AXe could not allocate memory for a simulator video frame."
         }
@@ -104,6 +107,54 @@ struct VideoFrameUtilities {
         } catch {
             try FBSimulatorNativeContextReader.requireTouchDisplay(for: simulator)
             throw error
+        }
+    }
+
+    @MainActor
+    static func captureScreenshotImage(from simulator: FBSimulator) async throws -> CGImage {
+        do {
+            return try await simulator.takeScreenshotImage()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try FBSimulatorNativeContextReader.requireTouchDisplay(for: simulator)
+            throw error
+        }
+    }
+
+    static func encodeJPEG(_ image: CGImage, scale: Double, quality: Int) throws -> Data {
+        try autoreleasepool {
+            let width = max(1, Int(Double(image.width) * scale))
+            let height = max(1, Int(Double(image.height) * scale))
+            guard let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            ) else {
+                throw VideoProcessingError.failedToAllocatePixelBuffer
+            }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let frame = context.makeImage() else {
+                throw VideoProcessingError.failedToAllocatePixelBuffer
+            }
+
+            let data = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(
+                data, UTType.jpeg.identifier as CFString, 1, nil
+            ) else {
+                throw VideoProcessingError.failedToEncodeImage
+            }
+            let options = [kCGImageDestinationLossyCompressionQuality: Double(quality) / 100.0] as CFDictionary
+            CGImageDestinationAddImage(destination, frame, options)
+            guard CGImageDestinationFinalize(destination) else {
+                throw VideoProcessingError.failedToEncodeImage
+            }
+            return data as Data
         }
     }
 
