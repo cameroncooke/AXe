@@ -2,12 +2,10 @@ import Foundation
 import FBSimulatorControl
 @preconcurrency import FBControlCore
 import AVFoundation
+import CoreGraphics
 import ImageIO
 import os
 import UniformTypeIdentifiers
-#if os(macOS)
-import AppKit
-#endif
 
 actor CancellationFlag {
     private(set) var value = false
@@ -114,40 +112,37 @@ struct VideoFrameUtilities {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
-    static func processJPEGData(_ data: Data, scale: Double, quality: Int) async throws -> Data {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceGetCount(source) > 0,
-              CGImageSourceCreateImageAtIndex(
-                source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-              ) != nil,
-              CGImageSourceGetStatus(source) == .statusComplete,
-              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else {
-            throw VideoProcessingError.failedToDecodeImage
-        }
-
-        let imageType = CGImageSourceGetType(source)
-        if let imageType, CFEqual(imageType, UTType.jpeg.identifier as CFString) {
-            // Require a complete standalone frame, even when ImageIO tolerates truncation.
-            let endOfImage: [UInt8] = [0xff, 0xd9]
-            guard data.suffix(endOfImage.count).elementsEqual(endOfImage) else {
+    static func processJPEGData(_ data: Data, scale: Double, quality: Int) throws -> Data {
+        try autoreleasepool {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  CGImageSourceGetCount(source) > 0,
+                  let image = CGImageSourceCreateImageAtIndex(
+                    source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+                  ),
+                  CGImageSourceGetStatus(source) == .statusComplete,
+                  CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else {
                 throw VideoProcessingError.failedToDecodeImage
             }
-        } else if let imageType, CFEqual(imageType, UTType.png.identifier as CFString) {
-            let endChunk: [UInt8] = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]
-            guard data.suffix(endChunk.count).elementsEqual(endChunk) else {
-                throw VideoProcessingError.failedToDecodeImage
-            }
-        }
 
-        if scale < 1.0 {
-            return try await scaleJPEGData(data, scale: scale, quality: quality)
-        } else if quality != 80 {
-            return try await reencodeJPEGData(data, quality: quality)
+            let imageType = CGImageSourceGetType(source)
+            if let imageType, CFEqual(imageType, UTType.jpeg.identifier as CFString) {
+                // Require a complete standalone frame, even when ImageIO tolerates truncation.
+                let endOfImage: [UInt8] = [0xff, 0xd9]
+                guard data.suffix(endOfImage.count).elementsEqual(endOfImage) else {
+                    throw VideoProcessingError.failedToDecodeImage
+                }
+                if scale == 1, quality == 80 {
+                    return data
+                }
+            } else if let imageType, CFEqual(imageType, UTType.png.identifier as CFString) {
+                let endChunk: [UInt8] = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]
+                guard data.suffix(endChunk.count).elementsEqual(endChunk) else {
+                    throw VideoProcessingError.failedToDecodeImage
+                }
+            }
+
+            return try encodeJPEG(image, scale: scale, quality: quality)
         }
-        if let imageType, CFEqual(imageType, UTType.jpeg.identifier as CFString) {
-            return data
-        }
-        return try await reencodeJPEGData(data, quality: quality)
     }
 
     static func computeDimensions(for image: CGImage, scale: Double) -> (width: Int, height: Int) {
@@ -158,68 +153,51 @@ struct VideoFrameUtilities {
         return (max(evenWidth, 2), max(evenHeight, 2))
     }
 
-    private static func scaleJPEGData(_ data: Data, scale: Double, quality: Int) async throws -> Data {
-        #if os(macOS)
-        guard let image = makeCGImage(from: data) else {
-            throw VideoProcessingError.failedToDecodeImage
-        }
+    static func encodeJPEG(_ image: CGImage, scale: Double, quality: Int) throws -> Data {
         let width = max(1, Int(Double(image.width) * scale))
         let height = max(1, Int(Double(image.height) * scale))
         return try encodeJPEG(image, width: width, height: height, quality: quality)
-        #else
-        return data
-        #endif
     }
 
-    private static func reencodeJPEGData(_ data: Data, quality: Int) async throws -> Data {
-        #if os(macOS)
-        guard let image = makeCGImage(from: data) else {
-            throw VideoProcessingError.failedToDecodeImage
-        }
-        return try encodeJPEG(image, width: image.width, height: image.height, quality: quality)
-        #else
-        return data
-        #endif
-    }
-
-    #if os(macOS)
     private static func encodeJPEG(
         _ image: CGImage,
         width: Int,
         height: Int,
         quality: Int
     ) throws -> Data {
-        guard let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: width,
-            pixelsHigh: height,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ), let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
-            throw VideoProcessingError.failedToAllocatePixelBuffer
-        }
+        try autoreleasepool {
+            guard let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            ) else {
+                throw VideoProcessingError.failedToAllocatePixelBuffer
+            }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let scaledImage = context.makeImage() else {
+                throw VideoProcessingError.failedToAllocatePixelBuffer
+            }
 
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        context.imageInterpolation = .high
-        context.cgContext.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        context.flushGraphics()
-        NSGraphicsContext.restoreGraphicsState()
-
-        guard let data = bitmap.representation(
-            using: .jpeg,
-            properties: [.compressionFactor: Double(quality) / 100.0]
-        ) else {
-            throw VideoProcessingError.failedToDecodeImage
+            let data = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(
+                data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil
+            ) else {
+                throw VideoProcessingError.failedToDecodeImage
+            }
+            CGImageDestinationAddImage(destination, scaledImage, [
+                kCGImageDestinationLossyCompressionQuality: Double(quality) / 100.0
+            ] as CFDictionary)
+            guard CGImageDestinationFinalize(destination) else {
+                throw VideoProcessingError.failedToDecodeImage
+            }
+            return data as Data
         }
-        return data
     }
-    #endif
 }
 
 final class H264StreamRecorder: @unchecked Sendable {

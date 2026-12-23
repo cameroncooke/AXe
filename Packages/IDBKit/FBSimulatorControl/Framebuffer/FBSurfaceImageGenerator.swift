@@ -17,6 +17,7 @@ public final class FBSurfaceImageGenerator: NSObject, FBFramebufferConsumer {
 
   private let logger: (any FBControlCoreLogger)?
   private let scaleFilter: CIFilter?
+  private let ciContext = CIContext(options: [.cacheIntermediates: false])
 
   private var surface: IOSurface?
   private var lastSeedValue: UInt32 = 0
@@ -65,7 +66,6 @@ public final class FBSurfaceImageGenerator: NSObject, FBFramebufferConsumer {
     guard let surface = self.surface else {
       return nil
     }
-    let context = CIContext(options: nil)
     var ciImage = CIImage(ioSurface: unsafeBitCast(surface, to: IOSurfaceRef.self))
     if let scaleFilter = self.scaleFilter {
       scaleFilter.setValue(ciImage, forKey: kCIInputImageKey)
@@ -73,7 +73,7 @@ public final class FBSurfaceImageGenerator: NSObject, FBFramebufferConsumer {
       scaleFilter.setValue(ciImage, forKey: kCIInputImageKey)
     }
 
-    return context.createCGImage(ciImage, from: ciImage.extent)
+    return ciContext.createCGImage(ciImage, from: ciImage.extent)
   }
 
   // MARK: - FBFramebufferConsumer

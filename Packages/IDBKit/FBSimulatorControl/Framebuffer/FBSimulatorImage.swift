@@ -81,27 +81,29 @@ public final class FBSimulatorImage: NSObject {
   }
 
   private class func imageData(from image: CGImage?, type: UTType) throws -> Data {
-    guard let image else {
-      throw
-        FBSimulatorError
-        .describe("No Image available to encode")
-        .build()
-    }
+    try autoreleasepool {
+      guard let image else {
+        throw
+          FBSimulatorError
+          .describe("No Image available to encode")
+          .build()
+      }
 
-    let data = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, type.identifier as CFString, 1, nil) else {
-      throw
-        FBSimulatorError
-        .describe("Could not create image destination")
-        .build()
+      let data = NSMutableData()
+      guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, type.identifier as CFString, 1, nil) else {
+        throw
+          FBSimulatorError
+          .describe("Could not create image destination")
+          .build()
+      }
+      CGImageDestinationAddImage(destination, image, nil)
+      if !CGImageDestinationFinalize(destination) {
+        throw
+          FBSimulatorError
+          .describe("Could not finalize the creation of the Image")
+          .build()
+      }
+      return data as Data
     }
-    CGImageDestinationAddImage(destination, image, nil)
-    if !CGImageDestinationFinalize(destination) {
-      throw
-        FBSimulatorError
-        .describe("Could not finalize the creation of the Image")
-        .build()
-    }
-    return data as Data
   }
 }
