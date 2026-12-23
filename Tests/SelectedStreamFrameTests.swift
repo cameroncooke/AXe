@@ -86,6 +86,19 @@ struct SelectedStreamFrameTests {
         }
     }
 
+    @Test(arguments: ["mjpeg", "raw", "ffmpeg", "bgra"])
+    func truncatedIDATWithIntactIENDIsRejected(format: String) async throws {
+        let format = try #require(StreamVideo.OutputFormat(rawValue: format))
+        let complete = try png(width: 1024, height: 1024, rgba: [UInt8](repeating: 255, count: 1024 * 1024 * 4))
+        let idat = try #require(complete.range(of: Data("IDAT".utf8)))
+        // Keep the zlib header and the complete IEND chunk, but omit the compressed pixels.
+        let truncated = complete.prefix(idat.upperBound + 2) + complete.suffix(12)
+
+        await #expect(throws: VideoProcessingError.failedToDecodeImage) {
+            _ = try await SelectedStreamFrame.encode(png: truncated, format: format, scale: 1, quality: 80)
+        }
+    }
+
     private func solidPNG() throws -> Data {
         try png(width: 4, height: 3, rgba: Array(repeating: [UInt8(255), 0, 0, 255], count: 12).flatMap { $0 })
     }

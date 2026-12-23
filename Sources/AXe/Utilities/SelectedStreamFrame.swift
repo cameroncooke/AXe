@@ -32,10 +32,10 @@ enum SelectedStreamFrame {
                   let source = CGImageSourceCreateWithData(png as CFData, nil),
                   CGImageSourceGetCount(source) == 1,
                   CGImageSourceGetType(source).map({ CFEqual($0, "public.png" as CFString) }) == true,
-                  CGImageSourceGetStatus(source) == .statusComplete,
-                  CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
                   let image = CGImageSourceCreateImageAtIndex(source, 0,
                     [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+                  CGImageSourceGetStatus(source) == .statusComplete,
+                  CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
                   image.width > 0, image.height > 0,
                   Double(image.width) * Double(image.height) <= 64_000_000 else {
                 throw VideoProcessingError.failedToDecodeImage
