@@ -1,6 +1,7 @@
 """Read a paired device's public Bonjour record and check CoreDevice's live state."""
 
 import asyncio
+import base64
 import ipaddress
 import json
 import os
@@ -23,14 +24,15 @@ def home():
     return Path(given) if given.startswith("/") else Path.home() / "Library/Application Support/AXe"
 
 
-def event(name, **fields):
+def event(name, /, **fields):
+    # The event's name is taken by position only: a field may itself be called "name".
     print(json.dumps(dict(event=name, **fields)), flush=True)
 
 
 @asynccontextmanager
-async def child(*args, stdout=asyncio.subprocess.PIPE):
+async def child(*args, stdout=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL):
     proc = await asyncio.create_subprocess_exec(
-        *args, stdin=asyncio.subprocess.DEVNULL, stdout=stdout,
+        *args, stdin=stdin, stdout=stdout,
         stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
     try:
         yield proc
@@ -59,13 +61,22 @@ async def info(udid, operation="details"):
     return json.loads(raw)["result"]
 
 
+# What the bridge and its relay exit with when Xcode has forgotten the device they were started for.
+NOT_PAIRED = 3
+
+
+class NotPaired(ValueError):
+    """Xcode on this Mac does not have the device as paired: it never met it, or has since
+    forgotten it."""
+
+
 async def paired(udid):
     record = await info(udid)
     props = record["properties"]
     conn = props["connection"]
     if (props["hardware"].get("udid") != udid or props["hardware"]["reality"] != "physical"
             or conn.get("pairingState") != "paired"):
-        raise ValueError("Select an already paired physical device by hardware UDID.")
+        raise NotPaired("Select an already paired physical device by hardware UDID.")
     return record["identifier"], conn
 
 
@@ -130,9 +141,130 @@ def remote_record(file):
     return profile
 
 
+def device_record(text):
+    """A fresh public Bonjour record from the selected device's authenticated VPN."""
+    if len(b"axe-device/1 ") + len(text.encode("utf-8")) > 512:
+        raise ValueError("Device discovery record exceeds the datagram limit.")
+
+    def unique(fields):
+        result = {}
+        for key, value in fields:
+            if key in result:
+                raise ValueError("Duplicate device discovery field.")
+            result[key] = value
+        return result
+
+    record = json.loads(text, object_pairs_hook=unique)
+    if (not isinstance(record, dict) or set(record) != {"name", "port", "txt"}
+            or not isinstance(record["name"], str) or type(record["port"]) is not int
+            or not isinstance(record["txt"], str)):
+        raise ValueError("Invalid device discovery fields.")
+    raw = base64.b64decode(record["txt"], validate=True)
+    if not 1 <= len(raw) <= 384 or base64.b64encode(raw).decode("ascii") != record["txt"]:
+        raise ValueError("Invalid device discovery TXT encoding.")
+    fields, offset, keys = [], 0, set()
+    while offset < len(raw):
+        length = raw[offset]
+        offset += 1
+        if not length or offset + length > len(raw):
+            raise ValueError("Incomplete device discovery TXT record.")
+        field = raw[offset:offset + length].decode("ascii")
+        offset += length
+        key = field.partition("=")[0].lower()
+        if key in keys:
+            raise ValueError("Duplicate device discovery TXT field.")
+        keys.add(key)
+        fields.append(field)
+    # dns-sd takes one argument per TXT string. Keep their bytes and order unchanged.
+    encoded = b"".join(bytes([len(field.encode("ascii"))]) + field.encode("ascii") for field in fields)
+    if encoded != raw:
+        raise ValueError("Device discovery TXT did not round-trip.")
+    profile = dict(instance=record["name"], port=record["port"], txt=fields, txtData=record["txt"])
+    validate(profile)
+    return profile
+
+
 def resolved_device(message, instance):
     prefix = f"Resolved bonjour advert {instance} to identity associated with udid "
     return message[len(prefix):] if message.startswith(prefix) else None
+
+
+def resolved_instance(message, udid):
+    """The advert Apple's daemon has just matched to this device, when the line says so."""
+    match = re.fullmatch(r"Resolved bonjour advert ([0-9A-F-]{36}) to identity associated with udid "
+                         + re.escape(udid), message)
+    return match[1] if match else None
+
+
+async def lookup(instance):
+    """The port and host a live RemotePairing advert names, or None once the advert has gone."""
+    async def first(lines):
+        async for line in lines:
+            match = re.search(rb" can be reached at (\S+?):(\d+) ", line)
+            if match and 49152 <= int(match[2]) <= 65535:
+                return int(match[2]), match[1].decode()
+        return None
+
+    async with child(DNS, "-L", instance, SERVICE, "local.") as proc:
+        try:
+            return await asyncio.wait_for(first(proc.stdout), 3)
+        except asyncio.TimeoutError:
+            return None
+
+
+async def address(host):
+    """The private IPv4 address a Bonjour host name has on this network, or None."""
+    async def first(lines):
+        async for line in lines:
+            match = re.search(rb"\s(\d+\.\d+\.\d+\.\d+)\s+\d+\s*$", line)
+            if match:
+                try:
+                    return private_ip(match[1].decode())
+                except ValueError:
+                    pass
+        return None
+
+    async with child(DNS, "-G", "v4", host) as proc:
+        try:
+            return await asyncio.wait_for(first(proc.stdout), 3)
+        except asyncio.TimeoutError:
+            return None
+
+
+async def inventory(udid):
+    """How CoreDevice's own list has the paired device: its connection's state and transport."""
+    # "device info details" tries the old Wi-Fi address during a handoff.
+    # Read the local inventory until the device has left that network.
+    listing = json.loads(await output("/usr/bin/xcrun", "devicectl", "list", "devices",
+                                      "-q", "-t", "8", "-j", "-"))
+    for item in listing["result"]["devices"]:
+        props = item["properties"]
+        hardware = props["hardware"]
+        if hardware.get("udid") == udid and hardware.get("reality") == "physical":
+            if props["connection"].get("pairingState") == "paired":
+                return props["connection"]
+    raise NotPaired("Select a paired physical device by hardware UDID.")
+
+
+async def connection_state(udid):
+    return (await inventory(udid))["state"]
+
+
+async def look(udid):
+    """One read of Xcode's list: how it has the device ({} when it does not, or could not be
+    read), and whether it was read and does not have the device as paired. A list that could
+    not be read says nothing either way."""
+    try:
+        return await inventory(udid), False
+    except NotPaired:
+        return {}, True
+    except (RuntimeError, ValueError, KeyError, TypeError, asyncio.TimeoutError):
+        return {}, False
+
+
+async def forgotten(udid):
+    """True only when Xcode's list was read and does not have the device as paired."""
+    return (await look(udid))[1]
 
 
 def profile_path(udid):
@@ -141,8 +273,15 @@ def profile_path(udid):
     return home() / "remote-device" / (udid + ".json")
 
 
+def save(profile):
+    target = profile_path(profile["udid"])
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=target.parent, delete=False) as stream:
+        json.dump(profile, stream)
+    os.replace(stream.name, target)
+
+
 async def capture(udid):
-    target = profile_path(udid)
     device, _ = await paired(udid)
     records = await browse()
     if not records:
@@ -157,10 +296,7 @@ async def capture(udid):
                 continue
             profile = dict(udid=udid, device=device, instance=instance, port=port, txt=txt)
             version = validate(profile)
-            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile("w", dir=target.parent, delete=False) as stream:
-                json.dump(profile, stream)
-            os.replace(stream.name, target)
+            save(profile)
             event("captured", port=port, version=version)
             return
     raise RuntimeError("No live advert matched this UDID in Apple's log. Rejoin Wi-Fi and retry.")

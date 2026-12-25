@@ -29,7 +29,11 @@ targets:
   AXeVPNAgent:
     templates: [VPN]
     type: application
-    sources: [App, Shared]
+    sources:
+      - App
+      - Shared
+      - path: ../Sources/AXe/Mirror/Shared/DeveloperPairing.swift
+        group: Shared
     dependencies:
       - target: AXePacketTunnel
         embed: true
@@ -53,7 +57,12 @@ targets:
   AXePacketTunnel:
     templates: [VPN]
     type: app-extension
-    sources: [Tunnel, Shared]
+    sources:
+      - Tunnel
+      - Shared
+      - Relay
+      - path: ../Sources/AXe/Mirror/Shared/DeveloperPairing.swift
+        group: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cameroncooke.axevpnagent.tunnel
@@ -75,6 +84,9 @@ targets:
     sources:
       - Host/Mac
       - Shared/VPNLink.swift
+      - Relay
+      - path: ../Sources/AXe/Mirror/Shared/DeveloperPairing.swift
+        group: Shared
     dependencies:
       - package: IrohFFI
         product: IrohLib
@@ -83,7 +95,31 @@ targets:
         PRODUCT_NAME: axe-vpn-host
         PRODUCT_BUNDLE_IDENTIFIER: com.cameroncooke.axevpnhost
         ARCHS: arm64
+  # The device's side of the VPN and of first-time pairing, run from a Mac by check-pairing.sh.
+  AXeVPNDeviceStandIn:
+    type: tool
+    platform: macOS
+    sources:
+      - Tools/DeviceStandIn
+      - Tunnel/PhonePairingRelay.swift
+      - Tunnel/LocalOnlyBonjourRegistrar.swift
+      - Shared/VPNLink.swift
+      - Relay
+      - path: ../Sources/AXe/Mirror/Shared/DeveloperPairing.swift
+        group: Shared
+    dependencies:
+      - package: IrohFFI
+        product: IrohLib
+    settings:
+      base:
+        PRODUCT_NAME: axe-vpn-device-standin
+        PRODUCT_BUNDLE_IDENTIFIER: com.cameroncooke.axevpndevicestandin
+        ARCHS: arm64
 schemes:
+  AXeVPNDeviceStandIn:
+    build:
+      targets:
+        AXeVPNDeviceStandIn: all
   AXeVPNAgent:
     build:
       targets:

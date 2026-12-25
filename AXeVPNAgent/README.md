@@ -20,14 +20,15 @@ See the [Duo measurements with continuous mobile data](../experiments/remote-dev
 | [AXe Mirror](../AXeMirror/DEVELOPER-VPN.md) | The optional developer build exchanges separate VPN keys during Mirror pairing. The user must enable the VPN on the device. |
 
 For the combined app, build the CLI and run `AXeVPNAgent/install-runtime.sh .build/debug/axe`
-after the Mac build below. Use [the CLI controls](../README.md) or [AXe Remote](../AXeRemote/README.md).
+after the Mac build below. Use [the CLI controls](../README.md) or [AXe for Mac](../AXeRemote/README.md).
 The manual ID exchange below applies to the standalone prototype only.
 A successful VPN connection and a usable Xcode tunnel are separate events.
 
 ## Build
 
 Use an Apple silicon Mac with macOS 14.5 or later, Xcode, XcodeGen, Python 3
-and Go 1.27.4 or later. The Mac build creates a private signing key at
+and Go, which `mise install` in the repository gets at the version `mise.toml` names
+(without mise, a Go 1.27.4 or later on the PATH is used). The Mac build creates a private signing key at
 `~/Library/Application Support/AXe/VPN/host.key` with mode 0600. Keep it private.
 The last line of the build output is the public Mac ID.
 
@@ -57,8 +58,10 @@ Only public IDs go in the pairing UI and VPN configuration.
 
 ```sh
 python3 -B experiments/remote-device/bridge.py capture "$UDID"
-python3 -B experiments/remote-device/server.py "$DEVICE_ID" --udid "$UDID" --lan "$LAN"
+python3 -B experiments/remote-device/server.py "$DEVICE_ID" --udid "$UDID"
 ```
+
+   The server follows the network this Mac reaches the internet through. `--lan en0` holds it to one interface.
 
 4. Wait for `vpn-online`. Tap **Connect** on the device. Approve the VPN
    configuration in iOS. Starting it may disconnect an existing VPN and
@@ -91,6 +94,52 @@ python3 -B experiments/remote-device/server.py "$DEVICE_ID" --probe "$PORT"
 Tap **Disconnect** and stop the server with Ctrl-C to end the session. The
 Mac accepts only the ID supplied at startup. Stop that process to revoke
 its live authorization. Delete the configuration in iOS Settings to remove it.
+
+## First-time pairing with Xcode
+
+A Mac that has never met the device (a cloud Mac started from an image, most of all) cannot
+use it until Apple's pairing has been done once. Xcode does that from a window on the Mac with
+the device on the same network. Here it is done from the device, over the VPN, with nobody at
+the Mac.
+
+What happens, once the device's VPN is connected:
+
+1. The Mac's VPN host waits a few seconds to learn whether Xcode already trusts the device (the
+   bridge tells it on its input, `settled`). If it does, nothing more happens.
+2. Otherwise the host starts `axe-pair-listen`, which holds one of Apple's
+   `DeviceInitiatedPairingBeaconingSession`s: the Mac's own pairing service starts listening
+   and advertises itself, as it does while Xcode's Pair Nearby Device is open. The host reads
+   that advert from this Mac's own Bonjour records (`LocalAdvert`).
+3. The device's tunnel asks the Mac on a second connection (ALPN `axe/pairing-relay/1`), is
+   sent the advert, and lists it on its own loopback interface. Settings › Privacy & Security ›
+   Developer Mode then shows the Mac under Other Devices.
+4. A tap there makes the device's pairing service connect to the listing, which is a listener
+   in the tunnel; the bytes are carried to the Mac's pairing service and back, unread. The two
+   Apple services pair as they would on one network.
+5. The Mac's service makes the six-digit code. The helper prints it, the host sends it to the
+   device on a stream of its own, and the bridge puts it in the status. It is shown in AXe
+   Mirror, in a notification from the tunnel, in `axe remote status` and in AXe for Mac.
+6. When Xcode's list has the device, the bridge says `settled`, the helper is stopped and the
+   Mac is no longer pairable.
+
+What it does not do: it adds no trust of its own, holds no pairing record and never sees a key.
+The Mac is pairable only while that one device's VPN is connected and Xcode does not know it;
+the offer ends when the VPN session ends, after eleven minutes with no tap, or an hour of
+tries. On the device the listing is on loopback only, and only the paired device's key can
+open the pairing connection on the Mac. While the offer stands the Mac is also pairable from
+its own local network, exactly as with Xcode's Pair Nearby Device window open, and a device
+there still needs its passcode and the code.
+
+The host's lines, for the bridge: `pair-offer listening|withdrawn`, `pair-code CODE [NAME]`,
+`pair-complete`, `pair-failed`, `pair-unavailable REASON`, `pair-settled`, and
+`pair-relay …` for the log. The wire types are in
+[`DeveloperPairing.swift`](../Sources/AXe/Mirror/Shared/DeveloperPairing.swift), which the
+Mac, the tunnel and `axe` all compile, and are tested in `Tests/DeveloperPairingTests.swift`.
+
+`AXeVPNAgent/check-pairing.sh SSH_HOST` checks all of it but Apple's own exchange, between two
+Macs and with no device: the far Mac runs the host as a cloud Mac would, and this one plays the
+device with the tunnel's own code (`Tools/DeviceStandIn`). The pairing itself needs a device
+and a person: turn the VPN on for a Mac that Xcode has never paired the device with.
 
 ## Scope
 

@@ -1,0 +1,137 @@
+[
+ {
+  "what": "a device's record as it publishes it",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNAhtaW5WZXI9OAdmbGFncz0w\"}",
+  "valid": true
+ },
+ {
+  "what": "the highest port",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":65535,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNAhtaW5WZXI9OAdmbGFncz0w\"}",
+  "valid": true
+ },
+ {
+  "what": "a port below the range Apple's service listens in",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49151,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNAhtaW5WZXI9OAdmbGFncz0w\"}",
+  "valid": false
+ },
+ {
+  "what": "a name that is not a UUID",
+  "text": "{\"name\":\"iPad\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNAhtaW5WZXI9OAdmbGFncz0w\"}",
+  "valid": false
+ },
+ {
+  "what": "a lower-case UUID, which Apple's records never have",
+  "text": "{\"name\":\"0f2c0603-75ee-4eb8-b0c9-a255032f6f67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MGYyYzA2MDMtNzVlZS00ZWI4LWIwYzktYTI1NTAzMmY2ZjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNA==\"}",
+  "valid": false
+ },
+ {
+  "what": "an identifier that is not the record's name",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MTExMTExMTEtMjIyMi0zMzMzLTQ0NDQtNTU1NTU1NTU1NTU1FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNA==\"}",
+  "valid": false
+ },
+ {
+  "what": "no authTag",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3BnZlcj0yNA==\"}",
+  "valid": false
+ },
+ {
+  "what": "no version",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09\"}",
+  "valid": false
+ },
+ {
+  "what": "a version that is not a number",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09B3Zlcj0yLjQ=\"}",
+  "valid": false
+ },
+ {
+  "what": "the same field twice",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNAZWRVI9MjU=\"}",
+  "valid": false
+ },
+ {
+  "what": "a value with a space in it",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNAxuYW1lPU15IGlQYWQ=\"}",
+  "valid": false
+ },
+ {
+  "what": "a field with an empty value, which is still a field",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNAZmbGFncz0=\"}",
+  "valid": true
+ },
+ {
+  "what": "a field with no equals sign",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNAVmbGFncw==\"}",
+  "valid": false
+ },
+ {
+  "what": "a TXT record cut short",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"IGlkZW50aWZpZXI9\"}",
+  "valid": false
+ },
+ {
+  "what": "an empty TXT record",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"\"}",
+  "valid": false
+ },
+ {
+  "what": "a TXT record over the size allowed",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yND9rMD12dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnY/azE9dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2P2syPXZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dj9rMz12dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnY/azQ9dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2P2s1PXZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dg==\"}",
+  "valid": false
+ },
+ {
+  "what": "text that is not Base64",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"not base64!\"}",
+  "valid": false
+ },
+ {
+  "what": "a field more than a record has",
+  "text": "{\"name\": \"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\", \"port\": 49152, \"txt\": \"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNAhtaW5WZXI9OAdmbGFncz0w\", \"host\": \"example.com\"}",
+  "valid": false
+ },
+ {
+  "what": "a port given as text",
+  "text": "{\"name\": \"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\", \"port\": \"49152\", \"txt\": \"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNAhtaW5WZXI9OAdmbGFncz0w\"}",
+  "valid": false
+ },
+ {
+  "what": "not an object",
+  "text": "[]",
+  "valid": false
+ },
+ {
+  "what": "not JSON",
+  "text": "{",
+  "valid": false
+ },
+ {
+  "what": "authTag spelt another way",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGh0YWc9YzNSaGJtUnBiZz09BnZlcj0yNA==\"}",
+  "valid": false
+ },
+ {
+  "what": "an empty authTag",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3CGF1dGhUYWc9BnZlcj0yNA==\"}",
+  "valid": false
+ },
+ {
+  "what": "an empty version",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BHZlcj0=\"}",
+  "valid": false
+ },
+ {
+  "what": "a field of no bytes",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"AA==\"}",
+  "valid": false
+ },
+ {
+  "what": "a port above any port",
+  "text": "{\"name\": \"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\", \"port\": 65536, \"txt\": \"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNA==\"}",
+  "valid": false
+ },
+ {
+  "what": "a key with a character that is not a letter or digit",
+  "text": "{\"name\":\"0F2C0603-75EE-4EB8-B0C9-A255032F6F67\",\"port\":49152,\"txt\":\"L2lkZW50aWZpZXI9MEYyQzA2MDMtNzVFRS00RUI4LUIwQzktQTI1NTAzMkY2RjY3FGF1dGhUYWc9YzNSaGJtUnBiZz09BnZlcj0yNAVhLWI9MQ==\"}",
+  "valid": false
+ }
+]

@@ -15,7 +15,7 @@ enum AgentIdentity {
             case .invalidKey:
                 return String(localized: "The saved device key is invalid.")
             case .keychain(let code):
-                return String(localized: "Cannot access the device key. Keychain error \(code).")
+                return String(localized: "Cannot access the device key. Keychain error \(String(code)).")
             }
         }
     }

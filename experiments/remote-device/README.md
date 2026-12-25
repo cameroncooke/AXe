@@ -20,9 +20,13 @@ off the public internet. Restrict VPN access to the development machines.
 Set `UDID` to the paired phone's hardware ID and `PHONE` to its VPN IPv4 address.
 Run these commands from this directory. Choose the Mac's active, trusted LAN
 interface. Check `route -n get default` and `ipconfig getifaddr en10`. Replace
-`en10` below if needed. On this Mac the Apple daemon used Ethernet (en10)
-even when the phone joined the Wi-Fi network. A connection from en10 to the
-Mac's en0 address fails the source address check.
+`en10` below if needed. The interface only gives the relay its address. The
+record itself is published on the loopback interface (`dns-sd -i lo0 -P`), so
+Apple's daemon finds it once and connects from the relay's own address. A
+record published on Wi-Fi or Ethernet is heard back on the other when the Mac
+is on both. The daemon then picks either, and a connection from one interface
+to the other's address never completes. That was the cause of the runs where
+"en0 worked" one day and "en10 worked" the next.
 
 ### Mobile handoff with only one home network
 
@@ -37,7 +41,10 @@ Mac's en0 address fails the source address check.
    ```
 
 3. At `waiting-for-wifi`, rejoin home Wi-Fi on the phone. The bridge tries
-   only the saved pairing port for up to three minutes. When the service answers,
+   the saved pairing port, and any port the phone's own advert names once the Mac
+   sees it again (`live-port`), for up to three minutes. The phone takes a new port
+   whenever that service restarts: a Duo saved on 49152 was on 55857 nine days later,
+   and the saved port alone waited the three minutes out. When the service answers,
    it publishes the saved record and lets Apple negotiate the development tunnel.
    Timing matters. If the direct route wins there will be no verified relay traffic.
 4. Wait for `forwarding` for both control and tunnel, then `ready`. Switch
@@ -135,6 +142,36 @@ a shared LAN at capture time. It cannot activate a closed listener on the phone.
    disconnected. To check new connections separately, run the pairing probe
    again on cellular while keeping the data tunnel open. A lost tunnel may require Wi-Fi to restart.
    Do not assume a successful handoff means a cold start will work.
+
+### Staying in front at home
+
+`server.py --udid` no longer waits for the VPN to start the relay. It runs `bridge.py front` for as long as it runs, and tells it on standard input which route to the device to use: `lan` while the VPN is off, `vpn <agent socket>` once it is connected.
+
+- While the VPN is off the relay publishes the device's record on `lo0` and forwards over the Mac's own network. Apple's daemon comes to the relay the next time it has no control connection to the device, which is when the device joins the network. The relay cannot take a control connection the daemon already has straight to the device: only the device leaving the network ends that one.
+- The daemon dials the advert it matched to the device last. The relay puts its own back in that place whenever the device's own advert is matched (`front advert-renewed`). It publishes the record again under a new service name and then takes the old one down: the daemon notices a new name within about a second every time (three of three, 22 December), where the same name put back is noticed once and then ignored unless it has been gone for four seconds.
+- When the VPN connects, the relay checks that the device answers through it, renews the advert and closes the daemon's control connection. The daemon dials the relay again and adds a connection to the tunnel it already has, on the tunnel's own port, which now goes through the VPN. The relay then closes the tunnel's connection over the home network and the tunnel carries on (`moving`, `front moved`, `ready`). Measured on the Duo on 21 December 2026: 12 seconds from the VPN connecting to moved, then `devicectl` details, processes and a launch in 1.8 to 2.7 seconds each on 5G.
+- While the VPN is up the relay says `connecting` (or `moving` when it was already in front) and asks for something only on evidence:
+
+  | What the relay knows | What it says | What the person is asked |
+  | --- | --- | --- |
+  | Xcode is at the relay and the device answers, or has not yet failed to | `connecting` | nothing |
+  | Xcode is at the relay, the device has refused three rounds over eight seconds, and its VPN says it is on mobile data | `needs-wifi` | join any Wi-Fi network |
+  | The same, and the device says it is on Wi-Fi (after 30 seconds) or does not say (after 12) | `not-answering` | nothing; said as not answering |
+  | Xcode is not at the relay and CoreDevice lists the device connected, twice running | `waiting-for-local-disconnect` with `path` `wifi` or `usb` | Wi-Fi off for a minute, or the cable out |
+  | The device then leaves CoreDevice's list | `waiting-for-wifi` | keep Wi-Fi off a little longer |
+  | CoreDevice does not answer, or the device is not listed and nothing was asked | `connecting` | nothing |
+  | A live read moved data through the relay on the VPN | `ready` | nothing |
+
+  The device's network comes from its own VPN (`vpn-developer-service` with `path online= wifi= cellular=`), which `server.py` passes on as a `path` line. The device says it again every 5 seconds, because a report is one datagram and a lost one is not sent again; the log keeps the first on a connection and each change. A report the relay has not heard for 20 seconds counts as the device not saying, so a stalled link or a sleeping device is never asked to join Wi-Fi on old news. `e2e-results/vpn-bridge-20261221/front-report/report_check.py` plays each row against stand-ins.
+
+The 39-second check, measured on 22 December 2026:
+
+- Apple's daemon watches the address of each control connection (`CUNetLinkManager`). For one that runs through the relay that address is this Mac's own, which never becomes reachable to it: `Unknown -> Unreachable` a median 39.0 seconds after the connection is made, 756 times out of 756 between 19 and 22 December (`e2e-results/vpn-bridge-20261221/arp-study`). The daemon then drops the connection (`reported the device as unavailable using ARP`) and dials the advert it matched last. Loopback fails at once. Nothing the relay can do from user space stops the check, so the relay is built to not mind it.
+- Each time the daemon comes back it adds a connection to the tunnel it has and goes on using the one it had (`Not migrating ... because priority 0 is lower than 0`). The relay used to close the older one, which made the daemon move the tunnel every 39 seconds (`Migrating primary connection ... due to failure of previous primary`): the byte count started again and one live read in a few fell on the gap, which the status showed as `waiting`. The relay now closes the newcomer and leaves the tunnel where it is, and one failed read after `ready` is not reported. Not yet run on a device.
+- At home the dropped connection goes back to the relay only while the relay's advert is the one matched last. The relay renews it within two seconds of the device's own being matched. Whether that keeps the relay in front for hours at home has not been run.
+- A direct control connection cannot be made to end from the Mac. Publishing the device's record at an address nothing answers on (`192.168.4.250` on `en0`) for 86 seconds, and withdrawing it while it was the connection's current endpoint, both left the connection up. So when Xcode is direct as the VPN connects, only the device leaving that network moves it.
+
+`bridge.py serve` is the earlier flow, kept for the experiments below.
 
 ### How the bridge works
 

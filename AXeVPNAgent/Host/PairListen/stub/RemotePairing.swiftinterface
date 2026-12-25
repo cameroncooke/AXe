@@ -1,0 +1,19 @@
+// swift-interface-format-version: 1.0
+// swift-module-flags: -target arm64-apple-macos15.0 -enable-library-evolution -module-name RemotePairing
+// The part of Apple's RemotePairing framework that axe-pair-listen calls: what Xcode's Device Hub
+// uses for "Pair Nearby Device". The session is an Objective-C object: declared as a plain Swift
+// class it is released with the wrong reference counting and the tool crashes when it ends.
+import Swift
+import Dispatch
+import Foundation
+public enum DeviceInitiatedPairingBeaconingSessionEvent {
+  case show(Swift.String, Swift.String?)
+  case failure(any Swift.Error)
+  case success
+}
+@objc @_inheritsConvenienceInitializers public class DeviceInitiatedPairingBeaconingSession : ObjectiveC.NSObject {
+  public static func initiateSession(withQueue: Dispatch.DispatchQueue, completionHandler: @escaping (Swift.Result<RemotePairing.DeviceInitiatedPairingBeaconingSession, any Swift.Error>) -> Swift.Void, eventHandler: @escaping (RemotePairing.DeviceInitiatedPairingBeaconingSessionEvent) -> Swift.Void)
+  public func endSession()
+  @objc override dynamic public init()
+  @objc deinit
+}

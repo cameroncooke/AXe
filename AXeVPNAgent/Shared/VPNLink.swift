@@ -30,21 +30,24 @@ enum VPNLink {
         }
     }
 
-    static func bind(secret: Data, server: Bool) async throws -> Endpoint {
+    static func bind(secret: Data, server: Bool, additionalALPNs: [Data] = []) async throws -> Endpoint {
         try await Endpoint.bind(options: EndpointOptions(
-            preset: VPNPreset(), secretKey: secret, alpns: server ? [alpn] : []))
+            preset: VPNPreset(), secretKey: secret, alpns: server ? [alpn] + additionalALPNs : []))
     }
 
-    static func connect(_ endpoint: Endpoint, to id: String) async throws -> (Connection, BiStream, Bool) {
+    static func connect(_ endpoint: Endpoint, to id: String, resuming token: UUID? = nil) async throws -> (Connection, BiStream, Bool) {
         let peer = try EndpointId.fromString(s: id)
         let address = EndpointAddr(id: peer, relayUrl: relay, addresses: [])
         let connection = try await endpoint.connect(addr: address, alpn: alpn)
         guard connection.remoteId() == peer else { throw Failure.invalidPeer }
         let stream = try await connection.openBi()
-        try await stream.send().writeAll(buf: Data([1]))
+        // A normal start always uses the original handshake. A resume belongs to one
+        // running packet tunnel and can only reuse its own TCP stack on the Mac.
+        let request = token.map { Data([3]) + Data($0.uuidString.utf8) } ?? Data([1])
+        try await stream.send().writeAll(buf: request)
         let mode = try await stream.recv().readExact(size: 1)
         if mode == Data([1]) { return (connection, stream, false) }
-        guard mode == Data([2]), Bundle.main.bundleIdentifier == "com.cameroncooke.axevpnagent.tunnel"
+        guard token == nil, mode == Data([2]), Bundle.main.bundleIdentifier == "com.cameroncooke.axevpnagent.tunnel"
         else { throw Failure.refused }
         return (connection, stream, true)
     }
