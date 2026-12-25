@@ -94,6 +94,7 @@ def main():
     pairing = e2e.start([axe, "remote", "pair", "--json", "--name", "Frozen E2E Mac", *identity], pair_log, os.path.join(work, "pair.err"))
     code = e2e.wait_for("the pairing code", lambda: e2e.event(pair_log, "code"), 40)["code"]
     viewer.tap_id("home.pair")
+    viewer.type_the_code()
     viewer.tap_id("pair.code")
     viewer.axe_run("type", code)
     viewer.tap_id("pair.submit")

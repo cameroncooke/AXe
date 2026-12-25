@@ -30,6 +30,8 @@ Usage: scripts/e2e-mirror.py            (not part of `make e2e`; run it by hand)
 
 Environment (all optional):
   AXE_BIN_PATH                     the axe to test (default: the SwiftPM debug build, built first)
+  AXE_MIRROR_E2E_OLD_HOST          1 when that axe is a release from before AXe 2.4, which does not
+                                   say what it is: the app must then say "an older AXe"
   AXE_MIRROR_E2E_HOST_UDID         host simulator (default: "AXe E2E Mirror Host", created if missing)
   AXE_MIRROR_E2E_VIEWER_UDID       viewer simulator (default: "AXe E2E Mirror Viewer", created if missing);
                                    an iPad here shows the setup video in Picture in Picture, which an
@@ -222,6 +224,11 @@ class Simulator:
             return walk(node.get("children") or [])
         return walk(self.tree())
 
+    def home(self):
+        """The app's first screen with a Mac paired, by its heading: "Your paired Macs" in the app as
+        it ships, "Your Macs" in the one built without the Developer VPN (project-novpn.yml)."""
+        return self.find(label="Your paired Macs") or self.find(label="Your Macs")
+
     def value(self, identifier):
         node = self.find(identifier=identifier)
         return None if node is None else node.get("AXValue")
@@ -233,6 +240,16 @@ class Simulator:
     def tap_label(self, label, seconds=20):
         wait_for(f"the control labelled {label}", lambda: self.find(label=label), seconds)
         self.axe_run("tap", "--label", label)
+
+    def type_the_code(self):
+        """The pairing screen opens on the Macs nearby, and a code is typed on its other tab. The tab is
+        in the tree while the sheet is still sliding up, when a tap on it does nothing, so it is tapped
+        until the field for the code is there."""
+        def chosen():
+            self.tap_label("Type the code")
+            time.sleep(1.0)
+            return self.find(identifier="pair.code")
+        wait_for("the field for the pairing code", chosen, 30, every=0.5)
 
     def scroll_to(self, identifier, swipes=20):
         """Brings a control of a long list onto the screen, swiping the list up until it is well
@@ -340,6 +357,7 @@ def main():
     pairing = start([axe, "remote", "pair", "--json", "--name", MAC_NAME, *identity], pair_log, os.path.join(work, "pair.err"))
     code = wait_for("the pairing code", lambda: event(pair_log, "code"), 40)["code"]
     viewer.tap_id("home.pair")
+    viewer.type_the_code()
     viewer.tap_id("pair.code")
     viewer.axe_run("type", code)
     viewer.tap_id("pair.submit")
@@ -348,8 +366,28 @@ def main():
     listed = json.loads(run([axe, "remote", "devices", "--json", "--viewers-file", viewers]).stdout)["viewers"]
     check("a viewer pairs with a typed code and is listed", len(listed) == 1 and listed[0]["id"] == paired["viewer"], paired.get("name", ""))
     viewer.tap_label("Done")
-    wait_for("the list of Macs", lambda: viewer.find(label="Your Macs"), 15)
+    wait_for("the list of Macs", lambda: viewer.home(), 15)
     run(["xcrun", "simctl", "io", viewer_udid, "screenshot", os.path.join(work, "viewer-home.png")], check=False)
+
+    # 1b. Each side told the other what it is as they paired. An axe from before 2.4 says nothing
+    # and keeps nothing, and the app says so in the one place it matters: the Developer VPN
+    # section of the Mac's screen (step 4).
+    old_host = os.environ.get("AXE_MIRROR_E2E_OLD_HOST") == "1"
+    app = listed[0].get("app") or {}
+    if old_host:
+        check("an older axe lists the device as it always did", "app" not in listed[0])
+    else:
+        check("the Mac lists which app the device runs", app.get("product") == "AXe Mirror" and bool(app.get("version")),
+              f"{app.get('product')} {app.get('version')}, features {app.get('features')}")
+    if not old_host:
+        # As a device paired from an older app and updated since: the Mac learns what it runs now
+        # when it next connects.
+        with open(viewers) as file:
+            record = json.load(file)
+        for item in record["viewers"]:
+            item.pop("hello", None)
+        with open(viewers, "w") as file:
+            json.dump(record, file)
 
     # 2. The paired viewer connects and the host streams.
     host_log, host_err = os.path.join(work, "host.log"), os.path.join(work, "host.err")
@@ -365,6 +403,12 @@ def main():
     path = wait_for("a path event", lambda: event(host_log, "path"), 20)
     check("a paired viewer connects and the host streams", int(streaming["width"]) > 0 and int(streaming["height"]) > 0,
           f"{streaming['width']}x{streaming['height']}, {path['kind']} path")
+    if not old_host:
+        def heard():
+            item = json.loads(run([axe, "remote", "devices", "--json", "--viewers-file", viewers]).stdout)["viewers"][0]
+            return item.get("app")
+        again = wait_for("the Mac to hear what the device runs", heard, 15)
+        check("a device says what it runs each time it connects", again.get("product") == "AXe Mirror", f"{again.get('product')} {again.get('version')}")
     time.sleep(1.0)
     run(["xcrun", "simctl", "io", viewer_udid, "screenshot", os.path.join(work, "viewer-arrival.png")], check=False)
 
@@ -393,7 +437,7 @@ def main():
     # 3b. A viewer that connects again has its first touch taken. The app numbers its gestures from
     # one on every connection, and a host that remembered the last connection's numbers dropped them.
     viewer.tap_id("stream.close")
-    wait_for("the list of Macs", lambda: viewer.find(label="Your Macs"), 15)
+    wait_for("the list of Macs", lambda: viewer.home(), 15)
     time.sleep(1.0)     # the stream screen is still sliding away
     seen = len(events(host_log))
     viewer.tap_id("home.connect")
@@ -568,7 +612,7 @@ def main():
         failed("a build is installed from the device itself", str(error))
 
     viewer.tap_id("stream.close")
-    wait_for("the list of Macs", lambda: viewer.find(label="Your Macs"), 15)
+    wait_for("the list of Macs", lambda: viewer.home(), 15)
     code_of_exit = stop(hosting)
     check("the host stops cleanly on Ctrl+C", code_of_exit == 0 and event(host_log, "stopped") is not None, f"exit {code_of_exit}")
 
@@ -604,6 +648,22 @@ def main():
     run(["xcrun", "simctl", "io", viewer_udid, "screenshot", os.path.join(work, "viewer-hub.png")], check=False)
     check("a Mac that lets its viewer choose opens on a menu: Simulators and Builds",
           viewer.find(identifier="hub.simulators") is not None and viewer.find(label="E2E Mac") is not None)
+    # The Developer VPN is the third thing on that screen, in the app as it ships, and says which
+    # AXe the Mac runs and what the VPN needs. Nothing here asks for the Mac to be paired again:
+    # the two exchange what the VPN needs whenever they connect.
+    if viewer.find(identifier="hub.door"):
+        viewer.tap_id("hub.door")
+        said = wait_for("the Developer VPN screen", lambda: viewer.find(identifier="vpn.notSetUp"), 15)
+        told = said.get("AXLabel") or ""
+        # This host has a key file of its own, so it has no bridge whatever its version.
+        expected = f"{MAC_NAME} runs an older AXe. Developer VPN needs AXe 2.4 or later." if old_host else f"{MAC_NAME} runs AXe "
+        check("the Mac's screen has the Developer VPN, which says which AXe the Mac runs and what the VPN needs",
+              told.startswith(expected) and "air again" not in told and viewer.find(identifier="vpn.pairAgain") is None, told)
+        run(["xcrun", "simctl", "io", viewer_udid, "screenshot", os.path.join(work, "viewer-vpn-older.png" if old_host else "viewer-vpn.png")], check=False)
+        viewer.axe_run("tap", "--id", "BackButton")
+        wait_for("the Mac's menu", lambda: viewer.find(identifier="hub.builds"), 15)
+    else:
+        failed("the Mac's screen has the Developer VPN", "no hub.door on the menu")
     # 4-two. A second paired viewer connects while the first is connected. Each has a session of
     # its own on the host, so neither takes the other's place: before that, the newcomer displaced
     # the first, which came back by itself and displaced the newcomer, and so on without end.
@@ -618,6 +678,7 @@ def main():
         pairing2 = start([axe, "remote", "pair", "--json", "--name", MAC_NAME, *identity], pair2_log, os.path.join(work, "pair2.err"))
         code2 = wait_for("the second pairing code", lambda: event(pair2_log, "code"), 40)["code"]
         second.tap_id("home.pair")
+        second.type_the_code()
         second.tap_id("pair.code")
         second.axe_run("type", code2)
         second.tap_id("pair.submit")
@@ -751,6 +812,9 @@ def main():
         installed = json.loads(run(["xcrun", "simctl", "list", "runtimes", "-j"]).stdout)["runtimes"]
         ios = next(r for r in installed if r["identifier"] == runtime)
         host_name = next(d["name"] for devices in by_runtime.values() for d in devices if d["udid"] == host_udid)
+        # The simulator says which build it runs: a beta and a release of one iOS version share an
+        # identifier, so the list of runtimes cannot say which of the two this simulator has.
+        build = run(["xcrun", "simctl", "getenv", host_udid, "SIMULATOR_RUNTIME_BUILD_VERSION"]).stdout.strip() or ios["buildversion"]
         viewer.tap_id("stream.details")
         wait_for("the simulator's Info screen", lambda: viewer.find(identifier="info.done"), 10)
         time.sleep(0.8)     # the sheet is still coming up
@@ -758,7 +822,7 @@ def main():
         said = {key: (viewer.find(identifier=f"info.{key}") or {}).get("AXLabel") or "" for key in ("name", "device", "version", "udid")}
         check("Info names the simulator, its device, its iOS version with the build, and its ID",
               host_name in said["name"] and "iPhone" in said["device"] and ios["name"] in said["version"]
-              and ios["buildversion"] in said["version"] and host_udid in said["udid"], f"{said['device']}; {said['version']}")
+              and build in said["version"] and host_udid in said["udid"], f"{said['device']}; {said['version']}; expected build {build}")
         viewer.tap_id("info.done")
         wait_for("the Info screen to go", lambda: viewer.find(identifier="info.done") is None, 10)
     except (TimeoutError, RuntimeError, StopIteration, KeyError) as error:
@@ -820,7 +884,7 @@ def main():
     go_back(viewer)
     wait_for("the Mac's menu", lambda: viewer.find(identifier="hub.simulators"), 15)
     viewer.tap_id("stream.close")
-    wait_for("the list of Macs", lambda: viewer.find(label="Your Macs"), 30)
+    wait_for("the list of Macs", lambda: viewer.home(), 30)
     check("Close with Shut it down stops the simulator and goes back to the list; Back and the menu's Close leave the Mac",
           state_of(created["udid"]) == "Shutdown")
     time.sleep(1.0)     # the stream screen is still sliding away
@@ -898,7 +962,7 @@ def main():
         go_back(viewer)
     wait_for("the Mac's menu", lambda: viewer.find(identifier="hub.simulators"), 15)
     viewer.tap_id("stream.close")
-    wait_for("the list of Macs", lambda: viewer.find(label="Your Macs"), 15)
+    wait_for("the list of Macs", lambda: viewer.home(), 15)
     check("the choosing host stops cleanly", stop(choosing) == 0 and event(choose_log, "stopped") is not None)
 
     # 5. An unpaired viewer is refused.

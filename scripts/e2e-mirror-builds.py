@@ -171,13 +171,14 @@ def main():
         pairing = e2e.start([AXE, "remote", "pair", "--json", "--name", e2e.MAC_NAME, *identity], pair_log, os.path.join(WORK, "pair.err"))
         code = wait_for("the pairing code", lambda: event(pair_log, "code"), 40)["code"]
         viewer.tap_id("home.pair")
+        viewer.type_the_code()
         viewer.tap_id("pair.code")
         viewer.axe_run("type", code)
         viewer.tap_id("pair.submit")
         wait_for("the viewer to pair", lambda: event(pair_log, "paired"), 40)
         pairing.wait(timeout=15)
         viewer.tap_label("Done")
-        wait_for("the list of Macs", lambda: viewer.find(label="Your Macs"), 15)
+        wait_for("the list of Macs", lambda: (viewer.find(label="Your paired Macs") or viewer.find(label="Your Macs")), 15)
 
         # The store: one app with builds in two groups and in none, one with two builds in no
         # group, one large build, and one that says it takes more than any device has.

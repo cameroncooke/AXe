@@ -6,7 +6,7 @@ so a smoke run is always a subset of the full one. The Swift suites of the simul
 too; they are listed in scripts/playground-suite-counts.json and run by the harness's `matrix`.
 
 `scripts/e2e.py --list` prints the pool."""
-import json, os, re, signal, subprocess, threading, time, uuid
+import hashlib, json, os, re, signal, socket, subprocess, threading, time, uuid
 from pathlib import Path
 
 from e2e_harness import (CACHE, E2E, FUNDAMENTALS, PASTEBOARD, ROOT, Fail, check, element, expect, must, run, spawn, value,
@@ -352,7 +352,7 @@ def remote_builds(m):
     json.loads(must([m.axe_path, 'remote', 'builds', '--json']))['builds']
 
 
-# MARK: AXe Remote, the Mac app, with the axe under test inside it
+# MARK: AXe for Mac, with the axe under test inside it
 #
 # The app is built once a run and started afresh for each check, with a records folder (AXE_REMOTE_HOME)
 # and preferences of its own, so it never meets the hosts, viewers or settings of whoever runs this.
@@ -366,14 +366,14 @@ SERVICE_UP = ('starting', 'running', 'ready', 'connected', 'offline')
 def remote_app(m):
     if 'path' not in REMOTE_APP:
         out = m.results.out / 'remote-app'
-        must(['/bin/bash', ROOT / 'AXeRemote/build-app.sh', '--payload', os.path.dirname(m.axe_path), '--out', out, '--version', '0.0.1'],
+        must(['/bin/bash', ROOT / 'AXeRemote/build-app.sh', '--payload', os.path.dirname(m.axe_path), '--out', out],
              900, env=dict(os.environ, AXE_REMOTE_DERIVED_DATA=str(CACHE / 'remote-app')))
-        REMOTE_APP['path'] = out / 'AXe Remote.app'
+        REMOTE_APP['path'] = out / 'AXe.app'
     return REMOTE_APP['path']
 
 
 class RemoteApp:
-    """One run of AXe Remote. Leaving the block quits it, stops what it started and removes its preferences."""
+    """One run of the AXe app. Leaving the block quits it, stops what it started and removes its preferences."""
 
     def __init__(self, m, **preferences):
         self.app = remote_app(m)
@@ -382,9 +382,21 @@ class RemoteApp:
         self.home.mkdir()
         self.suite = 'axe-remote-e2e-' + uuid.uuid4().hex[:8]
         self.env = dict(os.environ, AXE_REMOTE_HOME=str(self.home), AXE_REMOTE_DEFAULTS=self.suite,
-                        AXE_REMOTE_STATE_FILE=str(self.home / 'app.json'))
+                        AXE_REMOTE_STATE_FILE=str(self.home / 'app.json'), AXE_REMOTE_COMMANDS=str(self.home / 'commands'))
         self.process = None
         self.set(**preferences)
+
+    def tell(self, line):
+        """Has the app do something a person would do with the mouse or the keyboard (TestCommands.swift)."""
+        with open(self.home / 'commands', 'a') as commands:
+            commands.write(line + '\n')
+
+    def viewer(self):
+        """What the app says of the Macs it is paired with and the window that shows one."""
+        return self.shown().get('viewer') or {}
+
+    def session(self):
+        return self.viewer().get('session') or {}
 
     def set(self, **preferences):
         for key, value in preferences.items():
@@ -392,7 +404,8 @@ class RemoteApp:
 
     def launch(self, show=None):
         (self.home / 'app.json').unlink(missing_ok=True)
-        self.process = spawn([self.app / 'Contents/MacOS/AXe Remote'], env=dict(self.env, AXE_REMOTE_SHOW=show) if show else self.env,
+        (self.home / 'commands').write_text('')
+        self.process = spawn([self.app / 'Contents/MacOS/AXe'], env=dict(self.env, AXE_REMOTE_SHOW=show) if show else self.env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.wait('the app to read the status', lambda: self.shown().get('summary') not in (None, 'Checking', 'Unavailable'))
 
@@ -448,7 +461,7 @@ class RemoteApp:
             (Path.home() / 'Library/Preferences' / f'{self.suite}.plist').unlink(missing_ok=True)
 
 
-@check('AXe Remote opens to its welcome window and starts nothing until asked', 'remote', ('mac',), 'commands', tier=E2E)
+@check('The AXe app opens to its welcome window and starts nothing until asked', 'remote', ('mac',), 'commands', tier=E2E)
 def remote_first_run(m):
     with RemoteApp(m) as app:
         app.launch()
@@ -462,19 +475,21 @@ def remote_first_run(m):
         expect(app.service()['state'] == 'stopped' and app.service('bridge')['state'] == 'stopped', 'something was started before the welcome was finished')
 
 
-@check('AXe Remote starts AXe Server when it opens and stops it when it quits', 'remote', ('mac',), 'commands', tier=E2E)
+@check('The AXe app starts AXe Server when it opens and stops it when it quits', 'remote', ('mac',), 'commands', tier=E2E)
 def remote_starts_and_stops(m):
     with RemoteApp(m, welcomed=True, startServerOnOpen=True) as app:
         app.launch()
         app.wait_up()
         shown = app.shown()
-        expect(shown['windows'] == [], f'a window opened by itself: {shown["windows"]}')
+        # On a Mac whose Menu Bar settings hide the icon, the app opens Settings to say so: that is not this check's business.
+        allowed = [[], ['settings']] if shown.get('iconHiddenBySystem') else [[]]
+        expect(shown['windows'] in allowed, f'a window opened by itself: {shown["windows"]}')
         expect(shown['icon'] in ('on', 'attention') and not shown['bridge']['on'], f'the menu shows {json.dumps(shown)[:300]}')
         app.quit()
         expect(app.service()['state'] == 'stopped', f'AXe Server is {app.service()["state"]} after the app quit')
 
 
-@check('AXe Remote starts AXe Server again when its host is killed', 'remote', ('mac',), 'commands', tier=E2E)
+@check('The AXe app starts AXe Server again when its host is killed', 'remote', ('mac',), 'commands', tier=E2E)
 def remote_recovers(m):
     with RemoteApp(m, welcomed=True, startServerOnOpen=True) as app:
         app.launch()
@@ -486,7 +501,7 @@ def remote_recovers(m):
         expect(app.shown()['server']['on'], 'the switch went off')
 
 
-@check('AXe Remote turns the switch off when AXe Server is stopped from Terminal', 'remote', ('mac',), 'commands', tier=E2E)
+@check('The AXe app turns the switch off when AXe Server is stopped from Terminal', 'remote', ('mac',), 'commands', tier=E2E)
 def remote_follows_terminal(m):
     with RemoteApp(m, welcomed=True, startServerOnOpen=True) as app:
         app.launch()
@@ -498,7 +513,7 @@ def remote_follows_terminal(m):
         expect(app.shown()['server']['detail'] == 'It was stopped from Terminal.', f'the menu says {app.shown()["server"]["detail"]!r}')
 
 
-@check('AXe Remote leaves AXe Server running on quit when asked to, and takes it over when next opened', 'remote', ('mac',), 'commands', tier=E2E)
+@check('The AXe app leaves AXe Server running on quit when asked to, and takes it over when next opened', 'remote', ('mac',), 'commands', tier=E2E)
 def remote_leaves_running(m):
     with RemoteApp(m, welcomed=True, startServerOnOpen=True, stopOnQuit=False) as app:
         app.launch()
@@ -514,7 +529,7 @@ def remote_leaves_running(m):
         expect(app.service()['state'] == 'stopped', f'AXe Server is {app.service()["state"]} after the app quit')
 
 
-@check('AXe Remote leaves a bridge that is not set up off, and says what it needs', 'remote', ('mac',), 'commands', tier=E2E)
+@check('The AXe app leaves a bridge that is not set up off, and says what it needs', 'remote', ('mac',), 'commands', tier=E2E)
 def remote_bridge_not_set_up(m):
     with RemoteApp(m, welcomed=True, startBridgeOnOpen=True) as app:
         app.launch()
@@ -524,7 +539,7 @@ def remote_bridge_not_set_up(m):
         expect(app.service('bridge')['state'] == 'stopped', f'the bridge is {app.service("bridge")["state"]}')
 
 
-@check('AXe Remote pairs a device with the code it shows, and lists it', 'remote', ('mac',), 'commands', tier=E2E)
+@check('The AXe app pairs a device with the code it shows, and lists it', 'remote', ('mac',), 'commands', tier=E2E)
 def remote_pairs(m):
     with RemoteApp(m, welcomed=True) as app:
         app.launch(show='pair')
@@ -534,6 +549,429 @@ def remote_pairs(m):
         app.wait('the device to be listed in the app', lambda: 'E2E iPhone' in app.shown()['paired'], 30)
         listed = json.loads(must([app.axe, 'remote', 'devices', '--json'], env=app.env))['viewers']
         expect('E2E iPhone' in [viewer['name'] for viewer in listed], f'axe lists {listed}')
+
+
+# MARK: A device nearby asks the Mac for a pairing code
+#
+# The device's part is played with the tools every Mac has: `dns-sd` looks for what is announced, and a
+# socket asks. Those need no permission. A second copy of the app would need the person at the Mac to allow
+# it onto the local network, so the app's own list of nearby Macs is proven where no permission is asked:
+# MirrorKit's NearbyTests, which find a real announcement and ask it.
+
+NEARBY = '_axe-remote._tcp'
+
+
+def dns_sd(arguments, seconds):
+    process = spawn(['dns-sd', *arguments], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        return process.communicate(timeout=seconds)[0]
+    except subprocess.TimeoutExpired:
+        process.kill()
+        return process.communicate()[0]
+    finally:
+        with CHILDREN_LOCK:
+            CHILDREN.discard(process)
+
+
+def announced(seconds=3):
+    """The names of the Macs announced on this network now."""
+    out = dns_sd(['-B', NEARBY, 'local'], seconds)
+    return sorted({line.split(NEARBY + '.')[-1].strip() for line in out.splitlines() if NEARBY + '.' in line and ' Add ' in line})
+
+
+def knock(name, device):
+    """Asks the Mac announced under a name for a pairing code, as a device does, and returns its answer."""
+    found = re.search(r'can be reached at (\S+?):(\d+)', dns_sd(['-L', name, NEARBY, 'local'], 3))
+    expect(found, f'{name} is announced, and the announcement leads nowhere')
+    with socket.create_connection((found.group(1).rstrip('.'), int(found.group(2))), timeout=5) as link:
+        link.sendall((json.dumps({'name': device}) + '\n').encode())
+        return json.loads(link.makefile().readline() or '{}')
+
+
+@check('The AXe app shows a pairing code when a device nearby asks for one, and pairs nothing by it', 'remote', ('mac',), 'commands', tier=E2E)
+def remote_nearby(m):
+    name = 'E2E Mac ' + uuid.uuid4().hex[:4]
+    with RemoteApp(m, welcomed=True, startServerOnOpen=True, stopOnQuit=False) as app:
+        app.env['AXE_REMOTE_NEARBY_NAME'] = name
+        app.launch()
+        app.wait_up()
+        app.wait('the Mac to be announced on the network', lambda: name in announced(), 30)
+        expect(announced().count(name) == 1, f'the Mac is announced more than once: {announced()}')
+        # A name from the network is made fit to show: one line, nothing unprintable.
+        answer = knock(name, 'E2E\niPad \x07 Two')
+        expect(answer == {'shown': True}, f'with the app open the device was told {answer}')
+        app.wait('the app to name the device in its pairing window',
+                 lambda: app.shown().get('asking') == 'E2E iPad Two' and 'pair' in app.shown()['windows'], 20)
+        app.wait('a pairing code', lambda: app.shown().get('pairCode'), 60)
+        expect(app.shown()['paired'] == [], f'asking paired {app.shown()["paired"]}')
+        # With the app closed there is nobody to show a code, and the device is told so.
+        app.quit()
+        time.sleep(5.5)     # the Mac answers a device that asks again within five seconds as it did before
+        answer = knock(name, 'E2E iPad Two')
+        expect(answer == {'shown': False}, f'with the app closed the device was told {answer}')
+
+
+@check('The AXe app does not announce the Mac to the network when told not to', 'remote', ('mac',), 'commands', tier=E2E)
+def remote_not_announced(m):
+    name = 'E2E Mac ' + uuid.uuid4().hex[:4]
+    with RemoteApp(m, welcomed=True, startServerOnOpen=True, showsToNearby=False) as app:
+        app.env['AXE_REMOTE_NEARBY_NAME'] = name
+        app.launch()
+        app.wait_up()
+        app.wait('AXe Server to be ready', lambda: app.service()['state'] in ('ready', 'connected'), 60)
+        expect(name not in announced(6), 'the Mac is announced')
+
+
+# MARK: AXe for Mac showing another Mac's simulators
+#
+# A second AXe Server on this Mac, with records of its own, plays the other Mac. The app pairs with it by
+# its code and opens its window, and the checks work that window through the app's test commands
+# (AXE_REMOTE_COMMANDS): a click, a drag and a key reach the window as the events a mouse and a keyboard
+# make, so they take the path a person's do. What came of each is read from the Playground on the
+# simulator, not from the app. These run when the simulators' own checks have finished (the Mac's `viewer`
+# stage), so nothing else is using the simulators. One that was shut down is shut down again afterwards.
+
+def lines(path, name):
+    """The events of one kind an axe command has printed so far."""
+    found = []
+    for line in Path(path).read_text().splitlines() if Path(path).exists() else []:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get('event') == name:
+            found.append(event)
+    return found
+
+
+def finish(process, seconds=15):
+    """Ends a child of a check and forgets it."""
+    try:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(seconds)
+            except subprocess.TimeoutExpired:
+                process.kill()
+    finally:
+        with CHILDREN_LOCK:
+            CHILDREN.discard(process)
+
+
+class Viewing:
+    """The AXe app paired with another Mac and showing one of its simulators, with the Playground on it.
+    Leaving the block goes back to the Mac's list, quits the app and stops the other Mac."""
+    MAC = 'E2E Studio'
+
+    def __init__(self, m, kind='iphone', builds=None):
+        import e2e_harness as harness
+        self.m, self.builds = m, builds
+        self.udid = harness.simulators(lambda wanted: wanted == kind).get(kind)
+        expect(self.udid, f'no {kind} simulator can be made on the installed runtimes')
+        self.playground = harness.build_playground('simulator', ['CODE_SIGNING_ALLOWED=NO'])
+        self.app, self.host, self.booted = RemoteApp(m, welcomed=True), None, False
+        self.env = dict(os.environ, AXE_REMOTE_HOME=str(self.app.home / 'other-mac'))
+
+    def __enter__(self):
+        try:
+            self.open()
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def open(self):
+        app, home = self.app, self.app.home / 'other-mac'
+        home.mkdir()
+        listed = json.loads(must(['xcrun', 'simctl', 'list', '-j', 'devices']))['devices']
+        state = next(d['state'] for rows in listed.values() for d in rows if d['udid'] == self.udid)
+        if state != 'Booted':
+            self.booted = True
+            must(['xcrun', 'simctl', 'bootstatus', self.udid, '-b'], 300)
+        must(['xcrun', 'simctl', 'install', self.udid, self.playground], 120)
+        app.launch()
+        # The other Mac shows a code, and the app pairs with it.
+        with open(home / 'pair.log', 'w') as out:
+            pairing = spawn([app.axe, 'remote', 'pair', '--json', '--name', self.MAC], env=self.env, stdout=out, stderr=subprocess.DEVNULL)
+        try:
+            app.wait("the other Mac's pairing code", lambda: lines(home / 'pair.log', 'code'), 60)
+            app.tell('pair ' + lines(home / 'pair.log', 'code')[0]['code'])
+            app.wait('the app to pair', lambda: app.viewer().get('pairing', '').startswith(('paired', 'failed')), 90)
+            expect(app.viewer()['pairing'] == f'paired {self.MAC}', f'pairing came to {app.viewer()["pairing"]!r}')
+        finally:
+            finish(pairing)
+        # Then it serves its simulators, quietly: it is not this run's business to be found on the network.
+        with open(home / 'host.log', 'w') as out, open(home / 'host.err', 'w') as err:
+            offered = ['--no-builds']
+            if self.builds:
+                # A store laid out as `axe remote publish` lays one out, with these builds in it.
+                store = home / 'builds'
+                self.builds(store)
+                offered = ['--builds', str(store)]
+            self.host = spawn([app.axe, 'remote', *offered, '--no-nearby'], env=self.env, stdout=out, stderr=err)
+        app.wait('the other Mac to be ready', lambda: lines(home / 'host.log', 'ready'), 90)
+        app.tell('show viewer')
+        app.wait("the other Mac's simulators", lambda: self.udid in [s['udid'] for s in app.session().get('simulators', [])], 60)
+        app.tell(f'open {self.udid}')
+        app.wait('a picture of the simulator', lambda: app.session().get('picture') and app.session().get('udid') == self.udid, 90)
+        time.sleep(1.5)     # the window takes the picture's shape
+
+    def __exit__(self, *error):
+        try:
+            self.app.tell('leave')
+            time.sleep(1)
+        finally:
+            try:
+                self.app.__exit__()
+            finally:
+                if self.host:
+                    finish(self.host)
+                if self.booted:
+                    run(['xcrun', 'simctl', 'shutdown', self.udid])
+
+    def tell(self, line, pause=0):
+        self.app.tell(line)
+        time.sleep(pause)
+
+    def launch(self, screen, identifier=None, label=None):
+        """Starts the Playground afresh on a screen and waits for something of that screen to be there."""
+        must(['xcrun', 'simctl', 'launch', '--terminate-running-process', self.udid, 'com.cameroncooke.AxePlayground',
+              '--launch-arg', f'screen={screen}'])
+        self.wait(f'the Playground to show {screen}', lambda: self.find(identifier, label), 40)
+        time.sleep(1)
+
+    def nodes(self):
+        done = run([self.app.axe, 'describe-ui', '--udid', self.udid], 60)
+        try:
+            return [node for root in json.loads(done.stdout) for node in walk(root)] if done.returncode == 0 else []
+        except ValueError:
+            return []
+
+    def find(self, identifier=None, label=None):
+        for node in self.nodes():
+            if identifier and node.get('AXUniqueId') == identifier:
+                return node
+            if label and (node.get('AXLabel') or '').startswith(label):
+                return node
+        return None
+
+    def text(self, identifier):
+        node = self.find(identifier) or {}
+        return node.get('AXValue') or node.get('AXLabel') or ''
+
+    def wait(self, what, met, seconds=15):
+        deadline = time.time() + seconds
+        while True:
+            found = met()
+            if found:
+                return found
+            expect(time.time() < deadline, f'timed out waiting for {what}; the window shows {json.dumps(self.app.session())[:400]}')
+            time.sleep(.4)
+
+
+@check("The AXe app shows a simulator of a Mac it is paired with, and a click lands where it was made", 'remote', ('mac',), 'viewer', tier=E2E)
+def viewer_click(m):
+    with Viewing(m) as v:
+        shown = v.app.session()
+        expect(v.MAC in shown['title'] and shown['showing'] in shown['title'], f'the window is titled {shown["title"]!r}')
+        video, picture = shown['video'], shown['pictureOnScreen']
+        expect(min(video) > 0 and abs(picture[0] / picture[1] - video[0] / video[1]) < .02, f'a {video} picture is shown as {picture}')
+        v.launch('tap-test', 'tap-test-screen')
+        screen = next(node['frame'] for node in v.nodes() if node.get('type') == 'Application')
+        v.tell('click 0.3 0.6')
+        tapped = v.wait('the click to arrive', lambda: re.search(r'\((\d+), (\d+)\)', (v.find(label='Tap Location: (') or {}).get('AXLabel', '')))
+        x, y = int(tapped.group(1)), int(tapped.group(2))
+        expect(abs(x - .3 * screen['width']) <= 3 and abs(y - .6 * screen['height']) <= 3,
+               f'a click 30% across and 60% down a {screen["width"]:.0f} by {screen["height"]:.0f} screen arrived at {x}, {y}')
+        return f'{x}, {y} on {screen["width"]:.0f} x {screen["height"]:.0f}'
+
+
+@check('The AXe app pops a simulator out into a window of its own, where a click still lands, and back into the whole window', 'remote', ('mac',), 'viewer', tier=E2E)
+def viewer_pop_out(m):
+    with Viewing(m) as v:
+        whole = v.app.session()
+        expect(not whole['compact'] and whole['inspector'] and whole['frame'][0] >= 900, f'the window opened as {whole["frame"]}, compact {whole["compact"]}')
+        v.tell('pop out', 2.5)
+        popped = v.app.session()
+        video, picture, frame = popped['video'], popped['pictureOnScreen'], popped['frame']
+        expect(popped['compact'] and not popped['inspector'], 'the window is not the simulator alone')
+        # The window is the picture's shape, with little round it.
+        expect(abs(picture[0] / picture[1] - video[0] / video[1]) < .02, f'a {video} picture is shown as {picture}')
+        expect(frame[0] < whole['frame'][0] / 2 and picture[1] > .8 * frame[1], f'a {picture} picture is in a {frame} window')
+        v.launch('tap-test', 'tap-test-screen')
+        screen = next(node['frame'] for node in v.nodes() if node.get('type') == 'Application')
+        v.tell('click 0.7 0.4')
+        tapped = v.wait('the click to arrive', lambda: re.search(r'\((\d+), (\d+)\)', (v.find(label='Tap Location: (') or {}).get('AXLabel', '')))
+        x, y = int(tapped.group(1)), int(tapped.group(2))
+        expect(abs(x - .7 * screen['width']) <= 3 and abs(y - .4 * screen['height']) <= 3,
+               f'a click 70% across and 40% down a {screen["width"]:.0f} by {screen["height"]:.0f} screen arrived at {x}, {y}')
+        v.tell('pop in', 2.5)
+        back = v.app.session()
+        expect(not back['compact'] and back['inspector'], 'the whole window did not come back')
+        expect(back['frame'] == whole['frame'], f'the window came back as {back["frame"]}, not {whole["frame"]}')
+        picture = back['pictureOnScreen']
+        expect(back['picture'] and abs(picture[0] / picture[1] - video[0] / video[1]) < .02, f'back in the window a {video} picture is shown as {picture}')
+        return f'{whole["frame"]} to {frame} and back'
+
+
+def store_of_builds(store):
+    """An app with builds in two groups and in none, and an app whose builds are all in one group."""
+    package = store.parent / 'small.ipa'
+    package.write_bytes(os.urandom(200_000))
+    digest = hashlib.sha256(package.read_bytes()).hexdigest()
+
+    def publish(bundle, name, number, age, group=None, description=None):
+        folder = store / bundle / hashlib.md5(f'{bundle} {number}'.encode()).hexdigest()
+        folder.mkdir(parents=True)
+        os.link(package, folder / 'app.ipa')
+        fields = {'schema_version': 1, 'build_id': folder.name, 'bundle_id': bundle, 'name': name, 'version': '1.0', 'build_number': str(number),
+                  'minimum_os': '17.5', 'expires_at': '2099-01-01T00:00:00Z', 'device_count': 1, 'sha256': digest, 'size_bytes': 200_000,
+                  'published_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - age * 3600)), 'notes': f'Build {number}.'}
+        if group:
+            fields.update(group=group, group_description=description or '')
+        (folder / 'metadata.json').write_text(json.dumps(fields))
+        return folder.name
+
+    for index in range(11):
+        publish('com.example.grouped', 'Grouped', 100 - index, 1 + index, 'Release', 'What ships next.')
+    for index in range(3):
+        publish('com.example.grouped', 'Grouped', 50 - index, 30 + index, 'Downloads')
+    publish('com.example.grouped', 'Grouped', 7, 90)
+    for index in range(4):
+        publish('com.example.single', 'Single', 20 - index, 5 + index, 'Beta')
+
+
+@check("The AXe app lists another Mac's builds under their groups, the newest group open, and passes one on", 'remote', ('mac',), 'viewer', tier=E2E)
+def viewer_builds(m):
+    with Viewing(m, builds=store_of_builds) as v:
+        v.wait("the other Mac's builds", lambda: len(v.app.session().get('builds', [])) == 19, 30)
+        v.tell('pick app com.example.grouped', 1.5)
+        shown = v.app.session()
+        expect(shown['place'] == 'app com.example.grouped' and 'Grouped' in shown['title'] and '15 builds in 3 groups' in shown['title'],
+               f'the window shows {shown["place"]!r}, titled {shown["title"]!r}')
+        # A row for each group, the one with the newest build open; a long group lists eight and keeps the rest behind a row.
+        expect(shown['outline'] == [{'group': 'Release', 'open': True, 'listed': 8, 'waiting': 3},
+                                    {'group': 'Downloads', 'open': False, 'listed': 3, 'waiting': 0},
+                                    {'group': 'Other builds', 'open': False, 'listed': 1, 'waiting': 0}], f'the table lists {shown["outline"]}')
+        # A group someone opened is still open in a window opened afterwards: it is kept for the Mac.
+        v.tell('group Downloads open', 1)
+        opened = [row['group'] for row in v.app.session()['outline'] if row['open']]
+        expect(opened == ['Release', 'Downloads'], f'with Downloads opened, the open groups are {opened}')
+        v.tell('close', 1.5)
+        v.tell('show viewer')
+        v.wait("the other Mac's builds in a new window", lambda: len(v.app.session().get('builds', [])) == 19, 30)
+        v.tell('pick app com.example.grouped', 1.5)
+        opened = [row['group'] for row in v.app.session()['outline'] if row['open']]
+        expect(opened == ['Release', 'Downloads'], f'in a window opened afterwards, the open groups are {opened}')
+        # Builds all in one group are the list itself: there is no group to open.
+        v.tell('pick app com.example.single', 1.5)
+        shown = v.app.session()
+        expect(shown['outline'] == [{'group': '', 'open': True, 'listed': 4, 'waiting': 0}] and '4 builds' in shown['title'],
+               f'an app in one group is listed as {shown["outline"]}, titled {shown["title"]!r}')
+        # A Mac cannot install a build. It passes one on, and with no iPhone connected it is told so.
+        newest = next(build['id'] for build in shown['builds'] if build['app'] == 'com.example.single')
+        v.tell(f'send {newest}')
+        v.wait('the other Mac to answer', lambda: v.app.session().get('sent', {}).get('id') == newest, 15)
+        expect(v.app.session()['sent']['devices'] == [] and not v.app.session()['sent']['problem'], f'passing a build on came to {v.app.session()["sent"]}')
+        v.wait('the other Mac to say it was asked', lambda: lines(v.app.home / 'other-mac' / 'host.log', 'buildPassedOn'), 10)
+        # The simulator went on behind the builds, and is one click away.
+        v.tell(f'pick simulator {v.udid}', 1.5)
+        shown = v.app.session()
+        expect(shown['picture'] and shown['place'] == f'simulator {v.udid}' and shown['showing'] in shown['title'], f'back on the simulator the window shows {json.dumps(shown)[:300]}')
+        return '15 builds in 3 groups, 4 in one; an opened group kept'
+
+
+@check("The AXe app types on the simulator what is typed on the Mac's keyboard", 'remote', ('mac',), 'viewer', tier=E2E)
+def viewer_typing(m):
+    keys = {'h': 4, 'e': 14, 'l': 37, 'o': 31, ' ': 49, 'm': 46, 'a': 0, 'c': 8}       # Mac key codes
+    with Viewing(m) as v:
+        v.launch('text-input', 'text-input-field')
+        screen = next(node['frame'] for node in v.nodes() if node.get('type') == 'Application')
+        field = v.find('text-input-field')['frame']
+        v.tell(f'click {(field["x"] + field["width"] / 2) / screen["width"]:.3f} {(field["y"] + field["height"] / 2) / screen["height"]:.3f}', 1.5)
+        expect(v.app.session()['keyboard'], 'a click on the picture did not give it the keyboard')
+        for letter in 'hello Mac':
+            v.tell(f'key {keys[letter.lower()]}' + (' shift' if letter.isupper() else ''))
+        v.wait('the typing to arrive', lambda: v.text('text-input-field') == 'hello Mac')
+        # The toolbar's keyboard switch leaves the keys with this Mac: the picture gives the keyboard up and a click does not take it.
+        click = f'click {(field["x"] + field["width"] / 2) / screen["width"]:.3f} {(field["y"] + field["height"] / 2) / screen["height"]:.3f}'
+        v.tell('keyboard off', 1)
+        expect(not v.app.session()['keyboard'], 'the picture kept the keyboard with the switch off')
+        v.tell(click, 1.5)
+        expect(not v.app.session()['keyboard'], 'a click gave the picture the keyboard with the switch off')
+        v.tell('keyboard on', 1)
+        v.tell(click, 1.5)
+        expect(v.app.session()['keyboard'], 'a click did not give the picture the keyboard with the switch back on')
+
+
+@check('The AXe app sends a drag as a swipe, an Option-drag as a pinch and the scroll wheel as a scroll', 'remote', ('mac',), 'viewer', tier=E2E)
+def viewer_gestures(m):
+    with Viewing(m) as v:
+        v.launch('swipe-test', 'swipe-count')
+        v.tell('drag 0.5 0.7 0.5 0.35')
+        v.wait('the swipe to arrive', lambda: 'Up' in v.text('last-swipe-direction'))
+        expect(re.search(r'\b1\b', v.text('swipe-count')), f'one drag was counted as {v.text("swipe-count")!r}')
+        # Option held, the second finger mirrors the pointer about the middle of the picture.
+        v.launch('zoom', 'zoom.scale')
+        v.tell('drag 0.55 0.55 0.8 0.75 option')
+        scale = lambda: float(re.search(r'[\d.]+', v.text('zoom.scale') or '0').group())
+        v.wait('the pinch to zoom in', lambda: scale() > 1.5)
+        zoomed = scale()
+        v.launch('long-scroll-test', label='Long Scroll Row')
+        first = lambda: next((int(re.search(r'\d+', n['AXLabel']).group()) for n in v.nodes() if (n.get('AXLabel') or '').startswith('Long Scroll Row')), 0)
+        expect(first() == 1, f'the list starts at row {first()}')
+        v.tell('scroll 0.5 0.6 -260')
+        v.wait('the wheel to scroll the list', lambda: first() > 5)
+        return f'swipe up, zoom {zoomed:.2f}, list at row {first()}'
+
+
+@check('The AXe app folds an iPhone Duo in 3D with the mouse: a click opens it flat like a book, a half dragged shut closes it', 'remote', ('mac',), 'viewer', tier=E2E)
+def viewer_fold(m):
+    import e2e_harness as harness
+    if not harness.simulators(lambda wanted: wanted == 'duo').get('duo'):
+        m.results.leave_out(m.name, 'the iPhone Duo in the AXe app', 'no iPhone Duo simulator can be made on the installed runtimes')
+        return 'not run: no iPhone Duo simulator'
+    with Viewing(m, 'duo') as v:
+        at = lambda: (v.app.session().get('screen'), v.app.session().get('degrees'))
+        started = at()
+
+        def begin():
+            # The Fold button does nothing for the moment the 3D Duo of the last fold is still giving way
+            # to the picture, so it is pressed until it takes.
+            deadline = time.time() + 12
+            while not v.app.session()['folding']:
+                expect(time.time() < deadline, 'the picture did not give way to the 3D Duo')
+                v.tell('fold begin', 1)
+            time.sleep(1.5)     # the halves take the picture over
+
+        def fold(degrees):
+            begin()
+            v.tell(f'fold {degrees}')
+            v.wait(f'the Duo at {degrees} degrees', lambda: abs(at()[1] - degrees) <= 5 and not v.app.session()['folding'], 20)
+
+        try:
+            if started != ('outer', 0):
+                fold(0)
+            outer = v.app.session()['video']
+            # Closed, a click on it opens it flat, held as the 3D Duo is drawn: like a book, the inner screen wide.
+            begin()
+            v.tell('click 0.5 0.5')
+            v.wait('the simulator to open flat', lambda: at() == ('inner', 180), 20)
+            v.tell('fold end')
+            v.wait('the flat picture to come back', lambda: not v.app.session()['folding'], 20)
+            time.sleep(1)
+            inner = v.app.session()['video']
+            # The stream gives both screens about as many pixels, so it is their shapes that tell them apart.
+            expect(outer[0] < outer[1] and inner[0] > inner[1], f'the outer screen was {outer} and the inner one, opened like a book, is {inner}')
+            # A half dragged across the hinge shuts it; the simulator follows, and the outer screen comes on.
+            begin()
+            v.tell('drag 0.68 0.5 0.3 0.5')
+            v.wait('the simulator to close', lambda: at() == ('outer', 0), 20)
+            v.wait('the flat picture to come back', lambda: not v.app.session()['folding'], 20)
+            return f'outer {outer[0]:.0f} x {outer[1]:.0f}, inner {inner[0]:.0f} x {inner[1]:.0f}'
+        finally:
+            if at() != started and started[1] >= 0:
+                fold(0 if started[0] == 'outer' else started[1])
 
 
 # MARK: In depth (E2E tier). Each starts the Playground afresh on the screen it needs and reads its result
@@ -1080,7 +1518,7 @@ PLANS = dict(iphone=iphone, older=older, ipad=ipad, duo=duo, device=device)
 STAGES = dict(iphone=['full', 'commands', 'depth', 'power'], older=['full', 'commands', 'depth'],
               ipad=['full', 'commands', 'depth', 'split-left', 'split-right'],
               duo=['outer', 'inner', 'commands', 'depth', 'split-left', 'split-right'],
-              device=['full', 'outer', 'inner', 'commands', 'depth', 'split-right', 'split-left'], mac=['commands'])
+              device=['full', 'outer', 'inner', 'commands', 'depth', 'split-right', 'split-left'], mac=['commands', 'viewer'])
 
 
 def fundamentals(kind):

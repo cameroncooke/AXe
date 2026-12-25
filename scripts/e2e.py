@@ -167,10 +167,13 @@ def main():
     try:
         for thread in threads:
             thread.start()
-        if picked('mac'):
-            Mac(results, axe, [t.udid for t in targets if not t.device]).go()
+        mac = Mac(results, axe, [t.udid for t in targets if not t.device]) if picked('mac') else None
+        if mac:
+            mac.go()
         for thread in threads:
             thread.join()
+        if mac and args.tier == E2E and not STOP.is_set():
+            mac.go('viewer')
         together = pool.Devices(results, [t for t in targets if t.device and t.ready])
         if len(together.devices) >= 2 and not STOP.is_set():
             together.checks('depth')

@@ -646,9 +646,11 @@ class Mac(Runner):
     def __init__(self, results, axe, simulator_udids):
         self.results, self.axe_path, self.simulator_udids = results, axe, simulator_udids
 
-    def go(self):
+    def go(self, stage='commands'):
+        """`commands` runs beside the simulators' own checks. `viewer`, which has the AXe app show a simulator
+        and work it, runs once those have finished, so nothing else is using the simulators."""
         try:
-            self.checks('commands')
+            self.checks(stage)
         except Stopped:
             pass
 
@@ -699,7 +701,9 @@ def build_playground(platform, extra=()):
 
 def build_mirror_viewer():
     """The AXe Mirror app for the simulator, built as scripts/e2e-mirror.py builds it and kept in the cache."""
-    stamp = tree_hash(ROOT / 'AXeMirror', skip=('.xcodeproj',))
+    # The app is a thin layer over the MirrorKit package, whose protocol module is the CLI's own files.
+    stamp = ''.join(tree_hash(ROOT / folder, skip=('.xcodeproj', '.build'))
+                    for folder in ('AXeMirror', 'MirrorKit', 'Sources/AXe/Mirror/Shared'))
     folder = CACHE / 'mirror'
     app = folder / 'derived/Build/Products/Debug-iphonesimulator/AXe Mirror.app'
     if (folder / 'stamp').exists() and (folder / 'stamp').read_text() == stamp and app.is_dir():
