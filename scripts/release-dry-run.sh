@@ -29,6 +29,7 @@ mkdir -p \
   "$PACKAGE_ROOT/Frameworks/FBControlCore.framework" \
   "$PACKAGE_ROOT/Frameworks/FBSimulatorControl.framework" \
   "$PACKAGE_ROOT/AXe_AXe.bundle" \
+  "$PACKAGE_ROOT/AXeVPN" \
   "$OUT_DIR"
 
 echo "[release-dry-run] Preparing universal test binary"
@@ -46,6 +47,12 @@ cp "$BIN_PATH" "$PACKAGE_ROOT/axe"
 cp "$BIN_PATH" "$PACKAGE_ROOT/Frameworks/FBControlCore.framework/FBControlCore"
 cp "$BIN_PATH" "$PACKAGE_ROOT/Frameworks/FBSimulatorControl.framework/FBSimulatorControl"
 printf 'name: axe\n' > "$PACKAGE_ROOT/AXe_AXe.bundle/manifest.txt"
+for part in axe-vpn-host axe-vpn-stack axe-pair-listen; do
+  cp "$BIN_PATH" "$PACKAGE_ROOT/AXeVPN/$part"
+done
+for part in server.py bridge.py discovery.py; do
+  cp "experiments/remote-device/$part" "$PACKAGE_ROOT/AXeVPN/$part"
+done
 
 PACKAGE_ZIP="$WORK_DIR/AXe-Final-dryrun.zip"
 ditto -c -k --norsrc --noextattr --noqtn --keepParent "$PACKAGE_ROOT" "$PACKAGE_ZIP"
@@ -90,7 +97,8 @@ HOMEBREW_SHA="$(shasum -a 256 "$HOMEBREW_ARCHIVE" | awk '{print $1}')"
   > "$FORMULA_OUT"
 
 grep -q 'depends_on macos: :sonoma' "$FORMULA_OUT"
-grep -q 'libexec.install "axe", "Frameworks", "AXe_AXe.bundle"' "$FORMULA_OUT"
+grep -q 'libexec.install "axe", "Frameworks", "AXe_AXe.bundle", "AXeVPN"' "$FORMULA_OUT"
+grep -q '{{libexec}}/AXeVPN/axe-pair-listen' "$FORMULA_OUT"
 grep -q 'bin.write_exec_script libexec/"axe"' "$FORMULA_OUT"
 grep -q 'post_install_steps do' "$FORMULA_OUT"
 
@@ -140,9 +148,9 @@ if (stagingValidate.publishRelease !== 'false' || stagingValidate.uploadArtifact
 }
 NODE
 
-echo "[release-dry-run] Checking AXe Remote's release steps"
+echo "[release-dry-run] Checking the AXe app's release steps"
 # The app itself is built by the staging run; here, the rules a release leans on.
-[[ "$(./scripts/remote-app.sh version 2.4.0)" == "2.4.0" ]]
+[[ "$(./scripts/remote-app.sh version)" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
 [[ "$(./scripts/remote-app.sh build 2.4.0)" == "2.4.0.1" ]]
 [[ "$(./scripts/remote-app.sh build 2.4.0-beta.1)" == "2.4.0.0" ]]
 [[ "$(./scripts/remote-app.sh build 0.0.0-staging.42)" == "0.0.0.0" ]]
@@ -151,8 +159,18 @@ printf 'ZHJ5IHJ1biBvbmx5LCBub3QgYW4gdXBkYXRlIGtleS4=\n' > "$WORK_DIR/update-key.
 AXE_REMOTE_UPDATE_KEY_FILE="$WORK_DIR/update-key.pub" ./scripts/remote-app.sh check-update-key >/dev/null
 grep -q "scripts/remote-app.sh check-update-key --private" .github/workflows/release-shared.yml
 grep -q 'scripts/remote-app.sh package "${PACKAGE_ARGS\[@\]}"' .github/workflows/release-shared.yml
+# Every build of the app has the Wireless Bridge inside: no switch, option or variable leaves it out.
+grep -q 'AXeVPNAgent/build-host.sh' AXeRemote/build-app.sh
+! grep -q -- '--bridge' AXeRemote/build-app.sh scripts/remote-app.sh .github/workflows/release-shared.yml
+! grep -q 'AXE_REMOTE_BRIDGE' .github/workflows/release-shared.yml
+# Every release of axe has it beside it too, built and signed before the archives are made.
+grep -q 'scripts/build.sh bridge' .github/workflows/release-shared.yml
+grep -q 'scripts/build.sh sign-bridge' .github/workflows/release-shared.yml
+[[ "$(grep -n 'scripts/build.sh bridge' .github/workflows/release-shared.yml | cut -d: -f1)" -lt "$(grep -n 'scripts/build.sh package' .github/workflows/release-shared.yml | cut -d: -f1)" ]]
+grep -q 'mise install' .github/workflows/release-shared.yml
+grep -q '^go = ' mise.toml
 grep -q 'scripts/remote-app.sh smoke-test "${SMOKE_ARGS\[@\]}"' .github/workflows/release-shared.yml
-grep -q 'RELEASE_ARGS+=(--asset AXe-Remote.dmg)' .github/workflows/release-shared.yml
+grep -q 'RELEASE_ARGS+=(--asset AXe.dmg)' .github/workflows/release-shared.yml
 
 # Pull requests run only fast checks; the staging build runs on main and on request.
 ! grep -q '^  pull_request:$' .github/workflows/release-staging.yml

@@ -1171,6 +1171,12 @@ Commands:
   sign-executable
     Code sign the resource bundle, then the AXe executable with Developer ID.
 
+  bridge
+    Build the Wireless Bridge and put it beside the executable, in AXeVPN.
+
+  sign-bridge
+    Code sign the Wireless Bridge's programs with Developer ID.
+
   package
     Create a notarization package (zip file).
 
@@ -1307,6 +1313,38 @@ function cmd_sign_executable() {
   sign_axe_executable "${BUILD_OUTPUT_DIR}"
 }
 
+# The Wireless Bridge goes in every release beside axe, where axe looks for it: the programs
+# AXeVPNAgent/build-host.sh builds (it needs XcodeGen and Go, which mise installs) and the scripts
+# that run them. They are for Apple silicon, as the remote services are.
+function cmd_bridge() {
+  print_section "🌉" "Building the Wireless Bridge"
+  local built="${SCRIPT_DIR}/../AXeVPNAgent/.build/Build/Products/Release"
+  local destination="${BUILD_OUTPUT_DIR}/AXeVPN"
+  local part
+  "${SCRIPT_DIR}/../AXeVPNAgent/build-host.sh"
+  rm -rf "${destination}"
+  mkdir -p "${destination}"
+  for part in "${BRIDGE_PROGRAMS[@]}"; do
+    install -m 755 "${built}/${part}" "${destination}/"
+    verify_macho_has_arch "${destination}/${part}" arm64
+  done
+  for part in "${BRIDGE_SCRIPTS[@]}"; do
+    install -m 644 "${SCRIPT_DIR}/../experiments/remote-device/${part}" "${destination}/"
+  done
+  print_success "Wireless Bridge installed to ${destination}"
+}
+
+function cmd_sign_bridge() {
+  print_section "🔒" "Signing the Wireless Bridge"
+  require_config "AXE_CODESIGN_IDENTITY" "${CODESIGN_IDENTITY}"
+  local part
+  for part in "${BRIDGE_PROGRAMS[@]}"; do
+    codesign_with_retry --force --sign "${CODESIGN_IDENTITY}" --options runtime --timestamp "${BUILD_OUTPUT_DIR}/AXeVPN/${part}"
+    codesign -vvv --strict "${BUILD_OUTPUT_DIR}/AXeVPN/${part}"
+  done
+  print_success "Wireless Bridge signed"
+}
+
 function cmd_package() {
   print_section "📦" "Packaging for Notarization"
   PACKAGE_ZIP=$(package_for_notarization "${BUILD_OUTPUT_DIR}")
@@ -1361,6 +1399,8 @@ function cmd_build() {
   cmd_sign_xcframeworks
   cmd_executable
   cmd_sign_executable
+  cmd_bridge
+  cmd_sign_bridge
   cmd_package
   cmd_notarize
 
@@ -1415,6 +1455,10 @@ case $COMMAND in
     cmd_executable;;
   sign-executable)
     cmd_sign_executable;;
+  bridge)
+    cmd_bridge;;
+  sign-bridge)
+    cmd_sign_bridge;;
   package)
     cmd_package;;
   notarize)

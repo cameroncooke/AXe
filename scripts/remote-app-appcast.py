@@ -1,8 +1,8 @@
 #!/usr/bin/python3
-"""Writes the appcast AXe Remote reads to find its updates: one item, the release being made.
+"""Writes the appcast the AXe app reads to find its updates: one item, the release being made.
 
-    scripts/remote-app-appcast.py --version 2.4.0 --archive AXe-Remote-2.4.0.dmg \
-        --url https://github.com/cameroncooke/AXe/releases/download/v2.4.0/AXe-Remote-2.4.0.dmg \
+    scripts/remote-app-appcast.py --version 1.0 --build 2.4.0.1 --archive AXe.dmg \
+        --url https://github.com/cameroncooke/AXe/releases/download/v2.4.0/AXe.dmg \
         --sign-update <Sparkle's sign_update> --key-file <private key> [--notes notes.md] --out appcast.xml
 
 The archive is signed with the EdDSA key whose public half is inside every copy of the app, so an app
@@ -94,11 +94,12 @@ def release_notes(markdown):
 
 
 def appcast(version, build, url, ed_signature, length, notes='', date=None):
-    """`version` is what people see; `build` is what the app compares, and what its CFBundleVersion says."""
-    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
-        sys.exit(f'{version} is not a version the app shows: three numbers, such as 2.4.0.')
-    if not re.fullmatch(rf'{re.escape(version)}\.\d+', build):
-        sys.exit(f'{build} is not a build of {version}: it is the version and one more number, such as {version}.1.')
+    """`version` is the app's own, which people see; `build` is what the app compares, and what its
+    CFBundleVersion says: the version of the axe inside and one more number."""
+    if not re.fullmatch(r'\d+\.\d+(\.\d+)?', version):
+        sys.exit(f'{version} is not a version the app shows: two or three numbers, such as 1.0.')
+    if not re.fullmatch(r'\d+\.\d+\.\d+\.\d+', build):
+        sys.exit(f'{build} is not a build number: the version of the axe inside and one more number, such as 2.4.0.1.')
     if not url.startswith('https://'):
         sys.exit('The archive must be served over https.')
     notes = release_notes(notes)
@@ -106,9 +107,9 @@ def appcast(version, build, url, ed_signature, length, notes='', date=None):
     return f'''<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
     <channel>
-        <title>AXe Remote</title>
+        <title>AXe</title>
         <item>
-            <title>AXe Remote {version}</title>
+            <title>AXe {version}</title>
             <pubDate>{date or formatdate(usegmt=True)}</pubDate>
             <sparkle:version>{build}</sparkle:version>
             <sparkle:shortVersionString>{version}</sparkle:shortVersionString>

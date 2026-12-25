@@ -1,59 +1,65 @@
 #!/usr/bin/env bash
-# AXe Remote, the Mac app, as a release ships it. Every axe release ships the app with that axe inside,
+# AXe for Mac, as a release ships it. Every axe release ships the app with that axe inside,
 # so the release workflow runs these after it has staged and verified axe itself.
 #
 #   scripts/remote-app.sh check-update-key [--private]
 #   scripts/remote-app.sh package --stage-dir <dir> --version <axe version> --dmg <file>
-#                                 [--updates] [--notarize] [--bridge <dir>]
+#                                 [--updates] [--notarize]
 #   scripts/remote-app.sh smoke-test --dmg <file> --version <axe version> [--notarized]
 #   scripts/remote-app.sh appcast --dmg <file> --version <axe version> --url <url> --out <file> [--notes <file>]
 #
 # check-update-key  The public half of the update key is in the repository. With --private, the private
 #                   half ($SPARKLE_PRIVATE_KEY) is there too, and is the same key.
-# package           Builds the app around the staged axe, signs it ($AXE_CODESIGN_IDENTITY, else ad hoc)
-#                   and makes the disk image. --updates turns on updates from this repository's latest
+# package           Builds the app around the staged axe, with the Wireless Bridge inside (which needs
+#                   Go), signs it ($AXE_CODESIGN_IDENTITY, else ad hoc) and makes the disk image. --updates turns on updates from this repository's latest
 #                   release. --notarize sends the image to Apple and staples the answer
 #                   ($NOTARIZATION_API_KEY_PATH, $NOTARIZATION_KEY_ID, $NOTARIZATION_ISSUER_ID).
-# smoke-test        Opens the image, checks the app's signature and the axe inside, and runs the app once.
+# smoke-test        Opens the image, checks the app's signature, the axe inside and the bridge beside it,
+#                   and runs the app once.
 # appcast           Signs the image with $SPARKLE_PRIVATE_KEY and writes the feed that offers it.
 #
-# Versions. The app shows the three numbers of axe's version. What an update compares is those and one
-# more: .1 for a release, .0 for a prerelease or a staging build, so a prerelease updates to its release.
+# Versions. The app has a version of its own, the one people see, in AXeRemote/version.yml. What an
+# update compares is the build number: the three numbers of the version of the axe inside and one more,
+# .1 for a release, .0 for a prerelease or a staging build, so a prerelease updates to its release.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="$ROOT_DIR/AXeRemote"
 PUBLIC_KEY_FILE="${AXE_REMOTE_UPDATE_KEY_FILE:-$APP_DIR/update-key.pub}"
+VERSION_FILE="${AXE_REMOTE_VERSION_FILE:-$APP_DIR/version.yml}"
 REPOSITORY="${GITHUB_REPOSITORY:-cameroncooke/AXe}"
 FEED_URL="https://github.com/$REPOSITORY/releases/latest/download/appcast.xml"
 DERIVED="${AXE_REMOTE_DERIVED_DATA:-$APP_DIR/.build/xcode}"
-VOLUME_NAME="AXe Remote"
+VOLUME_NAME="AXe"
 
 fail() {
   echo "remote-app.sh: $1" >&2
   exit 1
 }
 
+# The app's own version, from the file the app is built with.
 app_version() {
-  [[ "$1" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-.+)?$ ]] || fail "$1 is not a version: x.y.z or x.y.z-prerelease."
-  echo "${BASH_REMATCH[1]}"
+  local version
+  version=$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)" *$/\1/p' "$VERSION_FILE")
+  [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || fail "${VERSION_FILE#"$ROOT_DIR"/} does not hold the app's version: two or three numbers, such as 1.0."
+  echo "$version"
 }
 
+# The build number of the app that ships with this version of axe.
 app_build() {
-  local numbers
-  numbers=$(app_version "$1")
-  if [[ "$1" == *-* ]]; then echo "$numbers.0"; else echo "$numbers.1"; fi
+  [[ "$1" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-.+)?$ ]] || fail "$1 is not a version of axe: x.y.z or x.y.z-prerelease."
+  if [[ "$1" == *-* ]]; then echo "${BASH_REMATCH[1]}.0"; else echo "${BASH_REMATCH[1]}.1"; fi
 }
 
 public_key() {
-  [[ -s "$PUBLIC_KEY_FILE" ]] || fail "AXe Remote's update key is not set up: ${PUBLIC_KEY_FILE#"$ROOT_DIR"/} is missing.
+  [[ -s "$PUBLIC_KEY_FILE" ]] || fail "The AXe app's update key is not set up: ${PUBLIC_KEY_FILE#"$ROOT_DIR"/} is missing.
 An app released without it could never be updated. AXeRemote/README.md, \"The update key\", has the steps."
   tr -d '[:space:]' < "$PUBLIC_KEY_FILE"
 }
 
 # Writes $SPARKLE_PRIVATE_KEY to a file only this user can read, and prints its path.
 private_key_file() {
-  [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]] || fail "SPARKLE_PRIVATE_KEY is not set: it is the private half of AXe Remote's update key."
+  [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]] || fail "SPARKLE_PRIVATE_KEY is not set: it is the private half of the AXe app's update key."
   local file
   file=$(mktemp "${TMPDIR:-/tmp}/axe-remote-key.XXXXXX")
   chmod 600 "$file"
@@ -79,17 +85,16 @@ check_update_key() {
     rm -f "$file"
     [[ "$derived" == "$public" ]] || fail "SPARKLE_PRIVATE_KEY is not the key in ${PUBLIC_KEY_FILE#"$ROOT_DIR"/}: apps already installed would refuse this update."
   fi
-  echo "AXe Remote's update key is in place."
+  echo "The AXe app's update key is in place."
 }
 
 package() {
-  local stage='' version='' dmg='' updates=false notarize=false bridge=''
+  local stage='' version='' dmg='' updates=false notarize=false
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --stage-dir) stage="${2:-}"; shift 2 ;;
       --version) version="${2:-}"; shift 2 ;;
       --dmg) dmg="${2:-}"; shift 2 ;;
-      --bridge) bridge="${2:-}"; shift 2 ;;
       --updates) updates=true; shift ;;
       --notarize) notarize=true; shift ;;
       *) fail "Unknown argument: $1" ;;
@@ -105,10 +110,11 @@ package() {
 
   work=$(mktemp -d "${TMPDIR:-/tmp}/axe-remote-package.XXXXXX")
   trap 'rm -rf "$work"' EXIT
-  local arguments=(--payload "$stage" --out "$work/image" --version "$(app_version "$version")"
-                   --build "$(app_build "$version")" --identity "$identity")
+  local shown build
+  shown=$(app_version)
+  build=$(app_build "$version")
+  local arguments=(--payload "$stage" --out "$work/image" --build "$build" --identity "$identity")
   if $updates; then arguments+=(--feed-url "$FEED_URL" --update-key "$(public_key)"); fi
-  if [[ -n "$bridge" ]]; then arguments+=(--bridge "$bridge"); fi
   AXE_REMOTE_DERIVED_DATA="$DERIVED" "$APP_DIR/build-app.sh" "${arguments[@]}" >/dev/null
 
   # The image holds the app and a way to its home, and nothing else.
@@ -131,11 +137,11 @@ package() {
         xcrun notarytool log "$id" --key "$NOTARIZATION_API_KEY_PATH" --key-id "$NOTARIZATION_KEY_ID" \
           --issuer "$NOTARIZATION_ISSUER_ID" >&2 || true
       fi
-      fail "Apple did not notarise AXe Remote."
+      fail "Apple did not notarise the AXe app."
     fi
     xcrun stapler staple "$dmg"
   fi
-  echo "AXe Remote $(app_version "$version") ($(app_build "$version")): $dmg"
+  echo "AXe for Mac $shown ($build): $dmg"
 }
 
 smoke_test() {
@@ -179,7 +185,7 @@ smoke_test() {
     spctl --assess --type execute "$app" || fail "Gatekeeper would not open the app."
   fi
   local plist="$app/Contents/Info.plist"
-  [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" == "$(app_version "$version")" ]] || fail "The app is not version $(app_version "$version")."
+  [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" == "$(app_version)" ]] || fail "The app is not version $(app_version)."
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" == "$(app_build "$version")" ]] || fail "The app is not build $(app_build "$version")."
   lipo -archs "$app/Contents/MacOS/$VOLUME_NAME" | grep -qw arm64 || fail "The app is not built for Apple silicon."
 
@@ -187,6 +193,14 @@ smoke_test() {
   inside=$("$axe" --version) || fail "The axe inside the app does not run."
   [[ "$inside" == *"$version"* ]] || fail "The axe inside the app is $inside, not $version."
   "$axe" init --print | grep -q "name: axe" || fail "The axe inside the app cannot find its resources."
+  local runtime="${axe%/*}/AXeVPN" part
+  for part in axe-vpn-host axe-vpn-stack axe-pair-listen; do
+    [[ -x "$runtime/$part" ]] || fail "The app has no Wireless Bridge: $part is not inside."
+    codesign --verify --strict "$runtime/$part" || fail "The signature of $part is not valid."
+  done
+  for part in server.py bridge.py discovery.py; do
+    [[ -f "$runtime/$part" ]] || fail "The app has no Wireless Bridge: $part is not inside."
+  done
 
   # One run, with records and preferences of its own: it must come up, find its axe and quit when asked.
   mkdir "$work/home"
@@ -210,7 +224,7 @@ smoke_test() {
     waited=$((waited + 1))
   done
   pid=''
-  echo "AXe Remote smoke test passed: $(app_version "$version") ($(app_build "$version")) with axe $inside."
+  echo "AXe for Mac smoke test passed: $(app_version) ($(app_build "$version")) with axe $inside and the Wireless Bridge."
 }
 
 appcast() {
@@ -232,11 +246,11 @@ appcast() {
   [[ -x "$sign_update" ]] || fail "Sparkle's sign_update is not under $DERIVED: build the app first (package)."
   key=$(private_key_file)
   trap 'rm -f "$key"' EXIT
-  local arguments=(--version "$(app_version "$version")" --build "$(app_build "$version")" --archive "$dmg"
+  local arguments=(--version "$(app_version)" --build "$(app_build "$version")" --archive "$dmg"
                    --url "$url" --sign-update "$sign_update" --key-file "$key" --out "$out")
   if [[ -n "$notes" ]]; then arguments+=(--notes "$notes"); fi
   /usr/bin/python3 "$ROOT_DIR/scripts/remote-app-appcast.py" "${arguments[@]}"
-  echo "Appcast for AXe Remote $(app_version "$version"): $out"
+  echo "Appcast for the AXe app $(app_version) ($(app_build "$version")): $out"
 }
 
 command="${1:-}"
@@ -246,7 +260,7 @@ case "$command" in
   package) package "$@" ;;
   smoke-test) smoke_test "$@" ;;
   appcast) appcast "$@" ;;
-  version) app_version "${1:-}" ;;
+  version) app_version ;;
   build) app_build "${1:-}" ;;
   *) fail "Unknown command: ${command:-none}. See the top of this script." ;;
 esac

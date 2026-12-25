@@ -439,15 +439,33 @@ else
   fi
 fi
 
-# --- AXe Remote's update key ---
+# --- The AXe app's update key ---
 
-# Every release ships AXe Remote with this axe inside. The release workflow stops a release whose app
+# Every release ships the AXe app with this axe inside. The release workflow stops a release whose app
 # could never be updated; say so here, before a tag exists.
 if ! scripts/remote-app.sh check-update-key >/dev/null; then
   if ! $DRY_RUN; then
     exit 1
   fi
-  echo "Warning: Dry-run: AXe Remote's update key is not set up (continuing)."
+  echo "Warning: Dry-run: The AXe app's update key is not set up (continuing)."
+fi
+
+# --- The AXe app's version ---
+
+# The app has a version of its own (AXeRemote/version.yml), and every release ships a new app. An
+# update that offered the version someone already has would look like no update, so it is raised
+# for every release.
+APP_VERSION=$(scripts/remote-app.sh version)
+LAST_RELEASE_TAG=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -v -- '-' | head -1 || true)
+if [[ -n "$LAST_RELEASE_TAG" ]]; then
+  LAST_APP_VERSION=$(git show "$LAST_RELEASE_TAG:AXeRemote/version.yml" 2>/dev/null | sed -n 's/^ *MARKETING_VERSION: *"\(.*\)" *$/\1/p' || true)
+  if [[ "$LAST_APP_VERSION" == "$APP_VERSION" ]]; then
+    echo "Error: AXe for Mac is still version $APP_VERSION, the version released with $LAST_RELEASE_TAG."
+    echo "Every release ships a new app: raise its version in AXeRemote/version.yml."
+    if ! $DRY_RUN; then
+      exit 1
+    fi
+  fi
 fi
 
 # --- Changelog handling ---

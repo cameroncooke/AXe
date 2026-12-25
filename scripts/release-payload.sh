@@ -20,6 +20,23 @@ resolve_framework_binary() {
   return 1
 }
 
+# The Wireless Bridge, which axe runs for `axe remote service start bridge` and looks for in an
+# AXeVPN folder beside itself: three programs, for Apple silicon, and the scripts that run them.
+# Every release has it, so that a Mac with nobody at it needs nothing but axe.
+BRIDGE_PROGRAMS=(axe-vpn-host axe-vpn-stack axe-pair-listen)
+BRIDGE_SCRIPTS=(server.py bridge.py discovery.py)
+
+# Prints the first part of the bridge that is missing from a payload, and fails if one is.
+missing_bridge_part() {
+  local payload_dir="$1" part
+  for part in "${BRIDGE_PROGRAMS[@]}"; do
+    [[ -x "$payload_dir/AXeVPN/$part" ]] || { echo "$part"; return 1; }
+  done
+  for part in "${BRIDGE_SCRIPTS[@]}"; do
+    [[ -f "$payload_dir/AXeVPN/$part" ]] || { echo "$part"; return 1; }
+  done
+}
+
 # AppleDouble (._*) files break the framework bundle seal: Gatekeeper rejects
 # them with "unsealed contents present in the root directory of an embedded
 # framework". Signatures are embedded in the Mach-O binaries and _CodeSignature
@@ -51,10 +68,17 @@ copy_release_payload() {
     exit 1
   fi
 
+  local missing
+  if ! missing="$(missing_bridge_part "$source_dir")"; then
+    echo "❌ Error: the Wireless Bridge is missing from ${source_dir} (AXeVPN/${missing}). Run scripts/build.sh bridge." >&2
+    exit 1
+  fi
+
   rm -rf "$destination_dir"
   mkdir -p "$destination_dir"
   cp "$source_dir/axe" "$destination_dir/"
   cp -R "$source_dir/Frameworks" "$destination_dir/"
   cp -R "$source_dir/AXe_AXe.bundle" "$destination_dir/"
+  cp -R "$source_dir/AXeVPN" "$destination_dir/"
   sanitize_release_payload "$destination_dir"
 }

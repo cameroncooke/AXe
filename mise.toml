@@ -1,0 +1,5 @@
+# Tools this repository's builds need that do not come with Xcode. `mise install` gets them.
+[tools]
+# Compiles axe-vpn-stack, the Wireless Bridge's network stack inside AXe for Mac
+# (AXeVPNAgent/build-host.sh). Only a build needs it; nobody who installs the app does.
+go = "1.27.5"

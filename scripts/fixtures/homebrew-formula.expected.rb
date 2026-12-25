@@ -8,16 +8,20 @@ class Axe < Formula
   depends_on macos: :sonoma
 
   def install
-    libexec.install "axe", "Frameworks", "AXe_AXe.bundle"
+    libexec.install "axe", "Frameworks", "AXe_AXe.bundle", "AXeVPN"
     bin.write_exec_script libexec/"axe"
   end
 
-  # The archive ships unsigned; sign the frameworks, then the executable that loads them.
+  # The archive ships unsigned; sign the frameworks and the Wireless Bridge's programs, then the
+  # executable that loads and runs them.
   post_install_steps do
     run "/usr/bin/codesign", args: [
       "--force", "--sign", "-", "--timestamp=none",
       "{{libexec}}/Frameworks/FBControlCore.framework",
       "{{libexec}}/Frameworks/FBSimulatorControl.framework",
+      "{{libexec}}/AXeVPN/axe-vpn-host",
+      "{{libexec}}/AXeVPN/axe-vpn-stack",
+      "{{libexec}}/AXeVPN/axe-pair-listen",
       "{{libexec}}/axe"
     ]
   end

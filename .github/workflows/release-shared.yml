@@ -82,8 +82,8 @@ jobs:
             --commit-sha "${{ steps.context.outputs.commitSha }}" \
             --out "$RUNNER_TEMP/release-notes-check.md"
 
-      - name: Check AXe Remote's update key
-        # Every release ships AXe Remote. One released without its update key, or signed with
+      - name: Check the AXe app's update key
+        # Every release ships the AXe app. One released without its update key, or signed with
         # another, could never be updated, so stop before building anything.
         if: steps.context.outputs.channel == 'production'
         env:
@@ -272,6 +272,23 @@ jobs:
         if: steps.signing.outputs.has_certificate == 'true'
         run: scripts/build.sh sign-executable
 
+      - name: Install Go for the Wireless Bridge
+        # Part of the bridge is written in Go. mise installs the version mise.toml names, the
+        # same one a developer's Mac builds with.
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install mise
+          mise install
+          mise exec -- go version
+
+      - name: Build - Wireless Bridge
+        # It goes in the archives beside axe, so that axe alone can keep Xcode connected to a
+        # device and pair with one: on a Mac in a data centre there is no app to bring it.
+        run: scripts/build.sh bridge
+
+      - name: Sign - Wireless Bridge
+        if: steps.signing.outputs.has_certificate == 'true'
+        run: scripts/build.sh sign-bridge
+
       - name: Verify - Release artifact architectures
         run: scripts/build.sh verify-arches
 
@@ -378,17 +395,14 @@ jobs:
           BREW_AXE_PREFIX=$(brew --prefix "$TAP_NAME/axe")
           "$BREW_AXE_PREFIX/bin/axe" --version
           "$BREW_AXE_PREFIX/bin/axe" init --print | grep "name: axe" >/dev/null
+          # The Wireless Bridge is beside it, signed so that it runs.
+          for part in axe-vpn-host axe-vpn-stack axe-pair-listen; do
+            codesign --verify --strict "$BREW_AXE_PREFIX/libexec/AXeVPN/$part"
+          done
+          "$BREW_AXE_PREFIX/libexec/AXeVPN/axe-vpn-host" id | grep -Eq '^[a-f0-9]{64}$'
           ! otool -l "$BREW_AXE_PREFIX/libexec/axe" | grep -q "/Applications/Xcode"
 
-      - name: Build - Wireless Bridge runtime for AXe Remote
-        # Off until the bridge is ready for everyone: set the repository variable
-        # AXE_REMOTE_BRIDGE to "true" to ship its runtime inside the app.
-        if: vars.AXE_REMOTE_BRIDGE == 'true'
-        run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install go
-          AXeVPNAgent/build-host.sh
-
-      - name: Package - AXe Remote app
+      - name: Package - the AXe app
         env:
           NOTARIZATION_API_KEY_PATH: keys/AuthKey_${{ secrets.NOTARIZE_APP_STORE_CONNECT_API_KEY_ID }}.p8
           NOTARIZATION_KEY_ID: ${{ secrets.NOTARIZE_APP_STORE_CONNECT_API_KEY_ID }}
@@ -398,7 +412,7 @@ jobs:
           PACKAGE_ARGS=(
             --stage-dir "$RUNNER_TEMP/release-stage"
             --version "${{ steps.context.outputs.version }}"
-            --dmg AXe-Remote.dmg
+            --dmg AXe.dmg
           )
           # Only a production app looks for updates: a staging build would replace itself with the latest release.
           if [ "${{ steps.context.outputs.channel }}" = "production" ]; then
@@ -407,14 +421,11 @@ jobs:
           if [ "${{ steps.context.outputs.stageSource }}" = "notarized-package" ]; then
             PACKAGE_ARGS+=(--notarize)
           fi
-          if [ "${{ vars.AXE_REMOTE_BRIDGE }}" = "true" ]; then
-            PACKAGE_ARGS+=(--bridge AXeVPNAgent/.build/Build/Products/Release)
-          fi
           scripts/remote-app.sh package "${PACKAGE_ARGS[@]}"
 
-      - name: Smoke test AXe Remote app
+      - name: Smoke test the AXe app
         run: |
-          SMOKE_ARGS=(--dmg AXe-Remote.dmg --version "${{ steps.context.outputs.version }}")
+          SMOKE_ARGS=(--dmg AXe.dmg --version "${{ steps.context.outputs.version }}")
           if [ "${{ steps.context.outputs.stageSource }}" = "notarized-package" ]; then
             SMOKE_ARGS+=(--notarized)
           fi
@@ -433,7 +444,7 @@ jobs:
             --commit-sha "${{ steps.context.outputs.commitSha }}" \
             --out github-release-body.md
 
-      - name: Write AXe Remote's appcast
+      - name: Write the AXe app's appcast
         # Installed apps read the appcast of the latest release, which is never a prerelease,
         # so only a full production release writes one.
         id: appcast
@@ -442,9 +453,9 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
           scripts/remote-app.sh appcast \
-            --dmg AXe-Remote.dmg \
+            --dmg AXe.dmg \
             --version "${{ steps.context.outputs.version }}" \
-            --url "https://github.com/${{ github.repository }}/releases/download/${{ steps.context.outputs.releaseTag }}/AXe-Remote.dmg" \
+            --url "https://github.com/${{ github.repository }}/releases/download/${{ steps.context.outputs.releaseTag }}/AXe.dmg" \
             --notes github-release-body.md \
             --out appcast.xml
           echo "written=true" >> "$GITHUB_OUTPUT"
@@ -457,7 +468,7 @@ jobs:
           path: |
             ${{ steps.create_archive.outputs.archive_name }}
             ${{ steps.create_homebrew_archive.outputs.archive_name }}
-            AXe-Remote.dmg
+            AXe.dmg
           retention-days: 30
 
       - name: Publish GitHub release
@@ -474,7 +485,7 @@ jobs:
             --asset "${{ steps.create_homebrew_archive.outputs.archive_name }}"
           )
 
-          RELEASE_ARGS+=(--asset AXe-Remote.dmg)
+          RELEASE_ARGS+=(--asset AXe.dmg)
           if [ "${{ steps.appcast.outputs.written }}" = "true" ]; then
             RELEASE_ARGS+=(--asset appcast.xml)
           fi

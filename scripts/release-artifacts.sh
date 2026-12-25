@@ -110,6 +110,11 @@ verify_stage() {
   [[ -x "$stage_dir/axe" ]] || fail "Stage is missing executable axe"
   [[ -d "$stage_dir/Frameworks" ]] || fail "Stage is missing Frameworks directory"
   [[ -d "$stage_dir/AXe_AXe.bundle" ]] || fail "Stage is missing AXe_AXe.bundle"
+  local missing part
+  missing="$(missing_bridge_part "$stage_dir")" || fail "Stage is missing the Wireless Bridge: AXeVPN/$missing"
+  for part in "${BRIDGE_PROGRAMS[@]}"; do
+    verify_arch "$stage_dir/AXeVPN/$part" "arm64"
+  done
 
   verify_arch "$stage_dir/axe" "arm64"
   verify_arch "$stage_dir/axe" "x86_64"
@@ -171,6 +176,10 @@ adhoc_sign_stage() {
   for framework_path in "$stage_dir"/Frameworks/*.framework; do
     [[ -d "$framework_path" ]] || continue
     codesign --force --sign - --timestamp=none "$framework_path"
+  done
+  local part
+  for part in "${BRIDGE_PROGRAMS[@]}"; do
+    codesign --force --sign - --timestamp=none "$stage_dir/AXeVPN/$part"
   done
   codesign --force --sign - --timestamp=none "$stage_dir/axe"
 }
