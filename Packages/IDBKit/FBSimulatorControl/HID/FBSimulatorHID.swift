@@ -146,6 +146,11 @@ public final class FBSimulatorHID: CustomStringConvertible, @unchecked Sendable 
     try await transport.sendTouch(direction: direction, x: x, y: y)
   }
 
+  func sendEdgeTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double,
+                     edge: FBSimulatorHIDLogicalEdge) async throws {
+    try await transport.sendEdgeTouch(direction: direction, x: x, y: y, edge: edge)
+  }
+
   /// Sends a two-finger touch (for multi-touch gestures) at the given points (in points).
   func sendTwoFingerTouch(direction: FBSimulatorHIDDirection, finger1: CGPoint, finger2: CGPoint) async throws {
     try await transport.sendTwoFingerTouch(direction: direction, finger1: finger1, finger2: finger2)

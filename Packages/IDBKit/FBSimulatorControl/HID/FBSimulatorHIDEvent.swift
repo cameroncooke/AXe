@@ -22,6 +22,7 @@ private let inCallStatusBarNotification = "com.apple.iphonesimulator.toggleincal
 // All payloads are immutable Sendable value types. No transport handle is stored in an event.
 public indirect enum FBSimulatorHIDEvent: Equatable, Hashable, Codable, Sendable {
   case touch(direction: FBSimulatorHIDDirection, x: Double, y: Double)
+  case edgeTouch(direction: FBSimulatorHIDDirection, x: Double, y: Double, edge: FBSimulatorHIDLogicalEdge)
   case button(direction: FBSimulatorHIDDirection, button: FBSimulatorHIDButton)
   case keyboard(direction: FBSimulatorHIDDirection, keyCode: UInt32)
   case twoFingerTouch(direction: FBSimulatorHIDDirection, finger1: CGPoint, finger2: CGPoint)
@@ -51,6 +52,8 @@ public extension FBSimulatorHIDEvent {
     switch self {
     case let .touch(direction, x, y):
       try await hid.sendTouch(direction: direction, x: x, y: y)
+    case let .edgeTouch(direction, x, y, edge):
+      try await hid.sendEdgeTouch(direction: direction, x: x, y: y, edge: edge)
     case let .button(direction, button):
       try await hid.sendButton(direction: direction, button: button)
     case let .keyboard(direction, keyCode):
@@ -160,6 +163,12 @@ public extension FBSimulatorHIDEvent {
   // `.deviceOrientation(_:)`, `.shake`, `.lockDevice`, `.toggleInCallStatusBar`, `.composite(_:)`).
   // Only composites with real construction logic are wrapped here.
 
+  static func touch(direction: FBSimulatorHIDDirection, x: Double, y: Double,
+                    edge: FBSimulatorHIDLogicalEdge?) -> FBSimulatorHIDEvent {
+    if let edge { return .edgeTouch(direction: direction, x: x, y: y, edge: edge) }
+    return .touch(direction: direction, x: x, y: y)
+  }
+
   static func tapAt(x: Double, y: Double) -> FBSimulatorHIDEvent {
     .composite([
       .touch(direction: .down, x: x, y: y),
@@ -190,7 +199,8 @@ public extension FBSimulatorHIDEvent {
   }
 
   static func swipe(
-    _ xStart: Double, yStart: Double, xEnd: Double, yEnd: Double, delta: Double, duration: Double
+    _ xStart: Double, yStart: Double, xEnd: Double, yEnd: Double, delta: Double, duration: Double,
+    edge: FBSimulatorHIDLogicalEdge? = nil
   ) -> FBSimulatorHIDEvent {
     var events: [FBSimulatorHIDEvent] = []
     let distance = sqrt(pow(yEnd - yStart, 2) + pow(xEnd - xStart, 2))
@@ -207,16 +217,15 @@ public extension FBSimulatorHIDEvent {
     let dy = (yEnd - yStart) / Double(steps)
 
     let stepDelay = duration / Double(steps + 2)
-
     for i in 0...steps {
-      events.append(.touch(direction: .down, x: xStart + dx * Double(i), y: yStart + dy * Double(i)))
+      events.append(.touch(direction: .down, x: xStart + dx * Double(i), y: yStart + dy * Double(i), edge: edge))
       events.append(.delay(stepDelay))
     }
     // Add an additional touch down event at the end of the swipe to avoid inertial scroll on arm simulators.
-    events.append(.touch(direction: .down, x: xStart + dx * Double(steps), y: yStart + dy * Double(steps)))
+    events.append(.touch(direction: .down, x: xStart + dx * Double(steps), y: yStart + dy * Double(steps), edge: edge))
     events.append(.delay(stepDelay))
 
-    events.append(.touch(direction: .up, x: xEnd, y: yEnd))
+    events.append(.touch(direction: .up, x: xEnd, y: yEnd, edge: edge))
 
     return .composite(events)
   }
@@ -231,6 +240,9 @@ extension FBSimulatorHIDEvent: CustomStringConvertible {
     case let .touch(direction, x, y):
       guard shouldLogHIDEventDetails() else { return "Touch <hidden>" }
       return "Touch \(direction.name) at (\(UInt(x)),\(UInt(y)))"
+    case let .edgeTouch(direction, x, y, edge):
+      guard shouldLogHIDEventDetails() else { return "Edge touch <hidden>" }
+      return "\(edge) edge touch \(direction.name) at (\(UInt(x)),\(UInt(y)))"
     case let .button(direction, button):
       guard shouldLogHIDEventDetails() else { return "Button <hidden>" }
       return "Button \(button.name) \(direction.name)"

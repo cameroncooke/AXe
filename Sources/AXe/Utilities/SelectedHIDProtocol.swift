@@ -2,7 +2,7 @@ import Foundation
 import FBSimulatorControl
 
 struct SelectedHIDRequest: Codable, Sendable {
-    static let version = 96
+    static let version = 97
     enum Operation: String, Codable, Sendable { case complete, begin, move, end, close }
 
     /// What a request asks the owner to do. A request carries exactly one, so a mixed request
@@ -327,10 +327,12 @@ struct SelectedHIDPrimitive: Codable, Sendable {
         }
     }
     var point: CGPoint { CGPoint(x: x ?? 0, y: y ?? 0) }
-    var event: FBSimulatorHIDEvent {
+    var event: FBSimulatorHIDEvent { event(edge: nil) }
+
+    func event(edge: FBSimulatorHIDLogicalEdge?) -> FBSimulatorHIDEvent {
         switch kind {
-        case .down: return .touch(direction: .down, x: x!, y: y!)
-        case .up: return .touch(direction: .up, x: x!, y: y!)
+        case .down: return .touch(direction: .down, x: x!, y: y!, edge: edge)
+        case .up: return .touch(direction: .up, x: x!, y: y!, edge: edge)
         case .delay: return .delay(duration!)
         }
     }

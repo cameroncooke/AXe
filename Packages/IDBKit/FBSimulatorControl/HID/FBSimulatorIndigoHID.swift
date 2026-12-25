@@ -19,7 +19,7 @@ public final class FBSimulatorIndigoHID {
   private typealias MessageForKeyboardArbitraryFn = @convention(c) (Int32, Int32) -> UnsafeMutablePointer<IndigoMessage>
   private typealias MessageForMouseNSEventFn =
     @convention(c) (
-      UnsafeMutablePointer<CGPoint>?, UnsafeMutablePointer<CGPoint>?, Int32, Int32, ObjCBool
+      UnsafeMutablePointer<CGPoint>?, UnsafeMutablePointer<CGPoint>?, UInt32, UInt64, CGSize, UInt64
     ) -> UnsafeMutablePointer<IndigoMessage>
 
   private let messageForButton: MessageForButtonFn
@@ -69,11 +69,12 @@ public final class FBSimulatorIndigoHID {
 
   /// A single-finger touch event. `x`/`y` are in points; `screenSize` is in pixels.
   public func touchScreenSize(
-    _ screenSize: CGSize, screenScale: Float, direction: FBSimulatorHIDDirection, x: Double, y: Double
+    _ screenSize: CGSize, screenScale: Float, direction: FBSimulatorHIDDirection, x: Double, y: Double,
+    edge: FBSimulatorHIDNativeEdge = .none
   ) -> Data {
     // Convert Screen Offset to Ratio for Indigo.
     let point = FBSimulatorIndigoHID.screenRatio(from: CGPoint(x: x, y: y), screenSize: screenSize, screenScale: screenScale)
-    return touchMessage(point: point, direction: direction)
+    return touchMessage(point: point, direction: direction, edge: edge)
   }
 
   /// A two-finger touch event for multi-touch gestures (pinch, rotate, etc.).
@@ -85,7 +86,7 @@ public final class FBSimulatorIndigoHID {
 
     // Passing a non-NULL point1 makes IndigoHIDMessageForMouseNSEvent produce a 3-payload message
     // with eventType=0x03 (multi-touch) instead of 0x02 (single-touch).
-    let message = messageForMouseNSEvent(&ratio1, &ratio2, 0x32, direction.indigoEventType, ObjCBool(false))
+    let message = messageForMouseNSEvent(&ratio1, &ratio2, 0x32, direction.indigoEventType, CGSize(width: 1, height: 1), 0)
     let messageSize = malloc_size(message)
     let bytes = UnsafeMutableRawPointer(message)
 
@@ -106,9 +107,10 @@ public final class FBSimulatorIndigoHID {
 
   // MARK: Event Generation
 
-  private func touchMessage(point: CGPoint, direction: FBSimulatorHIDDirection) -> Data {
+  private func touchMessage(point: CGPoint, direction: FBSimulatorHIDDirection, edge: FBSimulatorHIDNativeEdge) -> Data {
     var point = point
-    let source = messageForMouseNSEvent(&point, nil, 0x32, direction.indigoEventType, ObjCBool(false))
+    let source = messageForMouseNSEvent(&point, nil, 0x32, direction.indigoEventType, CGSize(width: 1, height: 1),
+      edge.indigoNumber)
     let sourceBytes = UnsafeMutableRawPointer(source)
     // Patch xRatio (0x3C) / yRatio (0x44) into the source IndigoTouch.
     FBSimulatorIndigoHID.write(point.x, at: 0x3C, into: sourceBytes)
@@ -186,12 +188,25 @@ private extension FBSimulatorHIDButton {
 
 private extension FBSimulatorHIDDirection {
   /// The Indigo `eventType` value for this direction.
-  var indigoEventType: Int32 {
+  var indigoEventType: UInt64 {
     switch self {
     case .down:
-      return Int32(ButtonEventTypeDown)
+      return UInt64(ButtonEventTypeDown)
     case .up:
-      return Int32(ButtonEventTypeUp)
+      return UInt64(ButtonEventTypeUp)
+    }
+  }
+}
+
+private extension FBSimulatorHIDNativeEdge {
+  // SimulatorKit's IndigoHIDEdge uses a different order than dtuhidd.
+  var indigoNumber: UInt64 {
+    switch self {
+    case .none: return 0
+    case .left: return 1
+    case .right: return 2
+    case .top: return 3
+    case .bottom: return 4
     }
   }
 }

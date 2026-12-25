@@ -147,8 +147,9 @@ struct BrokerBoundPlainInputTests {
     @Test("A preset the broker lays out is the swipe the plain command would have measured")
     func presetLayout() throws {
         let size = CGSize(width: 402, height: 874)
-        for (preset, inset, distance) in [(GesturePreset.scrollUp, nil, nil), (.scrollDown, nil, 0.4),
-                                          (.swipeFromLeftEdge, 12.0, nil), (.swipeFromTopRightCorner, nil, nil)] as [(GesturePreset, Double?, Double?)] {
+        for (preset, inset, distance, edge) in [(GesturePreset.scrollUp, nil, nil, nil), (.scrollDown, nil, 0.4, nil),
+                                                (.swipeFromLeftEdge, 12.0, nil, .left), (.swipeFromTopRightCorner, nil, nil, .top)]
+            as [(GesturePreset, Double?, Double?, FBSimulatorHIDLogicalEdge?)] {
             let path = SelectedHIDPath(kind: .preset, preset: preset, duration: preset.defaultDuration,
                 delta: preset.defaultDelta, edgeInset: inset, distance: distance, generator: .ordinary)
             try path.validate()
@@ -156,7 +157,7 @@ struct BrokerBoundPlainInputTests {
             #expect(try path.event(logicalSize: size) == .swipe(points.startX, yStart: points.startY,
                 xEnd: points.endX, yEnd: points.endY, delta: SelectedHIDPath.fingerDelta(preset.defaultDelta,
                     from: CGPoint(x: points.startX, y: points.startY), to: CGPoint(x: points.endX, y: points.endY),
-                    duration: preset.defaultDuration), duration: preset.defaultDuration))
+                    duration: preset.defaultDuration), duration: preset.defaultDuration, edge: edge))
         }
     }
 

@@ -39,13 +39,16 @@ struct OrdinaryBatchOpen: Codable, Sendable, Equatable {
 ///
 /// The first number is 1 when the event was a composite. Then, for each event in order: 0 or 1 and a
 /// point for a touch down or up, 2 or 3 and a key code for a key down or up, 4 and seconds for a
-/// delay, 5 or 6 and a button for a button down or up. Nested composites are sent in order as one.
+/// delay, 5 or 6 and a button for a button down or up. Edge touches use 7 or 8, an edge index, and a
+/// point. Nested composites are sent in order as one.
 struct OrdinaryBatchEvent: Codable, Sendable, Equatable {
     let values: [Double]
 
     private enum Operation: Double {
-        case touchDown = 0, touchUp, keyDown, keyUp, delay, buttonDown, buttonUp
+        case touchDown = 0, touchUp, keyDown, keyUp, delay, buttonDown, buttonUp, edgeDown, edgeUp
     }
+
+    private static let edges: [FBSimulatorHIDLogicalEdge] = [.top, .left, .bottom, .right]
 
     init(_ event: FBSimulatorHIDEvent) throws {
         var values: [Double]
@@ -58,6 +61,9 @@ struct OrdinaryBatchEvent: Codable, Sendable, Equatable {
         switch event {
         case let .touch(direction, x, y):
             values += [(direction == .down ? Operation.touchDown : .touchUp).rawValue, x, y]
+        case let .edgeTouch(direction, x, y, edge):
+            let index = edges.firstIndex(of: edge)!
+            values += [(direction == .down ? Operation.edgeDown : .edgeUp).rawValue, Double(index), x, y]
         case let .keyboard(direction, keyCode):
             values += [(direction == .down ? Operation.keyDown : .keyUp).rawValue, Double(keyCode)]
         case let .delay(seconds):
@@ -96,6 +102,12 @@ struct OrdinaryBatchEvent: Codable, Sendable, Equatable {
             switch operation {
             case .touchDown: events.append(.touch(direction: .down, x: try next(), y: try next()))
             case .touchUp: events.append(.touch(direction: .up, x: try next(), y: try next()))
+            case .edgeDown, .edgeUp:
+                guard let index = Int(exactly: try next()), Self.edges.indices.contains(index) else {
+                    throw invalid()
+                }
+                events.append(.edgeTouch(direction: operation == .edgeDown ? .down : .up,
+                    x: try next(), y: try next(), edge: Self.edges[index]))
             case .keyDown: events.append(.keyboard(direction: .down, keyCode: try keyCode()))
             case .keyUp: events.append(.keyboard(direction: .up, keyCode: try keyCode()))
             case .delay: events.append(.delay(try next()))

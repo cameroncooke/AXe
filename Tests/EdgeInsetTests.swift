@@ -37,9 +37,18 @@ struct EdgeInsetTests {
         guard let children = event.subEvents else { return [event] }
         return children.flatMap(leaves)
     }
-    private func assertEnds(_ events: [FBSimulatorHIDEvent], _ expected: (CGPoint, CGPoint)) {
-        #expect(events.first == .touch(direction: .down, x: expected.0.x, y: expected.0.y))
-        #expect(events.last == .touch(direction: .up, x: expected.1.x, y: expected.1.y))
+    private func assertEnds(_ events: [FBSimulatorHIDEvent], _ expected: (CGPoint, CGPoint),
+                            edge: FBSimulatorHIDLogicalEdge? = nil) {
+        #expect(events.first == .touch(direction: .down, x: expected.0.x, y: expected.0.y, edge: edge))
+        #expect(events.last == .touch(direction: .up, x: expected.1.x, y: expected.1.y, edge: edge))
+        #expect(events.dropLast().allSatisfy {
+            switch $0 {
+            case .delay: return true
+            case .touch(.down, _, _): return edge == nil
+            case let .edgeTouch(.down, _, _, sampleEdge): return sampleEdge == edge
+            default: return false
+            }
+        })
         let delays = events.compactMap { event -> Double? in
             if case let .delay(seconds) = event { return seconds }
             return nil
@@ -162,11 +171,14 @@ struct EdgeInsetTests {
             return [try #require(events.first), try #require(events.last)]
         }
         #expect(try await ends(["swipe-from-bottom-edge"], measured)
-            == [.touch(direction: .down, x: 475.5, y: 649), .touch(direction: .up, x: 475.5, y: 20)])
+            == [.edgeTouch(direction: .down, x: 475.5, y: 649, edge: .bottom),
+                .edgeTouch(direction: .up, x: 475.5, y: 20, edge: .bottom)])
         #expect(try await ends(["swipe-from-bottom-edge"], rigid)
-            == [.touch(direction: .down, x: 195, y: 824), .touch(direction: .up, x: 195, y: 20)])
+            == [.edgeTouch(direction: .down, x: 195, y: 824, edge: .bottom),
+                .edgeTouch(direction: .up, x: 195, y: 20, edge: .bottom)])
         #expect(try await ends(["swipe-from-bottom-edge", "--screen-width", "400", "--screen-height", "800"], measured)
-            == [.touch(direction: .down, x: 200, y: 780), .touch(direction: .up, x: 200, y: 20)])
+            == [.edgeTouch(direction: .down, x: 200, y: 780, edge: .bottom),
+                .edgeTouch(direction: .up, x: 200, y: 20, edge: .bottom)])
     }
 
     @Test func omittedInsetRetainsLegacyAdmission() throws {
@@ -195,18 +207,29 @@ struct EdgeInsetTests {
         let decoded = try JSONDecoder().decode(SelectedHIDRequest.self, from: JSONEncoder().encode(request))
         try decoded.validate()
         #expect(decoded.path?.edgeInset == 1)
-        assertEnds(leaves(try decoded.completeEvent(logicalSize: CGSize(width: 951, height: 669))), ends(.swipeFromLeftEdge, inset: 1))
+        assertEnds(leaves(try decoded.completeEvent(logicalSize: CGSize(width: 951, height: 669))),
+            ends(.swipeFromLeftEdge, inset: 1), edge: .left)
         let bytes = Data(#"{"kind":"preset","preset":"swipe-from-left-edge","duration":0.3,"delta":50,"preDelay":0,"postDelay":0}"#.utf8)
         let absent = try JSONDecoder().decode(SelectedHIDPath.self, from: bytes)
         #expect(absent.edgeInset == nil)
         assertEnds(try absent.primitives(logicalSize: CGSize(width: 951, height: 669)).map(\.event), ends(.swipeFromLeftEdge, inset: 20))
     }
 
+    @Test func simulatorTopSwipeKeepsTheUnflaggedTwentyPointStart() throws {
+        let parsed = try command(.swipeFromTopEdge)
+        let size = CGSize(width: 951, height: 669)
+        for event in [try parsed.selectedPath().event(logicalSize: size),
+                      try parsed.legacySwipe(.swipeFromTopEdge, measured: (951, 669)).event(preDelay: nil, postDelay: nil)] {
+            assertEnds(leaves(event), ends(.swipeFromTopEdge, inset: 20))
+        }
+    }
+
     @Test func selectedBatchCarriesInsetAndRejectsInvalidStepBeforeSend() async throws {
         let input = try SelectedInputOptions.parse(selection)
         let request = try SelectedBatchStep.request(["gesture", "swipe-from-left-edge", "--edge-inset", "1"], input: input, simulatorUDID: udid)
         #expect(request.path?.edgeInset == 1)
-        assertEnds(leaves(try request.completeEvent(logicalSize: CGSize(width: 951, height: 669))), ends(.swipeFromLeftEdge, inset: 1))
+        assertEnds(leaves(try request.completeEvent(logicalSize: CGSize(width: 951, height: 669))),
+            ends(.swipeFromLeftEdge, inset: 1), edge: .left)
         var sends = 0
         var receipts: [SelectedBatchStepReceipt] = []
         await #expect(throws: (any Error).self) {
@@ -216,8 +239,13 @@ struct EdgeInsetTests {
         #expect(sends == 0 && receipts.count == 1 && receipts.first?.status == .rejectedBeforeSend)
     }
 
-    @Test(arguments: [GesturePreset.swipeFromLeftEdge, .swipeFromRightEdge, .swipeFromTopEdge, .swipeFromBottomEdge])
-    func legacyBatchCarriesInsetIntoActualEvent(preset: GesturePreset) async throws {
+    @Test(arguments: [
+        (GesturePreset.swipeFromLeftEdge, Optional(FBSimulatorHIDLogicalEdge.left)),
+        (.swipeFromRightEdge, .some(.right)),
+        (.swipeFromTopEdge, nil),
+        (.swipeFromBottomEdge, .some(.bottom)),
+    ])
+    func legacyBatchCarriesInsetIntoActualEvent(preset: GesturePreset, edge: FBSimulatorHIDLogicalEdge?) async throws {
         let context = batchContext()
         let plan = try await BatchStepParser.parseStepTokens(["gesture", preset.rawValue, "--edge-inset", "1",
             "--screen-width", "951", "--screen-height", "669"], globalUDID: udid, context: context, logger: AxeLogger())
@@ -225,7 +253,8 @@ struct EdgeInsetTests {
             Issue.record("Expected legacy gesture event"); return
         }
         #expect(plan.count == 1)
-        assertEnds(leaves(event), ends(preset, inset: 1))
+        let decoded = try OrdinaryBatchEvent(event).event()
+        assertEnds(leaves(decoded), ends(preset, inset: 1), edge: edge)
     }
 
     @Test func oldSelectedWireRejectsBeforeAdmission() throws {

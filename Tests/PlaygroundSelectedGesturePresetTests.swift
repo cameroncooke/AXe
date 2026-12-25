@@ -29,6 +29,7 @@ struct PlaygroundHorizontalPresetTests {
 /// Selected back navigation from the Controls page: on the reference iPhone, and on the Duo at the
 /// positions it ran at, where the left edge of the interface is a different native edge once the inner
 /// screen is turned. Each check leaves the page, so each opens its own.
+/// The Gesture Presets page also checks both screen-edge recognisers without a navigation pop.
 @Suite("Playground Edge Navigation", .serialized, .enabled(if: isE2EEnabled))
 struct PlaygroundNavigationTests {
     @Test("Default edge gesture returns from the visible controls page")
@@ -37,6 +38,25 @@ struct PlaygroundNavigationTests {
     func edgeInset() async throws { try await navigate(position: .inner90, explicitPath: false, inset: 1) }
     @Test("Explicit x1 path returns from the visible controls page")
     func coordinatePath() async throws { try await navigate(position: .inner90, explicitPath: true, inset: nil) }
+
+    @Test("The selected left and right edge presets are recognised by the screen-edge recognisers")
+    func selectedScreenEdgePresets() async throws {
+        let target: DuoPlaygroundLaunchTarget?
+        if isDuoPlaygroundE2EEnabled {
+            // In landscape the side rail insets the cube from the right edge.
+            let simulator = try DuoPlaygroundSession()
+            let boot = try await simulator.catalogue().bootIdentity
+            let portrait = try await simulator.position(.open, rotation: 0, boot: boot)
+            let rotation = try portrait.activePanel.rotationDegrees()
+            try #require(rotation == 0)
+            target = DuoPlaygroundLaunchTarget(bootIdentity: boot, panel: portrait.activePanel)
+        } else {
+            target = nil
+        }
+        try await DuoPlaygroundLaunchTarget.$current.withValue(target) {
+            try await checkScreenEdgePresets(inputOptions: ["--input-mode", "selected"])
+        }
+    }
 
     private func navigate(position: DuoPosition, explicitPath: Bool, inset: Int?) async throws {
         let app = try await prepareControls(position)

@@ -198,6 +198,11 @@ struct PlaygroundOrdinaryInputTests {
         }
     }
 
+    @Test("The left and right edge presets are recognised by the screen-edge recognisers")
+    func screenEdgePresets() async throws {
+        try await checkScreenEdgePresets()
+    }
+
     /// One Touch Control launch. The screen leaves a marker at every touch event and a marker takes the
     /// touches that start on it, so each touch starts at least 55 pt across or 25 pt down from earlier ones.
     @Test("A drag, a moved held touch and a held long press report their points on the Touch Control screen")
@@ -484,5 +489,15 @@ struct OrdinaryPlaygroundSession {
             try await Task.sleep(nanoseconds: 150_000_000)
         } while Date() < deadline
         throw TestError.unexpectedState("The screen did not stop changing after presenting: \(state.type)")
+    }
+}
+
+func checkScreenEdgePresets(inputOptions: [String] = []) async throws {
+    let app = try OrdinaryPlaygroundSession()
+    _ = try await app.open("gesture-presets", readyID: "gesture-presets-screen")
+    for edge in ["left", "right"] {
+        try await app.run(["gesture", "swipe-from-\(edge)-edge"] + inputOptions)
+        // Read Recent, not Latest: the same stroke also registers as a drag.
+        try await app.waitForLabel("edge-\(edge)")
     }
 }

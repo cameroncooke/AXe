@@ -15,6 +15,16 @@ enum GesturePreset: String, CaseIterable, ExpressibleByArgument, Codable, Sendab
     /// Down from the top right corner: Control Centre on an iPhone with Face ID and on an iPad.
     case swipeFromTopRightCorner = "swipe-from-top-right-corner"
 
+    var edge: FBSimulatorHIDLogicalEdge? {
+        switch self {
+        case .swipeFromLeftEdge: return .left
+        case .swipeFromRightEdge: return .right
+        case .swipeFromTopRightCorner: return .top
+        case .swipeFromBottomEdge: return .bottom
+        case .swipeFromTopEdge, .scrollUp, .scrollDown, .scrollLeft, .scrollRight: return nil
+        }
+    }
+
     /// A scroll crosses this fraction of the screen's height or width when --distance is given.
     static let distanceRange = 0.05...0.95
     /// The corner preset's distance from the right edge, inside the area that opens Control Centre.
@@ -411,6 +421,7 @@ struct Gesture: PhysicalDeviceCommand {
     /// The ordinary preset swipe on explicit dimensions, else the measured display, else 390×844.
     struct LegacySwipe {
         let width, height, startX, startY, endX, endY, duration, delta: Double
+        var edge: FBSimulatorHIDLogicalEdge? = nil
 
         /// The HID swipe with the requested delays around it.
         func event(preDelay: Double?, postDelay: Double?, endsAtRest: Bool = false) -> FBSimulatorHIDEvent {
@@ -422,7 +433,7 @@ struct Gesture: PhysicalDeviceCommand {
             } else {
                 events.append(.swipe(startX, yStart: startY, xEnd: endX, yEnd: endY,
                     delta: SelectedHIDPath.fingerDelta(delta, from: CGPoint(x: startX, y: startY),
-                        to: CGPoint(x: endX, y: endY), duration: duration), duration: duration))
+                        to: CGPoint(x: endX, y: endY), duration: duration), duration: duration, edge: edge))
             }
             if let postDelay, postDelay > 0 { events.append(.delay(postDelay)) }
             return events.count == 1 ? events[0] : .composite(events)
@@ -442,7 +453,8 @@ struct Gesture: PhysicalDeviceCommand {
             }
         }
         return LegacySwipe(width: width, height: height, startX: points.startX, startY: points.startY,
-            endX: points.endX, endY: points.endY, duration: duration ?? preset.defaultDuration, delta: swipeDelta)
+            endX: points.endX, endY: points.endY, duration: duration ?? preset.defaultDuration, delta: swipeDelta,
+            edge: preset.edge)
     }
 
     private var isPreset: Bool {
@@ -577,14 +589,7 @@ struct Gesture: PhysicalDeviceCommand {
     func runOnDevice(_ input: PhysicalDeviceInput) async throws {
         switch gesture {
         case .preset(let preset):
-            let edge: FBSimulatorHIDLogicalEdge?
-            switch preset {
-            case .swipeFromLeftEdge: edge = .left
-            case .swipeFromBottomEdge: edge = .bottom
-            case .swipeFromRightEdge: edge = .right
-            case .swipeFromTopRightCorner: edge = .top
-            default: edge = nil
-            }
+            let edge = preset.edge
             // The same preset, laid out inside an element's frame instead of the screen, as on a
             // simulator. A device's tree holds an app's accessibility elements and not the views around
             // them, so the element named is one of those, not a scroll view.
@@ -725,7 +730,8 @@ struct Gesture: PhysicalDeviceCommand {
         }
 
         let path = SelectedHIDPath(kind: .swipe, startX: swipe.startX, startY: swipe.startY,
-            endX: swipe.endX, endY: swipe.endY, duration: swipe.duration, delta: swipe.delta, generator: .ordinary)
+            endX: swipe.endX, endY: swipe.endY, duration: swipe.duration, delta: swipe.delta, generator: .ordinary,
+            edge: swipe.edge)
         try await OrdinaryBrokerInput.perform(path: path, context: context,
             simulatorUDID: simulatorUDID, postDelay: postDelay, logger: logger, verbose: selectedOutput.verbose)
         logger.info().log("Gesture completed successfully")

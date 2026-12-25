@@ -178,7 +178,11 @@ final class CubeController: UIViewController, UIGestureRecognizerDelegate {
         rotation.addTarget(self, action: #selector(twisted))
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
         doubleTap.numberOfTapsRequired = 2
-        for recognizer in [pan, pinch, rotation, doubleTap] {
+        let leftEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgePanned))
+        leftEdge.edges = .left
+        let rightEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgePanned))
+        rightEdge.edges = .right
+        for recognizer in [pan, pinch, rotation, doubleTap, leftEdge, rightEdge] {
             recognizer.delegate = self
             recognizer.cancelsTouchesInView = false     // the surface counts fingers itself
             surface.addGestureRecognizer(recognizer)
@@ -305,6 +309,12 @@ final class CubeController: UIViewController, UIGestureRecognizerDelegate {
             break
         }
         showActive()
+    }
+
+    @objc private func edgePanned(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        // The drag still spins the cube and records its scroll direction.
+        model.record(recognizer.edges == .left ? "edge-left" : "edge-right")
     }
 
     @objc private func pinched() {
