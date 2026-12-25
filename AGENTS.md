@@ -5,6 +5,10 @@
 - NEVER remove or downgrade code to fix type errors from outdated dependencies; upgrade the dependency instead
 - Always ask before removing functionality or code that appears to be intentional
 - Follow Swift best practices
+- The viewer's code is shared: everything AXe Mirror (iOS) and AXe for Mac show of another Mac lives in the `MirrorKit` package, and each app is a thin platform layer. Never copy a screen or its logic into an app; add to a seam instead (`MirrorKit/README.md`)
+- `axe`, AXe Mirror and AXe for Mac are released apart and must work with each other's released versions. Each says what it is and can do in a hello (`Sources/AXe/Mirror/Shared/MirrorHello.swift`): something one side may lack is a named feature there, with the first version of each product that has it, and is asked for by name, never worked out from a version or from a missing field. A side that sends no hello has none of them. Keep wire changes additive (optional JSON fields, new message numbers, which older sides pass over); only a change an older side cannot survive gets a new protocol number (`axe-mirror/2`). Before a release, run `scripts/e2e-mirror.py` against the last released `axe` too, with `AXE_MIRROR_E2E_OLD_HOST=1`
+- Build tools that do not come with Xcode are pinned in `mise.toml` and installed with `mise install` (Go, for the Wireless Bridge). Do not install them with Homebrew
+- AXe works with the Xcode the Mac names (`DEVELOPER_DIR`, then `xcode-select`) and never picks one itself. When none is validly selected it says so and points at `xcode-select` (`XcodeSelection`); AXe for Mac shows the same with an Open Terminal button and changes nothing itself. Keep it that simple.
 
 ## Commands
 - NEVER commit unless user asks
