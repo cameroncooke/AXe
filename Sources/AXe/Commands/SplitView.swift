@@ -656,9 +656,9 @@ struct SplitView: PhysicalDeviceCommand {
 }
 
 extension SplitViewStroke {
-    /// Sends the stroke to a simulator on a connection of its own. A touch carries an edge only on a
-    /// connection that was opened for that edge, so a stroke from the bottom edge cannot share the
-    /// connection ordinary input uses.
+    /// Sends the stroke to a simulator on a connection of its own, opened for the bottom edge when the
+    /// stroke starts there, so every touch on it carries that edge. An edge preset on the connection
+    /// ordinary input uses marks each touch with its edge instead (`FBSimulatorHIDEvent.edgeTouch`).
     @MainActor
     func send(to simulator: FBSimulator, observation: FBSimulatorHIDSessionObservation) async throws {
         guard !samples.isEmpty else { return }

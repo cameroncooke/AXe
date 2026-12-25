@@ -130,8 +130,9 @@ enum OrdinaryBrokerInput {
         }
     }
 
-    /// Whether a stroke can carry an edge on this simulator: the iPhone Duo, or a verified DTUHID
-    /// profile on iOS 27. Indigo has no edge, so an earlier runtime keeps the ordinary stroke.
+    /// Whether a stroke can go out on a connection opened for its edge on this simulator: the iPhone
+    /// Duo, or a verified DTUHID profile on iOS 27. An earlier runtime, through Indigo, marks each
+    /// touch of an edge preset with its edge on the ordinary stroke.
     @MainActor
     static func sendsEdgeStrokes(to simulator: FBSimulator) -> Bool {
         guard isDuo(simulator) || runtimeHasMeasuredRoute(majorVersion: simulator.osVersion.version.majorVersion) else {

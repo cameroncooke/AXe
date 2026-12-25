@@ -97,8 +97,14 @@ The Wireless Bridge lets Xcode on your Mac build, run and debug on an iPhone or 
 - **It needs Xcode 27 or later.** With an older Xcode selected, the bridge says which is selected and does not start, on the command line and in AXe for Mac.
 - **It keeps running.** A service started from the command line is started again if it stops by itself. AXe for Mac does the same from its menu. See [Developer VPN for a remote device](README.md#developer-vpn-for-a-remote-device).
 
+### Changed
+
+- `stream-video` (`mjpeg`, `raw` and `ffmpeg`) and `record-video` of an ordinary simulator are faster: a frame goes from the simulator's screen straight to the encoder. Full-size `mjpeg` went from about 20 to about 25 frames a second here. Agent mode reads a screen with many buttons of the same name faster too ([#112](https://github.com/cameroncooke/AXe/pull/112) by [@dsfaccini](https://github.com/dsfaccini)).
+
 ### Fixed
 
+- `gesture swipe-from-left-edge` and `swipe-from-right-edge` on a simulator now start a screen-edge gesture, so an app's edge-swipe recogniser fires and a navigation stack's swipe back starts, as they did on a physical device already. The touches went out as ordinary ones. It holds through the plain command, `--input-mode selected`, `batch` and `serve` ([#111](https://github.com/cameroncooke/AXe/pull/111) by [@shgew](https://github.com/shgew)).
+- `stream-video --format mjpeg` could use more and more memory the longer it ran. Each frame is now encoded and released on its own ([#72](https://github.com/cameroncooke/AXe/issues/72), [#117](https://github.com/cameroncooke/AXe/pull/117) by [@bilalbayram](https://github.com/bilalbayram)).
 - On an iPhone 12 mini or 13 mini simulator, taps, swipes and touches landed about 4% too far right and too low, by up to 30 points near the bottom of the screen, and `axe displays` gave the screen as 360×780 points in place of 375×812. On iOS 27 every tap failed with "The simulator reported an inconsistent screen layout". ([#110](https://github.com/cameroncooke/AXe/issues/110))
 - When a simulator's accessibility connection drops, AXe restarts `testmanagerd` there, which ends any other XCUITest runner's session on that simulator (Maestro, WebDriverAgent). It now says so on stderr when it does, and `AXE_NO_TESTMANAGERD_RESTART=1` turns the restart off, so the read fails with its own error and the runner keeps its session ([#76](https://github.com/cameroncooke/AXe/issues/76)).
 - When `xcode-select` points at an Xcode that an update has replaced, or at the Command Line Tools, AXe now says plainly that no valid Xcode is selected and to select one with `xcode-select`, in place of "could not find an active Xcode installation". AXe for Mac says the same in its menu and welcome, with a button that opens Terminal. `axe remote status --json` has `xcodeSelected: false`.

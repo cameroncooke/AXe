@@ -208,7 +208,8 @@ public actor FBSimulatorHIDSession {
       observation: observation, freshnessProvider: freshnessProvider, liveProvider: liveProvider)
   }
 
-  /// Indigo addresses only the main screen, in its portrait points, with no system-edge hint. That is
+  /// Indigo addresses only the main screen, in its portrait points; a system edge is given touch by
+  /// touch (`sendEdgeTouch`), not for the connection. That is
   /// every simulator a host without DTUHID can run: a single-screen device on a runtime before iOS 27.
   /// A turned screen is turned back point by point (`FBSimulatorIndigoHIDTransport.portraitPoint`), as
   /// the plain commands do.

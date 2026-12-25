@@ -656,10 +656,10 @@ struct Gesture: PhysicalDeviceCommand {
         
         try await performGlobalSetup(logger: logger)
 
-        // The home gesture. On a simulator with the DTUHID touch service a touch counts as coming from
-        // the edge only on a connection opened for that edge; on the shared connection the same stroke
-        // is a swipe on the app, and the app stayed where it was (iPhone Duo simulator, iOS 27.3, both
-        // screens). A simulator with no measured screen keeps the ordinary route below.
+        // The home gesture goes out on a connection of its own, opened for the bottom edge: the route
+        // measured on the iPhone Duo simulator (iOS 27.3, both screens). The other routes below mark
+        // each touch of an edge preset with its edge instead, on the connection ordinary input uses.
+        // A simulator with no measured screen keeps those routes.
         if case .swipeFromBottomEdge = preset, until.query == nil, insideQuery == nil, screenWidth == nil, screenHeight == nil {
             let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
             if await OrdinaryBrokerInput.sendsEdgeStrokes(to: simulator), let observation = await SplitViewStroke.observation(of: simulator) {
