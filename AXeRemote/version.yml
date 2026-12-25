@@ -1,0 +1,7 @@
+# AXe for Mac's own version, the one people see. Every release of axe ships a new app, so raise
+# this for every release: scripts/release.sh stops when it is still the last release's.
+# What an update compares is the build number, which a release makes from the version of the axe
+# inside (scripts/remote-app.sh).
+settings:
+  base:
+    MARKETING_VERSION: "1.0"

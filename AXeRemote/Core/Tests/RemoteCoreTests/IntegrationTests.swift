@@ -82,7 +82,7 @@ final class MemoryDefaults: UserDefaults, @unchecked Sendable {
     override func stringArray(forKey key: String) -> [String]? { object(forKey: key) as? [String] }
 }
 
-@Suite("AXe Remote against a stand-in axe", .serialized)
+@Suite("The AXe app against a stand-in axe", .serialized)
 @MainActor
 struct IntegrationTests {
     @Test("A service set to start when the app opens is started, and the menu shows it ready")
@@ -90,7 +90,7 @@ struct IntegrationTests {
         let stage = try Stage(startServer: true)
         stage.controller.launch()
         try await stage.until("the server to be ready") { stage.server.status == "Ready" }
-        #expect(stage.commands == ["remote service start server"])
+        #expect(stage.commands == ["remote service start server --no-restart"])
         #expect(stage.server.isOn)
         #expect(!stage.bridge.isOn)
         #expect(stage.controller.axeVersion == "9.9.9-fake")
@@ -121,11 +121,29 @@ struct IntegrationTests {
         try await stage.until("the restart to be announced") { stage.server.status == "Restarting" }
         #expect(stage.server.action == .tryNow)
         try await stage.until("the server to be ready again") { stage.server.status == "Ready" }
-        #expect(stage.commands == ["remote service start server", "remote service start server"])
+        #expect(stage.commands == ["remote service start server --no-restart", "remote service start server --no-restart"])
         let lines = stage.controller.activity.items.map(\.text)
         #expect(lines.contains("AXe Server stopped unexpectedly"))
         #expect(lines.contains("AXe Server restarted"))
         #expect(stage.attention.isEmpty)
+        await stage.close()
+    }
+
+    @Test("With no valid Xcode selected nothing is started or counted as a failure, and the service starts by itself once one is")
+    func waitsForXcode() async throws {
+        let stage = try Stage(startServer: true, state: ["xcodeSelected": false])
+        stage.controller.launch()
+        try await stage.until("the server to say it needs Xcode") { stage.server.status == "Needs Xcode" }
+        #expect(stage.controller.presentation().needsXcode)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(stage.commands.isEmpty)
+        #expect(stage.server.isOn)
+        #expect(stage.attention.isEmpty)
+
+        try stage.write("state.json", [:])
+        try await stage.until("the server to be ready") { stage.server.status == "Ready" }
+        #expect(stage.commands == ["remote service start server --no-restart"])
+        #expect(!stage.controller.presentation().needsXcode)
         await stage.close()
     }
 
@@ -166,7 +184,7 @@ struct IntegrationTests {
         try stage.write("state.json", ["server": ["state": "stopped"]])
         try await stage.until("the switch to go off") { !stage.server.isOn }
         try await Task.sleep(for: .milliseconds(600))
-        #expect(stage.commands == ["remote service start server"])
+        #expect(stage.commands == ["remote service start server --no-restart"])
         #expect(stage.server.detail == "It was stopped from Terminal.")
         await stage.close()
     }
@@ -178,7 +196,7 @@ struct IntegrationTests {
         try await stage.until("the problem to show") { stage.server.status == "Unavailable" }
         #expect(stage.controller.problem == .tooOld(version: nil))
         #expect(stage.commands.isEmpty)
-        #expect(stage.attention == ["AXe Remote cannot use axe"])
+        #expect(stage.attention == ["AXe cannot use this copy of axe"])
 
         try stage.write("script.json", [:])
         stage.controller.use(try Stage.client(stage.folder))
@@ -229,7 +247,7 @@ struct IntegrationTests {
         leaving.controller.launch()
         try await leaving.until("the server to be ready") { leaving.server.status == "Ready" }
         #expect(await leaving.controller.shutdown(stopServices: false) == [.server])
-        #expect(leaving.commands == ["remote service start server"])
+        #expect(leaving.commands == ["remote service start server --no-restart"])
         await leaving.close()
     }
 
@@ -250,7 +268,7 @@ struct IntegrationTests {
                                        "xcodeDevice": ["name": "iPhone Duo", "udid": "00008160-001844641E280036"], "seen": true, "interface": "en0"])
         stage.controller.set(.bridge, on: true)
         try await stage.until("the bridge to start") { stage.bridge.status == "Connected" }
-        #expect(stage.commands == ["remote service start bridge"])
+        #expect(stage.commands == ["remote service start bridge --no-restart"])
         await stage.close()
     }
 
@@ -275,8 +293,46 @@ struct IntegrationTests {
         let device = try #require(stage.controller.devices?.first)
         #expect(device.name == "iPhone Duo")
         #expect(device.hasDeveloperVPN)
+        #expect(device.appTitle == "AXe Mirror 1.3")
+        #expect(!device.isMac)
         await stage.controller.unpair(device)
         #expect(stage.controller.devices?.isEmpty == true)
+        await stage.close()
+    }
+
+    @Test("A device nearby that asks to pair is passed on once; one that asked before the app opened is not")
+    func nearbyRequest() async throws {
+        func asked(_ name: String, ago seconds: TimeInterval) -> [String: Any] {
+            ["server": ["state": "ready", "pid": 7,
+                        "pairRequest": ["name": name, "at": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-seconds))]]]
+        }
+        let stage = try Stage(state: asked("Old iPad", ago: 8))
+        var names: [String] = []
+        stage.controller.onPairRequest = { names.append($0.name) }
+        stage.controller.launch()
+        try await stage.until("the server to be read") { stage.controller.status?.server.pairRequest != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(names.isEmpty, "It was told no code is shown, before the app opened")
+
+        let request = asked("Sam's iPad", ago: 0)
+        try stage.write("state.json", request)
+        try await stage.until("the request to arrive") { names == ["Sam's iPad"] }
+        // The status goes on carrying the request while other things change: that is still one request.
+        var busy = try #require(request["server"] as? [String: Any])
+        busy["busy"] = true
+        try stage.write("state.json", ["server": busy])
+        try await stage.until("the change to arrive") { stage.controller.status?.server.busy == true }
+        #expect(names == ["Sam's iPad"])
+        await stage.close()
+    }
+
+    @Test("With the switch off, the server is started without announcing this Mac to the network")
+    func hiddenFromNearby() async throws {
+        let stage = try Stage(startServer: true)
+        stage.settings.showsToNearby = false
+        stage.controller.launch()
+        try await stage.until("the server to be ready") { stage.server.status == "Ready" }
+        #expect(stage.commands == ["remote service start server --no-restart --no-nearby"])
         await stage.close()
     }
 }

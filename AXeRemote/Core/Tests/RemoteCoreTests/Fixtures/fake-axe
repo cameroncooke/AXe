@@ -1,9 +1,9 @@
 #!/usr/bin/python3
-"""A stand-in for `axe`, for AXe Remote's tests.
+"""A stand-in for `axe`, for the AXe app's tests.
 
 It answers the `axe remote` commands the app uses, from files in the folder FAKE_AXE_DIR names:
 
-  state.json     what `status` reports: {"server": {...}, "bridge": {...}}
+  state.json     what `status` reports: {"server": {...}, "bridge": {...}}, and "xcodeSelected": false when no valid Xcode is selected
   script.json    how commands behave, all optional:
                    "start": {"server": "ok" | "fail:<reason>" | "flaky:<n>"}   flaky fails the first n starts
                    "status": "old" | "garbage"                                 an axe from before the status command
@@ -42,8 +42,11 @@ def write(name, value):
 def status():
     state = read("state.json", {})
     script = read("script.json", {})
-    return {"schema": script.get("schema", 1), "axe": "9.9.9-fake",
-            "server": state.get("server", STOPPED), "bridge": state.get("bridge", STOPPED)}
+    answer = {"schema": script.get("schema", 1), "axe": "9.9.9-fake",
+              "server": state.get("server", STOPPED), "bridge": state.get("bridge", STOPPED)}
+    if "xcodeSelected" in state:
+        answer["xcodeSelected"] = state["xcodeSelected"]
+    return answer
 
 
 def set_state(service, entry):
@@ -90,14 +93,15 @@ def main():
         if plan.startswith("fail:"):
             set_state(service, {"state": "failed", "detail": plan[5:]})
             fail(plan[5:])
-        set_state(service, {"state": "ready", "pid": 4242})
+        # The bridge's title and tone are axe's to say; the app shows them as given.
+        set_state(service, dict({"state": "ready", "pid": 4242}, **({"title": "Connected", "tone": "good"} if service == "bridge" else {})))
         print(f"{service}\tready")
     elif args[:3] == ["remote", "service", "stop"]:
         set_state(args[3], STOPPED)
         print(f"{args[3]}\tstopped")
     elif args[:4] == ["remote", "service", "setup", "bridge"]:
         default = {"available": True, "paired": [], "xcodeDevices": [], "seen": False,
-                   "problem": {"code": "notPaired", "message": "Pair an iPhone with AXe Mirror first."}}
+                   "problem": {"code": "notPaired", "message": "Pair an iPhone with AXe Mirror to use the bridge."}}
         print(json.dumps(read("setup.json", default)))
     elif args[:2] == ["remote", "devices"]:
         print(json.dumps(read("devices.json", {"viewers": []})))
@@ -116,7 +120,8 @@ def main():
                 return
             time.sleep(0.03)
         devices = read("devices.json", {"viewers": []})
-        devices["viewers"].append({"id": "aa11", "name": "iPhone Duo", "paired": "2029-12-31T23:59:00Z", "vpnDeviceID": "bb22"})
+        devices["viewers"].append({"id": "aa11", "name": "iPhone Duo", "paired": "2029-12-31T23:59:00Z", "vpnDeviceID": "bb22",
+                                   "app": {"product": "AXe Mirror", "version": "1.3", "features": ["buildOffers", "developerVPN"]}})
         write("devices.json", devices)
         print(json.dumps({"event": "paired", "viewer": "aa11", "name": "iPhone Duo", "vpnDeviceID": "bb22"}), flush=True)
     else:

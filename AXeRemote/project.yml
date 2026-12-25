@@ -1,11 +1,17 @@
+# The app's version is in version.yml.
+include:
+  - version.yml
 name: AXeRemote
 options:
   deploymentTarget:
-    macOS: "14.0"
+    # MirrorKit, which shows another Mac's simulators, needs 14.5.
+    macOS: "14.5"
   createIntermediateGroups: true
 packages:
   RemoteCore:
     path: Core
+  MirrorKit:
+    path: ../MirrorKit
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: "2.6.4"
@@ -18,11 +24,12 @@ targets:
       - Resources
     dependencies:
       - package: RemoteCore
+      - package: MirrorKit
       - package: Sparkle
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: AXe Remote
+        CFBundleDisplayName: AXe
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSUIElement: true
@@ -35,9 +42,8 @@ targets:
         SUScheduledCheckInterval: 86400
     settings:
       base:
-        PRODUCT_NAME: AXe Remote
-        PRODUCT_BUNDLE_IDENTIFIER: com.cameroncooke.axeremote
-        MARKETING_VERSION: "0.0.0"
+        PRODUCT_NAME: AXe
+        PRODUCT_BUNDLE_IDENTIFIER: com.cameroncooke.axe.mac
         CURRENT_PROJECT_VERSION: "1"
         AXE_REMOTE_FEED_URL: ""
         AXE_REMOTE_UPDATE_KEY: ""

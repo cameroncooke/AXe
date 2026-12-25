@@ -1,4 +1,5 @@
 import AppKit
+import MirrorCore
 import RemoteCore
 import SwiftUI
 
@@ -16,12 +17,20 @@ struct MenuView: View {
             let shown = model.controller.presentation(at: clock.date)
             VStack(alignment: .leading, spacing: 0) {
                 header(shown.summary)
+                if shown.needsXcode {
+                    XcodeNotice(compact: true, dismiss: dismiss)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
+                }
                 VStack(spacing: 8) {
                     ServiceCard(row: shown.server, act: act)
                     ServiceCard(row: shown.bridge, act: act)
                 }
                 .padding(.horizontal, 12)
 
+                if model.settings.showsOtherMacsInMenu, !model.viewer.hosts.isEmpty {
+                    otherMacs(model.viewer.hosts)
+                }
                 if let version = model.updates.waiting {
                     update(version)
                 }
@@ -42,7 +51,7 @@ struct MenuView: View {
                 .resizable()
                 .frame(width: 24, height: 24)
                 .accessibilityHidden(true)
-            Text("AXe Remote")
+            Text("AXe")
                 .font(.system(size: 14, weight: .semibold))
             Spacer()
             Text(summary)
@@ -60,7 +69,7 @@ struct MenuView: View {
         HStack(spacing: 8) {
             Image(systemName: "arrow.down.circle.fill")
                 .foregroundStyle(Color.accentColor)
-            Text("AXe Remote \(version) is ready to install.")
+            Text("AXe \(version) is ready to install.")
                 .font(.system(size: 12))
             Spacer()
             Button("Update…") {
@@ -98,10 +107,31 @@ struct MenuView: View {
         .padding(.top, 14)
     }
 
+    /// The Macs this one is paired with: a click opens that Mac's simulators in a window.
+    private func otherMacs(_ hosts: [PairedHost]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Other Macs")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+            VStack(spacing: 0) {
+                ForEach(hosts) { host in
+                    OtherMacRow(host: host, showing: model.windows?.viewer(host.id)?.session.showing?.name) { open(.viewer(host.id)) }
+                    if host.id != hosts.last?.id { Divider().padding(.leading, 44) }
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+    }
+
     private var commands: some View {
         VStack(spacing: 0) {
             MenuDivider().padding(.top, 12)
             MenuCommand("Pair a Device…") { open(.pair) }
+            MenuCommand("Connect to Another Mac…") { open(.connect) }
             MenuDivider()
             MenuCommand("Settings…", shortcut: "⌘,") { open(.settings(.general)) }
                 .keyboardShortcut(",", modifiers: .command)
@@ -111,9 +141,9 @@ struct MenuView: View {
                     model.updates.check()
                 }
             }
-            MenuCommand("About AXe Remote") { open(.about) }
+            MenuCommand("About AXe") { open(.about) }
             MenuDivider()
-            MenuCommand("Quit AXe Remote", shortcut: "⌘Q") { NSApp.terminate(nil) }
+            MenuCommand("Quit AXe", shortcut: "⌘Q") { NSApp.terminate(nil) }
                 .keyboardShortcut("q", modifiers: .command)
         }
         .padding(.bottom, 5)
@@ -196,7 +226,16 @@ struct ServiceCard: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if row.showsLog {
+        if let code = row.code {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(code)
+                    .font(.system(size: 22, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .accessibilityLabel("Pairing code \(code)")
+                Text(row.detail)
+            }
+        } else if row.showsLog {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 (Text(row.detail + " ") + Text("Show log").foregroundColor(.accentColor).underline())
                     .onTapGesture { act(row.kind, .log) }
@@ -214,6 +253,49 @@ struct ServiceCard: View {
         case .setUp: "Set Up…"
         case .pair: "Pair…"
         }
+    }
+}
+
+/// One paired Mac in the menu: its name, and what of it is open here.
+struct OtherMacRow: View {
+    let host: PairedHost
+    /// The simulator a window is showing from this Mac, if one is.
+    let showing: String?
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: host.name.localizedCaseInsensitiveContains("book") ? "macbook" : "desktopcomputer")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(host.name)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    Text(showing.map { "Showing \($0)" } ?? "Open its simulators")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(hovered ? Color(nsColor: .quaternaryLabelColor).opacity(0.5) : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityLabel("\(host.name), open its simulators")
+        .accessibilityIdentifier("menu.mac.\(host.name)")
     }
 }
 

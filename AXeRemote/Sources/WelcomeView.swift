@@ -5,7 +5,7 @@ import SwiftUI
 /// The first thing a new person sees: what the app is, what each service does, and only then the switches.
 /// Nothing is turned on until Done.
 struct WelcomeView: View {
-    enum Page: Int { case welcome, server, bridge, pair, bridgeSetup, done }
+    enum Page: Int { case welcome, server, bridge, pair, bridgeSetup, done, otherMacs }
 
     @Environment(AppModel.self) private var model
     let finish: () -> Void
@@ -28,7 +28,7 @@ struct WelcomeView: View {
     private var bridge: Bool { bridgeOn ?? model.settings.startBridgeOnOpen }
 
     private var pages: [Page] {
-        [.welcome, .server, .bridge, .pair] + (bridge ? [.bridgeSetup] : []) + [.done]
+        [.welcome, .server, .bridge, .pair] + (bridge ? [.bridgeSetup] : []) + [.otherMacs, .done]
     }
 
     private var hasDevice: Bool { paired || model.controller.devices?.isEmpty == false }
@@ -42,12 +42,10 @@ struct WelcomeView: View {
                                             removal: .opacity.combined(with: .offset(x: forward ? -24 : 24))))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, 56)
-            .padding(.top, 28)
             Divider()
             footer
         }
-        .frame(width: 720, height: 540)
+        .frame(width: 720, height: 580)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
@@ -59,18 +57,19 @@ struct WelcomeView: View {
         case .pair: pairPage
         case .bridgeSetup: bridgeSetupPage
         case .done: donePage
+        case .otherMacs: otherMacsPage
         }
     }
 
     // MARK: Pages
 
     private var welcome: some View {
-        VStack(spacing: 0) {
+        plain {
             Image(nsImage: AppIcon.image)
                 .resizable()
                 .frame(width: 112, height: 112)
                 .accessibilityHidden(true)
-            title("Welcome to AXe Remote")
+            title("Welcome to AXe")
             lead("Use this Mac's simulators, builds and Xcode from wherever you and your iPhone are.")
             HStack(spacing: 12) {
                 feature(.server, "Simulators and builds on your iPhone, through AXe Mirror.")
@@ -81,18 +80,23 @@ struct WelcomeView: View {
     }
 
     private var serverPage: some View {
-        VStack(spacing: 0) {
-            ServerIllustration()
+        pictured(ServerIllustration()) {
             title("AXe Server")
             lead("Open and control this Mac's simulators from AXe Mirror on your iPhone or iPad, and install the builds it makes.")
-            points([("globe", "Works at home\nand away"), ("lock", "Only devices you\npair can connect"), ("bolt", "Nothing to set up\non your router")])
+            if model.controller.status?.needsXcode == true {
+                // What has to be put right first takes the place of the three points: there is not room for both.
+                XcodeNotice()
+                    .frame(width: 520)
+                    .padding(.top, 16)
+            } else {
+                points([("globe", "Works at home\nand away"), ("lock", "Only devices you\npair can connect"), ("bolt", "Nothing to set up\non your router")])
+            }
             switchRow("Turn on AXe Server", isOn: Binding(get: { server }, set: { serverOn = $0 }))
         }
     }
 
     private var bridgePage: some View {
-        VStack(spacing: 0) {
-            BridgeIllustration()
+        pictured(BridgeIllustration()) {
             HStack(spacing: 8) {
                 title("Wireless Bridge")
                 BetaBadge().padding(.top, 14)
@@ -104,7 +108,7 @@ struct WelcomeView: View {
     }
 
     private var pairPage: some View {
-        VStack(spacing: 0) {
+        plain {
             title("Pair your iPhone", top: 0)
             lead(hasDevice && !paired ? "\(Presenter.pairedNames(model.controller.devices ?? [])) already paired. Scan this code in AXe Mirror to add another device."
                                       : "Open AXe Mirror on your iPhone and scan this code, or type it in.")
@@ -114,31 +118,72 @@ struct WelcomeView: View {
     }
 
     private var bridgeSetupPage: some View {
-        VStack(spacing: 0) {
+        plain {
             title("Set up the bridge", top: 0)
-            lead("Keep your iPhone unlocked and on this Wi‑Fi for a moment. AXe Remote finds the rest.")
+            lead("Keep your iPhone unlocked and on this Wi‑Fi for a moment. AXe finds the rest.")
             BridgeChecklist()
                 .frame(width: 440)
                 .padding(.top, 18)
         }
     }
 
+    private var otherMacsPage: some View {
+        let macs = model.viewer.hosts
+        return pictured(ViewerIllustration()) {
+            title("Simulators from another Mac")
+            lead("Have a second Mac? Open the simulators running on it in a window here, and click, drag and type in them as if they were local.")
+            points([("desktopcomputer", "Build on the fast Mac,\nwork on this one"), ("globe", "Works at home\nand away"), ("lock", "Only Macs you\npair can connect")])
+            Button("Connect to Another Mac…") { model.windows?.show(.connect) }
+                .controlSize(.large)
+                .padding(.top, 18)
+            Text(macs.isEmpty ? "Optional. You can do this later from the menu."
+                              : "\(macs.map(\.name).formatted(.list(type: .and))) \(macs.count == 1 ? "is" : "are") in the menu, under Other Macs.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.top, 8)
+        }
+    }
+
     private var donePage: some View {
-        VStack(spacing: 0) {
-            MenuBarIllustration()
-            title("AXe Remote lives in your menu bar")
+        pictured(MenuBarIllustration()) {
+            title("AXe lives in your menu bar")
             lead("Click the icon to turn a service on or off and to see what it is doing.")
             VStack(alignment: .leading, spacing: 8) {
-                Toggle("Open AXe Remote when I log in", isOn: $opensAtLogin)
+                Toggle("Open AXe when I log in", isOn: $opensAtLogin)
                 if model.updates.isAvailable {
-                    Toggle("Keep AXe Remote up to date automatically", isOn: $keepsUpToDate)
+                    Toggle("Keep AXe up to date automatically", isOn: $keepsUpToDate)
                 }
             }
             .padding(.top, 18)
+            if model.iconHiddenBySystem {
+                HiddenIconNotice()
+                    .frame(width: 520)
+                    .padding(.top, 16)
+            }
         }
     }
 
     // MARK: Parts
+
+    /// A page with a picture: the picture runs the width of the window, and the rest sits under it.
+    private func pictured(_ picture: some View, @ViewBuilder rest: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            picture
+                .frame(width: WelcomePicture.size.width, height: WelcomePicture.size.height)
+                .clipped()
+            Divider()
+            VStack(spacing: 0) { rest() }
+                .padding(.horizontal, 56)
+                .frame(maxHeight: .infinity)
+        }
+    }
+
+    /// A page without one.
+    private func plain(@ViewBuilder _ rest: () -> some View) -> some View {
+        VStack(spacing: 0) { rest() }
+            .padding(.horizontal, 56)
+            .padding(.top, 28)
+    }
 
     private func title(_ text: String, top: CGFloat = 14) -> some View {
         Text(text)

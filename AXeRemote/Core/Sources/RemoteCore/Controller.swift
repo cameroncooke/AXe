@@ -28,6 +28,9 @@ public final class RemoteController {
     @ObservationIgnored public var onAttention: ((String, String) -> Void)?
     /// The person turned the bridge on and it is not set up: show them how.
     @ObservationIgnored public var onNeedsSetup: (() -> Void)?
+    /// A device on this network asked this Mac for a pairing code: show it one.
+    @ObservationIgnored public var onPairRequest: ((PairRequest) -> Void)?
+    @ObservationIgnored private var shownRequest: PairRequest?
 
     @ObservationIgnored private var client: any AxeControlling
     @ObservationIgnored private let now: @Sendable () -> Date
@@ -124,7 +127,7 @@ public final class RemoteController {
                 if certain, problem != found {
                     problem = found
                     status = nil
-                    onAttention?("AXe Remote cannot use axe", found.errorDescription ?? "")
+                    onAttention?("AXe cannot use this copy of axe", found.errorDescription ?? "")
                 }
             } catch {}
             if Task.isCancelled { break }
@@ -143,9 +146,16 @@ public final class RemoteController {
                 plans[kind]?.wanted = settings.startsOnOpen(kind) || settings.resume.contains(kind.rawValue) || status[kind].isUp
             }
             settings.resume = []
+            // What a device asked before the app opened was answered then, with "no code is shown":
+            // opening the app does not go back on that.
+            shownRequest = status.server.pairRequest
             Task { await refreshSetup() }
         }
         self.status = status
+        if let request = PairRequest.toShow(status.server.pairRequest, after: shownRequest, now: now()) {
+            shownRequest = request
+            onPairRequest?(request)
+        }
         activity.merge((status.server.activity ?? []) + (status.bridge.activity ?? []))
         for kind in ServiceKind.allCases {
             let up = status[kind].isUp
@@ -164,6 +174,9 @@ public final class RemoteController {
         guard let status, problem == nil else { return }
         for kind in ServiceKind.allCases where pending[kind] == nil {
             guard var plan = plans[kind] else { continue }
+            // Nothing can start until a valid Xcode is selected. That is waited for, and is not a
+            // failure to count: the service starts by itself when one is.
+            if status.needsXcode, plan.wanted, !status[kind].isUp { continue }
             let before = plan
             let action = Reconciler.decide(&plan, status[kind], now: now(), timing: timing)
             plans[kind] = plan
@@ -187,6 +200,9 @@ public final class RemoteController {
         if after.stoppedElsewhere, !before.stoppedElsewhere {
             activity.note("\(kind.title) was stopped from Terminal", at: now())
         }
+        if after.startedElsewhere, !before.startedElsewhere {
+            activity.note("\(kind.title) was started from Terminal", at: now())
+        }
     }
 
     private func wake(_ kind: ServiceKind, at date: Date) {
@@ -207,6 +223,7 @@ public final class RemoteController {
         pending[kind] = .starting
         plans[kind]?.began()
         let client = client
+        let nearby = settings.showsToNearby
         Task { [weak self] in
             do {
                 if kind == .bridge {
@@ -221,7 +238,7 @@ public final class RemoteController {
                         return
                     }
                 }
-                try await client.start(kind)
+                try await client.start(kind, nearby: nearby)
                 guard let self else { return }
                 if again { self.activity.note("\(kind.title) restarted", at: self.now()) }
                 self.grace(kind) { controller in
@@ -297,6 +314,22 @@ public final class RemoteController {
         devices = listed
     }
 
+    /// The paired devices and what the bridge needs, read together: neither waits for the other.
+    public func refreshDevicesAndSetup() async {
+        async let listed: Void = refreshDevices()
+        await refreshSetup()
+        await listed
+    }
+
+    /// The bridge is running for one device while another is chosen. It goes on serving the
+    /// first until it is turned off and on: a choice does not take a running bridge away from
+    /// the device that is using it.
+    public var bridgeServesAnother: (serving: String, chosen: String)? {
+        guard let bridge = status?.bridge, bridge.isUp, let serving = bridge.forDevice, let chosen = setup?.phone,
+              serving.id != chosen.id else { return nil }
+        return (serving.name, chosen.name)
+    }
+
     /// Reads what the bridge needs. `capture` also looks for the iPhone on this Mac's Wi-Fi.
     @discardableResult
     public func refreshSetup(_ choice: BridgeChoice = .init(), capture: Bool = false) async -> BridgeSetup? {
@@ -311,8 +344,7 @@ public final class RemoteController {
         } catch {
             notice = "\(device.name) could not be removed. \((error as? AxeProblem)?.errorDescription ?? "")"
         }
-        await refreshDevices()
-        await refreshSetup()
+        await refreshDevicesAndSetup()
     }
 
     /// A pairing code and then the device that used it, from `axe remote pair`.

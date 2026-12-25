@@ -1,5 +1,7 @@
 import AppKit
+import MirrorCore
 import Observation
+import PairingFeature
 import RemoteCore
 import ServiceManagement
 import UserNotifications
@@ -29,17 +31,27 @@ final class AppModel: NSObject {
     let settings: RemoteSettings
     let controller: RemoteController
     let updates: Updates
+    /// The other Macs this one is paired with, to open their simulators here. It is the model the
+    /// iPhone app uses (MirrorKit).
+    let viewer: MirrorModel
+    /// The Macs on this network that Connect to Another Mac lists, while it is open (MirrorKit).
+    let nearby = NearbyMacs()
     private(set) var axe: URL
     private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
     /// What went wrong, or where a file went, for the Settings row that caused it.
     var loginNotice: String?
     var commandNotice: String?
+    /// macOS is keeping the icon out of the menu bar, so the menu cannot be reached until the person allows it.
+    private(set) var iconHiddenBySystem = false
+    /// The device on this network that asked for the pairing code now on screen, if one did.
+    var asking: PairRequest?
     /// The pairing code on screen, if one is: only the state file a test reads carries it.
     @ObservationIgnored var pairCode: String?
 
     @ObservationIgnored weak var windows: Windows?
     @ObservationIgnored weak var statusItem: StatusItemController?
     @ObservationIgnored private var stateWriter: Task<Void, Never>?
+    @ObservationIgnored private var commands: TestCommands?
 
     override init() {
         settings = RemoteSettings(store: TestHooks.defaults)
@@ -47,15 +59,42 @@ final class AppModel: NSObject {
         axe = located
         controller = RemoteController(client: ProcessAxeClient(executable: located), settings: settings)
         updates = Updates()
+        ViewerPlatform.install(home: Self.home)
+        viewer = MirrorModel()
         super.init()
         controller.onAttention = { [weak self] title, body in self?.notify(title, body) }
         controller.onNeedsSetup = { [weak self] in self?.windows?.show(.bridge) }
+        controller.onPairRequest = { [weak self] request in self?.windows?.showPairing(for: request) }
     }
 
     func start() {
         controller.launch(connectivity: Connectivity.updates())
         updates.start()
+        Task { await viewer.loadSettings() }
+        if let file = TestHooks.commands {
+            let commands = TestCommands(file: file, model: self)
+            self.commands = commands
+            Task { await commands.run() }
+        }
         if let file = TestHooks.stateFile { stateWriter = Task { [weak self] in await self?.keepStateFile(file) } }
+    }
+
+    /// Looks again at whether macOS shows the icon: asked a moment after launch, and each time the app comes forward.
+    func checkIcon() {
+        let hidden = statusItem?.isHiddenBySystem ?? false
+        if hidden != iconHiddenBySystem { iconHiddenBySystem = hidden }
+    }
+
+    /// Terminal, where `xcode-select` is run. The app changes nothing itself.
+    func openTerminal() {
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
+                                           configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// The Menu Bar pane of System Settings, where the switch for this app is.
+    func openMenuBarSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     /// Quit: stop the services, or leave them, as Settings says. An update always stops them, since it
@@ -85,7 +124,8 @@ final class AppModel: NSObject {
     }
 
     /// Where `axe` keeps its records, for Show Logs.
-    var home: URL {
+    var home: URL { Self.home }
+    static var home: URL {
         if let override = ProcessInfo.processInfo.environment["AXE_REMOTE_HOME"], override.hasPrefix("/") {
             return URL(fileURLWithPath: override)
         }
@@ -114,7 +154,7 @@ final class AppModel: NSObject {
                     commandNotice = "axe is already at \(abbreviated(link))."
                     return
                 }
-                guard existing.contains("AXe Remote.app") else {
+                guard existing.contains("/AXe.app/") else {
                     commandNotice = "There is already another axe at \(abbreviated(link)). It was left alone."
                     return
                 }
@@ -143,8 +183,8 @@ final class AppModel: NSObject {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             loginNotice = nil
         } catch {
-            loginNotice = on ? "macOS would not add AXe Remote to your login items. Move it to Applications and try again."
-                             : "macOS would not remove AXe Remote from your login items."
+            loginNotice = on ? "macOS would not add AXe to your login items. Move it to Applications and try again."
+                             : "macOS would not remove AXe from your login items."
         }
         opensAtLogin = SMAppService.mainApp.status == .enabled
     }
@@ -181,8 +221,9 @@ final class AppModel: NSObject {
                 "summary": shown.summary, "icon": "\(shown.icon)", "server": row(shown.server), "bridge": row(shown.bridge),
                 "activity": controller.activity.items.map(\.text), "axe": controller.axeVersion ?? "",
                 "paired": controller.devices?.map(\.name) ?? [], "welcomed": settings.welcomed,
-                "windows": windows?.openScreens ?? [], "pairCode": pairCode ?? "",
-                "iconVisible": statusItem?.isVisible ?? false, "version": AppVersion.text,
+                "windows": windows?.openScreens ?? [], "pairCode": pairCode ?? "", "asking": asking?.name ?? "",
+                "viewer": commands?.state ?? ["hosts": viewer.hosts.map(\.name)],
+                "iconVisible": statusItem?.isVisible ?? false, "iconHiddenBySystem": iconHiddenBySystem, "version": AppVersion.text,
             ]
             if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]), data != last {
                 last = data

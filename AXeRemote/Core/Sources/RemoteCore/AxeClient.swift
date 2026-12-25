@@ -1,10 +1,11 @@
 import Foundation
 
-/// Everything AXe Remote asks of `axe`. The app never talks to a device or a relay itself.
+/// Everything the AXe app asks of `axe`. The app never talks to a device or a relay itself.
 public protocol AxeControlling: Sendable {
     /// The status now and again each time it changes. Ends, or throws, when `axe` stops.
     func watch() -> AsyncThrowingStream<RemoteStatus, Error>
-    func start(_ kind: ServiceKind) async throws
+    /// `nearby` is whether the server tells devices on this network that this Mac can be paired with.
+    func start(_ kind: ServiceKind, nearby: Bool) async throws
     func stop(_ kind: ServiceKind) async throws
     func devices() async throws -> [PairedDevice]
     func unpair(_ id: String) async throws
@@ -40,7 +41,7 @@ public struct ProcessAxeClient: AxeControlling {
                             throw AxeProblem.tooOld(version: nil)
                         }
                         guard status.schema <= RemoteStatus.schema else {
-                            throw AxeProblem.failed("This copy of axe (\(status.axe)) is newer than AXe Remote. Update AXe Remote.")
+                            throw AxeProblem.failed("This copy of axe (\(status.axe)) is newer than the AXe app. Update the app.")
                         }
                         continuation.yield(status)
                     }
@@ -62,9 +63,12 @@ public struct ProcessAxeClient: AxeControlling {
         return lowered.contains("usage:") || lowered.contains("unknown option") || lowered.contains("unexpected argument") ? .tooOld(version: nil) : problem
     }
 
-    public func start(_ kind: ServiceKind) async throws {
+    public func start(_ kind: ServiceKind, nearby: Bool) async throws {
         // The bridge may first look for the iPhone on this Mac's Wi-Fi, which takes up to a minute.
-        try await run(["remote", "service", "start", kind.rawValue], within: kind == .bridge ? 110 : 25)
+        let quiet = kind == .server && !nearby ? ["--no-nearby"] : []
+        // The app starts a service that stops again itself, counts the tries and says when it
+        // has given up: axe is told not to do the same behind it.
+        try await run(["remote", "service", "start", kind.rawValue, "--no-restart"] + quiet, within: kind == .bridge ? 110 : 25)
     }
 
     public func stop(_ kind: ServiceKind) async throws {

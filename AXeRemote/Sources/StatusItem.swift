@@ -5,7 +5,8 @@ import SwiftUI
 /// The icon in the menu bar and the panel under it.
 ///
 /// The glyph is a template image, so macOS draws it to suit the menu bar. The state is a small dot
-/// over its corner: none when on, blue and breathing while in use, amber when something needs a look.
+/// over its corner: none when on, green when a device or Xcode is connected, blue and breathing while in
+/// use, amber when something needs a look.
 @MainActor
 final class StatusItemController: NSObject, NSWindowDelegate {
     private let model: AppModel
@@ -25,7 +26,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         button.image = Self.glyph()
         button.target = self
         button.action = #selector(toggle)
-        button.setAccessibilityLabel("AXe Remote")
+        button.setAccessibilityLabel("AXe")
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 3
         dot.isHidden = true
@@ -34,6 +35,16 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     }
 
     var isVisible: Bool { item.isVisible }
+
+    /// True when the app wants its icon shown and macOS has not put it in the menu bar: since macOS 26 each app
+    /// has a switch under System Settings > Menu Bar > Allow in the Menu Bar, and with it off the icon is never
+    /// placed. An icon that was placed sits near the top of a screen, even while the menu bar is tucked away.
+    var isHiddenBySystem: Bool {
+        guard item.isVisible, let window = item.button?.window else { return false }
+        if window.occlusionState.contains(.visible) { return false }
+        let centre = NSPoint(x: window.frame.midX, y: window.frame.midY)
+        return !NSScreen.screens.contains { $0.frame.minX...$0.frame.maxX ~= centre.x && centre.y > $0.frame.midY }
+    }
 
     /// For the screenshot tool: the open menu, and beside it (as name-icon.png) the icon in the menu bar.
     func snapshot(to file: URL) {
@@ -57,7 +68,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         withObservationTracking {
             let menu = model.controller.presentation()
             var state = menu.icon
-            if state == .working, !model.settings.showsActivityInIcon { state = .on }
+            if state == .working, !model.settings.showsActivityInIcon { state = .connected }
             apply(state, summary: menu.summary)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
@@ -66,13 +77,18 @@ final class StatusItemController: NSObject, NSWindowDelegate {
 
     private func apply(_ state: IconState, summary: String) {
         guard let button = item.button else { return }
-        button.toolTip = "AXe Remote: \(summary)"
+        button.toolTip = "AXe: \(summary)"
         button.setAccessibilityValue(summary)
         button.appearsDisabled = state == .off
         let bounds = button.bounds
         dot.frame.origin = NSPoint(x: bounds.midX + 4.5, y: button.isFlipped ? bounds.midY - 10 : bounds.midY + 4)
         dot.isHidden = state == .off || state == .on
-        dot.layer?.backgroundColor = (state == .attention ? NSColor.systemOrange : NSColor.systemBlue).cgColor
+        let colour: NSColor = switch state {
+        case .attention: .systemOrange
+        case .connected: .systemGreen
+        default: .systemBlue
+        }
+        dot.layer?.backgroundColor = colour.cgColor
         guard state != shown else { return }
         shown = state
         dot.layer?.removeAnimation(forKey: "pulse")
@@ -136,7 +152,8 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         if let outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
             Task { @MainActor in self?.close() }
         }) { monitors.append(outside) }
-        Task { await model.controller.refreshDevices() }
+        // A device that connected since the menu was last open may have set up its Developer VPN.
+        Task { await model.controller.refreshDevicesAndSetup() }
     }
 
     func close() {

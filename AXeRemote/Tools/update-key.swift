@@ -1,4 +1,4 @@
-// The key AXe Remote's updates are signed with, in the form Sparkle uses, without touching the keychain.
+// The key the AXe app's updates are signed with, in the form Sparkle uses, without touching the keychain.
 //
 //   swift Tools/update-key.swift make <private key file>     makes a key pair; prints the public key
 //   swift Tools/update-key.swift public <private key file>   prints the public key of a private key

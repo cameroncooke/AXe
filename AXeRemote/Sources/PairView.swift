@@ -59,20 +59,29 @@ struct PairingPanel: View {
     @State private var pairing = Pairing()
     /// Told when a device has paired.
     var onPaired: (String) -> Void = { _ in }
+    /// The code is for a device that is waiting to type it: it is shown large, with nothing to scan.
+    var typedOnly = false
 
     var body: some View {
         VStack(spacing: 12) {
-            code
-                .frame(width: 176, height: 176)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
-            Text(typed)
-                .font(.system(size: 22, weight: .bold, design: .rounded).monospaced())
-                .kerning(2)
-                .textSelection(.enabled)
-                .opacity(typed.isEmpty ? 0 : 1)
-                .frame(height: 28)
-                .accessibilityLabel("Pairing code \(typed)")
+            if typedOnly {
+                large
+                    .frame(width: 330, height: 76)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+            } else {
+                code
+                    .frame(width: 176, height: 176)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+                Text(typed)
+                    .font(.system(size: 22, weight: .bold, design: .rounded).monospaced())
+                    .kerning(2)
+                    .textSelection(.enabled)
+                    .opacity(typed.isEmpty ? 0 : 1)
+                    .frame(height: 28)
+                    .accessibilityLabel("Pairing code \(typed)")
+            }
             status
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
@@ -89,6 +98,32 @@ struct PairingPanel: View {
     private var typed: String {
         if case .code(let code, _) = pairing.phase { return code }
         return ""
+    }
+
+    /// The code alone, in two halves, as large as the window allows.
+    @ViewBuilder private var large: some View {
+        switch pairing.phase {
+        case .starting:
+            ProgressView().controlSize(.small)
+        case .code(let code, _):
+            let half = code.index(code.startIndex, offsetBy: code.count / 2)
+            HStack(spacing: 18) {
+                Text(code[..<half])
+                Text(code[half...])
+            }
+            .font(.system(size: 32, weight: .bold, design: .monospaced))
+            .textSelection(.enabled)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Pairing code \(code)")
+        case .paired:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 40))
+                .foregroundStyle(Color(nsColor: .systemGreen))
+        case .failed:
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 30))
+                .foregroundStyle(Color(nsColor: .systemOrange))
+        }
     }
 
     @ViewBuilder private var code: some View {
@@ -122,7 +157,7 @@ struct PairingPanel: View {
         case .code:
             HStack(spacing: 7) {
                 ProgressView().controlSize(.mini)
-                Text("Waiting for your iPhone")
+                Text(typedOnly ? "Waiting for the code" : "Waiting for your iPhone")
             }
         case .paired(let name):
             Text("\(name) is paired.").foregroundStyle(.primary)
@@ -147,15 +182,27 @@ struct PairingPanel: View {
 
 /// Pair a Device, from the menu or Settings.
 struct PairWindowView: View {
+    @Environment(AppModel.self) private var model
     let close: () -> Void
     @State private var paired = false
 
     var body: some View {
+        // A device on this network found this Mac and asked for a code (see `MirrorNearby`).
+        let asking = model.asking?.name
         VStack(spacing: 0) {
             VStack(spacing: 6) {
-                Text("Pair a device")
+                if asking != nil {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 30))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.bottom, 4)
+                        .accessibilityHidden(true)
+                }
+                Text(asking.map { "\($0) wants to pair" } ?? "Pair a device")
                     .font(.system(size: 20, weight: .bold))
-                Text("Open AXe Mirror on your iPhone or iPad and scan this code, or type it in.")
+                    .multilineTextAlignment(.center)
+                Text(asking.map { "It found this Mac on your network. To let it in, type this code on \($0)." }
+                     ?? "Open AXe Mirror on your iPhone or iPad and scan this code, or type it in. On another Mac, choose Connect to Another Mac… in AXe.")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -163,8 +210,17 @@ struct PairWindowView: View {
             }
             .padding(.top, 22)
             .padding(.horizontal, 30)
-            PairingPanel { _ in paired = true }
+            PairingPanel(onPaired: { _ in paired = true }, typedOnly: asking != nil)
                 .padding(.top, 18)
+            if asking != nil, !paired {
+                Text("Nothing is paired until the code is typed. It works once, for ten minutes.\nNot you? Close this window and nothing happens.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 30)
+                    .padding(.top, 4)
+            }
             HStack {
                 Spacer()
                 Button(paired ? "Done" : "Cancel", action: close)
@@ -191,7 +247,7 @@ struct BridgeChecklist: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(setup?.phone?.name ?? "No iPhone yet")
                         .font(.system(size: 13, weight: .semibold))
-                    Text(subtitle(setup))
+                    Text(setup?.summary ?? "Checking")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -208,11 +264,9 @@ struct BridgeChecklist: View {
             }
             .padding(.bottom, 10)
             Divider()
+            // The list is axe's own, the one `axe remote service setup` prints.
             VStack(alignment: .leading, spacing: 11) {
-                step("Paired with AXe Mirror", done: setup?.phone != nil)
-                step("Developer VPN is set up in AXe Mirror", done: setup?.phone?.bridgeID != nil)
-                step("Trusted by Xcode on this Mac", done: setup?.xcodeDevice != nil)
-                step("Seen on this Wi‑Fi", done: setup?.seen == true)
+                ForEach(setup?.steps ?? [], id: \.text) { step($0.text, done: $0.done) }
             }
             .padding(.top, 12)
             if let problem = setup?.problem {
@@ -230,17 +284,10 @@ struct BridgeChecklist: View {
             // Look again every few seconds while the list is on screen; looking for the iPhone on Wi-Fi takes longer.
             while !Task.isCancelled {
                 let found = await model.controller.refreshSetup()
-                if found?.problem?.code == "notSeen" { await model.controller.refreshSetup(capture: true) }
+                if found?.problem?.clearedByLooking == true { await model.controller.refreshSetup(capture: true) }
                 try? await Task.sleep(for: .seconds(3))
             }
         }
-    }
-
-    private func subtitle(_ setup: BridgeSetup?) -> String {
-        guard let setup else { return "Checking" }
-        if !setup.available { return "This copy of axe does not include the bridge" }
-        if setup.phone == nil { return "Pair an iPhone with AXe Mirror first" }
-        return setup.xcodeDevice == nil ? "Not found in Xcode's devices" : "Found in Xcode's devices"
     }
 
     private func step(_ text: String, done: Bool) -> some View {
@@ -269,7 +316,7 @@ struct BridgeWindowView: View {
             VStack(spacing: 6) {
                 Text("Set up the bridge")
                     .font(.system(size: 20, weight: .bold))
-                Text("Keep your iPhone unlocked and on this Wi‑Fi for a moment. AXe Remote finds the rest.")
+                Text("Keep your iPhone unlocked and on this Wi‑Fi for a moment. AXe finds the rest.")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

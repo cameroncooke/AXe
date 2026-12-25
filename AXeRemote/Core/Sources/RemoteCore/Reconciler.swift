@@ -1,6 +1,6 @@
 import Foundation
 
-/// How patient AXe Remote is with a service that will not stay up.
+/// How patient the AXe app is with a service that will not stay up.
 public struct RetryTiming: Equatable, Sendable {
     /// How long to wait before each try: the first failure, the second, and so on.
     public var delays: [TimeInterval]
@@ -21,7 +21,7 @@ public struct RetryTiming: Equatable, Sendable {
 
 /// What the person asked for, for one service, and how keeping it that way is going.
 public struct ServicePlan: Equatable, Sendable {
-    /// The switch: on means AXe Remote keeps the service running.
+    /// The switch: on means the AXe app keeps the service running.
     public var wanted = false
     /// Failures in a row since it last ran well.
     public var failures = 0
@@ -39,6 +39,11 @@ public struct ServicePlan: Equatable, Sendable {
     public var counted = false
     /// Somebody else stopped it, so the switch went off; shown once.
     public var stoppedElsewhere = false
+    /// Somebody else started it, so the switch went on; shown once.
+    public var startedElsewhere = false
+    /// It has been seen stopped since the switch went off: one that runs after that was started
+    /// by somebody else, and is not this app's stop still on its way.
+    public var seenDown = false
 
     public init(wanted: Bool = false) { self.wanted = wanted }
 
@@ -71,7 +76,20 @@ public enum Reconciler {
     public static func decide(_ plan: inout ServicePlan, _ entry: ServiceEntry, now: Date, timing: RetryTiming = .init()) -> ReconcileAction {
         // A host started in Terminal is its owner's: it is shown, and left alone.
         if entry.state == .external { return .none }
-        guard plan.wanted else { return entry.isUp ? .stop : .none }
+        guard plan.wanted else {
+            guard entry.isUp else {
+                plan.seenDown = true
+                return .none
+            }
+            // Off here, stopped, and now running: somebody started it on purpose (`axe remote
+            // service start`). The switch follows, rather than stopping what they just started.
+            guard plan.seenDown else { return .stop }
+            plan.set(true)
+            plan.sawUp = true
+            plan.upSince = now
+            plan.startedElsewhere = true
+            return .none
+        }
 
         if entry.isUp {
             plan.sawUp = true
@@ -94,6 +112,8 @@ public enum Reconciler {
         if plan.sawUp {
             plan.set(false)
             plan.stoppedElsewhere = true
+            // It is down now: one that runs next was started again by them, and is left running.
+            plan.seenDown = true
             return .none
         }
         if let retryAt = plan.retryAt, now < retryAt { return .retry(at: retryAt) }

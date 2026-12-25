@@ -1,6 +1,6 @@
 import Foundation
 
-/// The two things AXe Remote runs. The raw values are the names `axe remote service` takes.
+/// The two things the AXe app runs. The raw values are the names `axe remote service` takes.
 public enum ServiceKind: String, CaseIterable, Sendable, Codable {
     case server, bridge
 
@@ -46,6 +46,30 @@ public struct ActivityItem: Codable, Hashable, Sendable {
     }
 }
 
+/// A device on this network that found this Mac and asked it for a pairing code. Asking pairs
+/// nothing: the code the app then shows, typed on the device, is what pairs.
+public struct PairRequest: Codable, Equatable, Sendable {
+    public var name: String
+    public var at: Date
+
+    public init(name: String, at: Date) {
+        self.name = name
+        self.at = at
+    }
+
+    /// How long after it was made a request is still worth a window: one from before the app
+    /// opened, or that the status has carried for an hour, is not somebody waiting now.
+    public static let lifetime: TimeInterval = 60
+
+    /// The request to show now, given the last one shown: a new one, made a moment ago.
+    public static func toShow(_ request: PairRequest?, after shown: PairRequest?, now: Date) -> PairRequest? {
+        guard let request, request != shown else { return nil }
+        if let shown, request.at <= shown.at { return nil }
+        let age = now.timeIntervalSince(request.at)
+        return age >= -5 && age <= lifetime ? request : nil
+    }
+}
+
 public struct ServiceEntry: Codable, Equatable, Sendable {
     public var state: ServiceState
     public var detail: String?
@@ -54,9 +78,35 @@ public struct ServiceEntry: Codable, Equatable, Sendable {
     public var devices: [ConnectedDevice]?
     public var activity: [ActivityItem]?
     public var busy: Bool?
+    public var pairRequest: PairRequest?
+    /// The device the bridge was started for, which it serves until it is stopped.
+    public var forDevice: ConnectedDevice?
+    /// That device is being paired with Xcode for the first time, and this is the code to type on it.
+    public var xcodePairing: XcodePairing?
+    /// The bridge's state in a word or two, and how it stands ("good", "busy" or "warn"), as
+    /// `axe` says them. This app shows them and does not work them out.
+    public var title: String?
+    public var tone: String?
+
+    public struct XcodePairing: Codable, Equatable, Sendable {
+        public var code: String
+        /// The code as a person reads it, and what to say beside it.
+        public var shown: String?
+        public var prompt: String?
+
+        public init(code: String, shown: String? = nil, prompt: String? = nil) {
+            self.code = code
+            self.shown = shown
+            self.prompt = prompt
+        }
+    }
 
     public init(_ state: ServiceState, detail: String? = nil, pid: Int? = nil, step: String? = nil,
-                devices: [ConnectedDevice]? = nil, activity: [ActivityItem]? = nil, busy: Bool? = nil) {
+                devices: [ConnectedDevice]? = nil, activity: [ActivityItem]? = nil, busy: Bool? = nil,
+                pairRequest: PairRequest? = nil, forDevice: ConnectedDevice? = nil, xcodePairing: XcodePairing? = nil,
+                title: String? = nil, tone: String? = nil) {
+        self.title = title
+        self.tone = tone
         self.state = state
         self.detail = detail
         self.pid = pid
@@ -64,6 +114,9 @@ public struct ServiceEntry: Codable, Equatable, Sendable {
         self.devices = devices
         self.activity = activity
         self.busy = busy
+        self.pairRequest = pairRequest
+        self.forDevice = forDevice
+        self.xcodePairing = xcodePairing
     }
 
     /// A host of this service is running under `axe remote service`, whatever it is doing.
@@ -84,13 +137,19 @@ public struct RemoteStatus: Codable, Equatable, Sendable {
     public var axe: String
     public var server: ServiceEntry
     public var bridge: ServiceEntry
+    /// False when no valid Xcode is selected on this Mac (`xcode-select`); absent otherwise.
+    public var xcodeSelected: Bool?
 
-    public init(schema: Int = RemoteStatus.schema, axe: String = "", server: ServiceEntry, bridge: ServiceEntry) {
+    public init(schema: Int = RemoteStatus.schema, axe: String = "", server: ServiceEntry, bridge: ServiceEntry, xcodeSelected: Bool? = nil) {
         self.schema = schema
         self.axe = axe
         self.server = server
         self.bridge = bridge
+        self.xcodeSelected = xcodeSelected
     }
+
+    /// Nothing can start until the person selects an Xcode. Neither `axe` nor the app picks one.
+    public var needsXcode: Bool { xcodeSelected == false }
 
     public subscript(kind: ServiceKind) -> ServiceEntry {
         get { kind == .server ? server : bridge }
@@ -103,15 +162,33 @@ public struct PairedDevice: Codable, Equatable, Identifiable, Sendable {
     public var name: String
     public var paired: Date
     public var vpnDeviceID: String?
+    /// What the device's app said it is, when it paired or last connected. An AXe Mirror from
+    /// before 1.3 says nothing, and neither does an `axe` from before 2.4 pass it on.
+    public var app: App?
 
-    public init(id: String, name: String, paired: Date, vpnDeviceID: String? = nil) {
+    public struct App: Codable, Equatable, Sendable {
+        public var product: String
+        public var version: String
+
+        public init(product: String, version: String) {
+            self.product = product
+            self.version = version
+        }
+    }
+
+    public init(id: String, name: String, paired: Date, vpnDeviceID: String? = nil, app: App? = nil) {
         self.id = id
         self.name = name
         self.paired = paired
         self.vpnDeviceID = vpnDeviceID
+        self.app = app
     }
 
     public var hasDeveloperVPN: Bool { vpnDeviceID?.isEmpty == false }
+    /// "AXe Mirror 1.3", when the app has said.
+    public var appTitle: String? { app.map { "\($0.product) \($0.version)" } }
+    /// Another Mac, paired to look at this one's simulators.
+    public var isMac: Bool { app?.product == "AXe for Mac" }
 }
 
 /// What `axe remote service setup bridge --json` prints.
@@ -142,10 +219,28 @@ public struct BridgeSetup: Codable, Equatable, Sendable {
     public struct Problem: Codable, Equatable, Sendable {
         public var code: String
         public var message: String
+        /// Whether going through the set-up can clear it, which it can unless `axe` says not.
+        public var setUp: Bool?
+        /// Looking for the device on this Mac's Wi-Fi clears it, as turning the bridge on does:
+        /// nothing to warn of beforehand.
+        public var clearedByLooking: Bool?
 
-        public init(code: String, message: String) {
+        public init(code: String, message: String, setUp: Bool? = nil, clearedByLooking: Bool? = nil) {
             self.code = code
             self.message = message
+            self.setUp = setUp
+            self.clearedByLooking = clearedByLooking
+        }
+    }
+
+    /// One line of the check-list, as `axe` made it.
+    public struct Step: Codable, Equatable, Sendable {
+        public var text: String
+        public var done: Bool
+
+        public init(text: String, done: Bool) {
+            self.text = text
+            self.done = done
         }
     }
 
@@ -157,9 +252,18 @@ public struct BridgeSetup: Codable, Equatable, Sendable {
     public var seen: Bool
     public var interface: String?
     public var problem: Problem?
+    /// The device is found over its Developer VPN: it need never have been on this Mac's
+    /// network, and one Xcode does not know is paired from its own Settings.
+    public var overVPN: Bool?
+    /// Where the chosen device stands, in a line, and the check-list of what the bridge needs.
+    public var summary: String?
+    public var steps: [Step]?
 
     public init(available: Bool = true, paired: [Phone] = [], phone: Phone? = nil, xcodeDevices: [XcodeDevice] = [],
-                xcodeDevice: XcodeDevice? = nil, seen: Bool = false, interface: String? = nil, problem: Problem? = nil) {
+                xcodeDevice: XcodeDevice? = nil, seen: Bool = false, interface: String? = nil, problem: Problem? = nil,
+                overVPN: Bool? = nil, summary: String? = nil, steps: [Step]? = nil) {
+        self.summary = summary
+        self.steps = steps
         self.available = available
         self.paired = paired
         self.phone = phone
@@ -168,6 +272,7 @@ public struct BridgeSetup: Codable, Equatable, Sendable {
         self.seen = seen
         self.interface = interface
         self.problem = problem
+        self.overVPN = overVPN
     }
 }
 
@@ -196,7 +301,7 @@ public enum AxeProblem: Error, Equatable, Sendable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .missing(let path): "There is no axe at \(path)."
-        case .tooOld(let version): "This copy of axe\(version.map { " (\($0))" } ?? "") is too old for AXe Remote."
+        case .tooOld(let version): "This copy of axe\(version.map { " (\($0))" } ?? "") is too old for the AXe app."
         case .failed(let message): message
         case .timedOut: "axe did not answer in time."
         }

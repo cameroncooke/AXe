@@ -1,13 +1,13 @@
 import Foundation
 
 /// The colour of a row's status: grey, green, blue, amber or red.
-public enum Tone: Equatable, Sendable { case off, good, busy, warn, bad }
+public enum Tone: String, Equatable, Sendable { case off, good, busy, warn, bad }
 
 /// The one button a row may show.
 public enum RowAction: Equatable, Sendable { case tryNow, startAgain, setUp, pair }
 
 /// What the menu bar icon says without the menu being opened.
-public enum IconState: Equatable, Sendable { case off, on, working, attention }
+public enum IconState: Equatable, Sendable { case off, on, connected, working, attention }
 
 /// A start or stop that has been sent and has not yet shown in the status.
 public enum PendingChange: Equatable, Sendable { case starting, stopping }
@@ -24,8 +24,12 @@ public struct ServiceRow: Equatable, Sendable {
     public var showsLog = false
     /// A device or Xcode is using it now.
     public var inUse = false
+    /// A device or Xcode is connected to it, in use or not.
+    public var connected = false
     /// Counting down to another try: the view shows the seconds itself.
     public var retryAt: Date?
+    /// A code to type on the device, for a first-time pairing with Xcode: "123 456".
+    public var code: String?
 }
 
 public struct MenuPresentation: Equatable, Sendable {
@@ -33,6 +37,8 @@ public struct MenuPresentation: Equatable, Sendable {
     public var icon: IconState
     public var server: ServiceRow
     public var bridge: ServiceRow
+    /// No valid Xcode is selected on this Mac: said above the services, with how to select one.
+    public var needsXcode = false
 
     public subscript(kind: ServiceKind) -> ServiceRow { kind == .server ? server : bridge }
 }
@@ -68,6 +74,9 @@ public enum Presenter {
     }
 
     static let serverAbout = "Share this Mac's simulators and builds with AXe Mirror."
+    public static let xcodeTitle = "No valid Xcode is selected"
+    public static let xcodeDetail = "AXe uses the Xcode selected on this Mac. Select one with xcode-select in Terminal, for example:"
+    public static let xcodeCommand = "sudo xcode-select -s /Applications/Xcode.app"
     static let bridgeAbout = "Keep Xcode connected to your iPhone away from home."
 
     public static func menu(_ input: Input) -> MenuPresentation {
@@ -77,6 +86,7 @@ public enum Presenter {
 
         var icon = IconState.off
         if !wanted.isEmpty { icon = .on }
+        if rows.contains(where: \.connected) { icon = .connected }
         if rows.contains(where: \.inUse) { icon = .working }
         if rows.contains(where: { $0.tone == .bad || ($0.tone == .warn && $0.isOn) }) { icon = .attention }
 
@@ -85,10 +95,14 @@ public enum Presenter {
             summary = "Unavailable"
         } else if input.status == nil {
             summary = "Checking"
+        } else if input.status?.needsXcode == true {
+            summary = "Needs Xcode"
         } else if let troubled = rows.first(where: { $0.tone == .bad }) ?? rows.first(where: { $0.tone == .warn && $0.isOn }) {
             summary = ["Reconnecting", "Restarting"].contains(troubled.status) ? troubled.status : "Needs attention"
         } else if rows.contains(where: \.inUse) {
             summary = "In use"
+        } else if rows.contains(where: \.connected) {
+            summary = "Connected"
         } else {
             switch (server.isOn, bridge.isOn) {
             case (true, true): summary = "Both on"
@@ -97,7 +111,8 @@ public enum Presenter {
             case (false, true): summary = "Bridge on"
             }
         }
-        return MenuPresentation(summary: summary, icon: icon, server: server, bridge: bridge)
+        return MenuPresentation(summary: summary, icon: icon, server: server, bridge: bridge,
+                                needsXcode: input.problem == nil && input.status?.needsXcode == true)
     }
 
     public static func row(_ kind: ServiceKind, _ input: Input) -> ServiceRow {
@@ -123,7 +138,7 @@ public enum Presenter {
         if entry.state == .external {
             row.status = "Running in Terminal"
             row.tone = .good
-            row.detail = "It was started outside AXe Remote. Stop it there to control it here."
+            row.detail = "It was started outside the AXe app. Stop it there to control it here."
             row.isOn = true
             row.canToggle = false
             return row
@@ -143,16 +158,22 @@ public enum Presenter {
                 row.detail = ""
             } else if plan.stoppedElsewhere {
                 row.detail = "It was stopped from Terminal."
-            } else if kind == .bridge, let problem = input.setup?.problem, problem.code != "notSeen" {
+            } else if kind == .bridge, let problem = input.setup?.problem, problem.clearedByLooking != true {
                 row.status = "Not set up"
                 row.tone = .warn
-                row.detail = problem.code == "notPaired" ? "Pair an iPhone with AXe Mirror to use the bridge." : problem.message
-                row.action = problem.code == "noBridge" ? nil : .setUp
+                row.detail = problem.message
+                row.action = problem.setUp != false ? .setUp : nil
             }
             return row
         }
 
         // Wanted from here on.
+        if input.status?.needsXcode == true, !entry.isUp {
+            row.status = "Needs Xcode"
+            row.tone = .warn
+            row.detail = "It starts once an Xcode is selected."
+            return row
+        }
         if let retryAt = plan.retryAt, !entry.isUp {
             let seconds = max(0, Int(retryAt.timeIntervalSince(input.now).rounded(.up)))
             row.status = "Restarting"
@@ -192,6 +213,7 @@ public enum Presenter {
             row.tone = .warn
             row.detail = "This Mac is offline. It reconnects by itself."
         case .connected where !devices.isEmpty:
+            row.connected = true
             if let using = devices.first(where: { $0.simulator != nil }), let simulator = using.simulator {
                 row.status = "In use"
                 row.tone = .busy
@@ -216,39 +238,15 @@ public enum Presenter {
         }
     }
 
+    /// What `axe` says of the bridge, laid out: its title, tone and sentence are made there,
+    /// so that this app and `axe remote status` say the same.
     private static func bridge(_ row: inout ServiceRow, _ entry: ServiceEntry, _ input: Input) {
-        row.detail = entry.detail ?? ""
-        switch entry.state {
-        case .starting, .running:
-            row.status = "Starting"
-            row.tone = .busy
-        case .waiting:
-            row.tone = .warn
-            switch entry.step {
-            case "developerVPN": row.status = "Waiting for iPhone"
-            case "reconnect": row.status = "Needs attention"
-            default: row.status = "Setting up"
-            }
-        case .connected:
-            row.status = "Connecting"
-            row.tone = .busy
-        case .ready:
-            if entry.busy == true {
-                row.status = "In use"
-                row.tone = .busy
-                row.inUse = true
-                row.detail = "Xcode is using \(entry.devices?.first?.name ?? "the iPhone")."
-            } else {
-                row.status = "Connected"
-                row.tone = .good
-            }
-        case .failed:
-            row.status = "Needs attention"
-            row.tone = .warn
-        default:
-            row.status = "Running"
-            row.tone = .good
-        }
+        row.status = entry.title ?? "Running"
+        row.tone = entry.tone.flatMap(Tone.init(rawValue:)) ?? .good
+        row.detail = entry.xcodePairing?.prompt ?? entry.detail ?? ""
+        row.code = entry.xcodePairing?.shown
+        row.connected = entry.state == .ready
+        row.inUse = row.connected && entry.busy == true
     }
 
     /// "iPhone Duo", "iPhone Duo and iPad Pro", "iPhone Duo, iPad Pro and 2 more".
@@ -262,7 +260,7 @@ public enum Presenter {
     }
 }
 
-/// The last things that happened, newest first: what the services reported and what AXe Remote
+/// The last things that happened, newest first: what the services reported and what the AXe app
 /// did about them. Kept while the app runs.
 public struct ActivityLog: Equatable, Sendable {
     public static let limit = 40
