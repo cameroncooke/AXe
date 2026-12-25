@@ -81,20 +81,22 @@ public final class FBSimulatorImage: NSObject {
   }
 
   private class func imageData(from image: CGImage, type: UTType) throws -> Data {
-    let data = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, type.identifier as CFString, 1, nil) else {
-      throw
-        FBSimulatorError
-        .describe("Could not create image destination")
-        .build()
+    try autoreleasepool {
+      let data = NSMutableData()
+      guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, type.identifier as CFString, 1, nil) else {
+        throw
+          FBSimulatorError
+          .describe("Could not create image destination")
+          .build()
+      }
+      CGImageDestinationAddImage(destination, image, nil)
+      if !CGImageDestinationFinalize(destination) {
+        throw
+          FBSimulatorError
+          .describe("Could not finalize the creation of the Image")
+          .build()
+      }
+      return data as Data
     }
-    CGImageDestinationAddImage(destination, image, nil)
-    if !CGImageDestinationFinalize(destination) {
-      throw
-        FBSimulatorError
-        .describe("Could not finalize the creation of the Image")
-        .build()
-    }
-    return data as Data
   }
 }

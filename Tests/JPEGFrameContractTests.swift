@@ -8,17 +8,17 @@ import UniformTypeIdentifiers
 @Suite("JPEG Frame Contract Tests")
 struct JPEGFrameContractTests {
     @Test("Complete JPEG defaults preserve the original bytes")
-    func jpegDefaultsPreserveBytes() async throws {
+    func jpegDefaultsPreserveBytes() throws {
         let input = try makeImageData(type: .jpeg)
-        let output = try await VideoFrameUtilities.processJPEGData(input, scale: 1, quality: 80)
+        let output = try VideoFrameUtilities.processJPEGData(input, scale: 1, quality: 80)
         #expect(output == input)
         try expectJPEG(output, width: 96, height: 64)
     }
 
     @Test("PNG defaults produce a complete JPEG at the original dimensions")
-    func pngDefaultsEncodeJPEG() async throws {
+    func pngDefaultsEncodeJPEG() throws {
         let input = try makeImageData(type: .png)
-        let output = try await VideoFrameUtilities.processJPEGData(input, scale: 1, quality: 80)
+        let output = try VideoFrameUtilities.processJPEGData(input, scale: 1, quality: 80)
         #expect(output != input)
         try expectJPEG(output, width: 96, height: 64)
         let originalImage = try #require(VideoFrameUtilities.makeCGImage(from: input))
@@ -29,16 +29,16 @@ struct JPEGFrameContractTests {
     }
 
     @Test("Invalid image bytes fail in default and nondefault paths")
-    func invalidDataFails() async {
+    func invalidDataFails() {
         for input in [Data(), Data("not an image".utf8), Data([0xff, 0xd8, 0xff])] {
             for options in [(1.0, 80), (1.0, 25), (0.5, 80)] {
-                await expectDecodeFailure(input, scale: options.0, quality: options.1)
+                expectDecodeFailure(input, scale: options.0, quality: options.1)
             }
         }
     }
 
     @Test("Truncated JPEG and PNG bytes fail before encoding")
-    func truncatedImagesFail() async throws {
+    func truncatedImagesFail() throws {
         let jpeg = try makeImageData(type: .jpeg)
         let png = try makeImageData(type: .png)
         #expect(Array(jpeg.suffix(2)) == [0xff, 0xd9])
@@ -47,35 +47,35 @@ struct JPEGFrameContractTests {
         let labels = ["JPEG half", "JPEG without EOI", "PNG half", "PNG without IEND"]
         for (label, input) in zip(labels, truncated) {
             for options in [(1.0, 80), (1.0, 25), (0.5, 80)] {
-                await expectDecodeFailure(input, scale: options.0, quality: options.1, context: label)
+                expectDecodeFailure(input, scale: options.0, quality: options.1, context: label)
             }
         }
     }
 
     @Test("Nondefault quality still reencodes JPEG and PNG")
-    func nondefaultQualityReencodes() async throws {
+    func nondefaultQualityReencodes() throws {
         for type in [UTType.jpeg, .png] {
             let input = try makeImageData(type: type)
-            let output = try await VideoFrameUtilities.processJPEGData(input, scale: 1, quality: 25)
+            let output = try VideoFrameUtilities.processJPEGData(input, scale: 1, quality: 25)
             #expect(output != input)
             try expectJPEG(output, width: 96, height: 64)
         }
     }
 
     @Test("Nondefault scaling still uses pixel dimensions for both formats")
-    func nondefaultScalingUsesPixels() async throws {
+    func nondefaultScalingUsesPixels() throws {
         for type in [UTType.jpeg, .png] {
             let input = try makeImageData(type: type)
             for quality in [80, 25] {
-                let output = try await VideoFrameUtilities.processJPEGData(input, scale: 0.5, quality: quality)
+                let output = try VideoFrameUtilities.processJPEGData(input, scale: 0.5, quality: quality)
                 try expectJPEG(output, width: 48, height: 32)
             }
         }
     }
 
-    private func expectDecodeFailure(_ input: Data, scale: Double, quality: Int, context: String = "invalid bytes") async {
+    private func expectDecodeFailure(_ input: Data, scale: Double, quality: Int, context: String = "invalid bytes") {
         do {
-            _ = try await VideoFrameUtilities.processJPEGData(input, scale: scale, quality: quality)
+            _ = try VideoFrameUtilities.processJPEGData(input, scale: scale, quality: quality)
             Issue.record("Invalid or incomplete image was accepted: \(context), scale=\(scale), quality=\(quality), bytes=\(input.count)")
         } catch VideoProcessingError.failedToDecodeImage {
             // The actual production function rejected the input.
