@@ -92,6 +92,27 @@ struct FBSimulatorDisplayInfoReaderTests {
     }
   }
 
+  /// An iPhone 13 mini's guest report: a 1080 x 2340 panel with bounds of 1125 x 2436, the size iOS
+  /// draws it at, which is the size the host catalogue gives (#110).
+  @Test func aPanelDrawnLargerThanItsPixelsMatchesTheDrawnSize() throws {
+    let mini = display(id: 1, uuid: rigid, kind: "integrated", primary: true, active: nil, rotation: "rot0",
+      size: (1125, 2436), backlight: "activeOn")
+    xpc_dictionary_set_value(mini, "nativeSize", pair(1080, 2340))
+    let rows = try FBSimulatorDisplayInfoReader.decode(reply([mini]))
+    let panel = try discover(rows, catalog: [entry(1, rigid, 1125, 2436)]).snapshot.activePanel
+    #expect(panel.nativePixelWidth == 1080 && panel.boundsWidth == 1125 && panel.boundsHeight == 2436 && panel.pointScale == 3)
+    let selected = try FBSimulatorDisplayInfoReader.snapshot(response(rows), simulatorUDID: simulator,
+      expectedPanels: [.init(displayID: 1, uniqueID: rigid)], selected: expectation(1, rigid, 1125, 2436, .rot0))
+    #expect(selected.snapshot.activePanel.identity == .init(displayID: 1, uniqueID: rigid))
+    // The panel's own size is not the size it is drawn at, and neither is a panel of another shape.
+    #expect(failure { try discover(rows, catalog: [entry(1, rigid, 1080, 2340)]) } == .catalogGeometryMismatch(1))
+    let squashed = display(id: 1, uuid: rigid, kind: "integrated", primary: true, active: nil, rotation: "rot0",
+      size: (1125, 2436), backlight: "activeOn")
+    xpc_dictionary_set_value(squashed, "nativeSize", pair(1080, 1920))
+    #expect(failure { try discover(try FBSimulatorDisplayInfoReader.decode(reply([squashed])),
+      catalog: [entry(1, rigid, 1125, 2436)]) } == .catalogGeometryMismatch(1))
+  }
+
   /// Runtimes before iOS 27 take the host's one legacy display and never read the guest report (#101).
   @Test func legacyRuntimeScreenComesFromTheHostCatalogue() throws {
     func host(_ id: UInt32, _ name: String?, _ w: Double, _ h: Double, scale: Double,

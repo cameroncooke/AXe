@@ -45,10 +45,14 @@ actor FBSimulatorIndigoHIDTransport: FBSimulatorHIDTransport {
   /// Registration may need to occur prior to booting.
   static func indigo(for simulator: FBSimulator,
                      displayContext: FBSimulatorHIDDisplayContext? = nil) throws -> FBSimulatorIndigoHIDTransport {
-    FBSimulatorIndigoHIDTransport(
+    // Indigo takes a point as a share of the screen, and the points are those of the size the
+    // screen is drawn at, which on an iPhone 12 mini or 13 mini is not the panel's (#110).
+    let panel: CGSize = simulator.device.deviceType.mainScreenSize
+    let drawn = FBSimulatorRenderCanvas.sizes(for: simulator).values.first { $0.panel == panel }?.canvas ?? panel
+    return FBSimulatorIndigoHIDTransport(
       indigoClient: try FBSimulatorIndigoHIDClient(for: simulator.device),
       indigo: try FBSimulatorIndigoHID(),
-      mainScreenSize: simulator.device.deviceType.mainScreenSize,
+      mainScreenSize: drawn,
       mainScreenScale: simulator.device.deviceType.mainScreenScale,
       legacyKeyboardSuppressed: simulator.isLegacyHIDSuppressed,
       displayContext: displayContext)

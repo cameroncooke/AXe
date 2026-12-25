@@ -139,7 +139,7 @@ public enum FBSimulatorDisplayInfoReader {
       guard panel.identity == selected.identity else {
         throw ActivePanelValidationError.inactiveSelection(requested: selected.identity, observed: panel.identity)
       }
-      guard panel.nativePixelWidth == selected.nativePixelWidth, panel.nativePixelHeight == selected.nativePixelHeight,
+      guard Self.panelFits(panel, drawnWidth: selected.nativePixelWidth, drawnHeight: selected.nativePixelHeight),
             panel.boundsOriginX == 0, panel.boundsOriginY == 0,
             panel.boundsWidth == selected.nativePixelWidth, panel.boundsHeight == selected.nativePixelHeight,
             Double(panel.pointScale) == selected.scale else {
@@ -154,6 +154,17 @@ public enum FBSimulatorDisplayInfoReader {
     }
   }
 
+  /// The guest's panel is the size the host says the display is drawn at, or, on a display drawn
+  /// larger than its panel and scaled down to it (an iPhone 12 mini or 13 mini, #110), smaller
+  /// than that on both sides and of the same shape. The bounds, checked beside this, must be the
+  /// drawn size exactly.
+  static func panelFits(_ panel: ActivePanel, drawnWidth: Double, drawnHeight: Double) -> Bool {
+    if panel.nativePixelWidth == drawnWidth, panel.nativePixelHeight == drawnHeight { return true }
+    guard panel.nativePixelWidth > 0, panel.nativePixelHeight > 0,
+          panel.nativePixelWidth < drawnWidth, panel.nativePixelHeight < drawnHeight else { return false }
+    return abs(panel.nativePixelWidth / drawnWidth - panel.nativePixelHeight / drawnHeight) < 0.01
+  }
+
   /// Every integrated panel must match the independent host catalogue entry.
   public static func discovery(_ response: FBSimulatorDisplayInfoResponse, simulatorUDID: UUID,
                         expectedCatalog: [ActivePanelCatalogEntry],
@@ -164,7 +175,7 @@ public enum FBSimulatorDisplayInfoReader {
         expectedPanels: expectedCatalog.map(\.identity), acceptSteadyLitInactive: acceptSteadyLitInactive)
       for panel in snapshot.panels {
         guard let expected = expectedCatalog.first(where: { $0.identity == panel.identity }),
-              panel.nativePixelWidth == expected.nativePixelWidth, panel.nativePixelHeight == expected.nativePixelHeight,
+              Self.panelFits(panel, drawnWidth: expected.nativePixelWidth, drawnHeight: expected.nativePixelHeight),
               panel.boundsOriginX == 0, panel.boundsOriginY == 0,
               panel.boundsWidth == expected.nativePixelWidth, panel.boundsHeight == expected.nativePixelHeight,
               Double(panel.pointScale) == expected.scale else {

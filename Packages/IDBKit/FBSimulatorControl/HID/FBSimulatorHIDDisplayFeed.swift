@@ -16,7 +16,7 @@ final class FBSimulatorHIDDisplayFeed: @unchecked Sendable {
   private let lock = NSLock()
   private var closed = false
 
-  private init(screens: [any SimScreen], state: FBSimulatorHIDFeedState) throws {
+  private init(screens: [any SimScreen], canvases: [UInt32: FBSimulatorRenderCanvas.Sizes], state: FBSimulatorHIDFeedState) throws {
     self.screens = screens
     let queue = DispatchQueue(label: "com.facebook.FBSimulatorControl.hid-display-feed")
     for screen in screens {
@@ -28,7 +28,7 @@ final class FBSimulatorHIDDisplayFeed: @unchecked Sendable {
     for screen in screens {
       screen.registerScreenCallbacks(with: registration, callbackQueue: queue, frameCallback: {},
         surfacesChangedCallback: { _, _ in }, propertiesChangedCallback: { properties in
-          do { state.observeDisplayCallback(try FBSimulatorDisplayDiscovery.snapshot(properties: properties)) }
+          do { state.observeDisplayCallback(try FBSimulatorDisplayDiscovery.snapshot(properties: properties, canvases: canvases)) }
           catch { state.fail("Display callback: \(error)") }
         })
     }
@@ -59,7 +59,7 @@ final class FBSimulatorHIDDisplayFeed: @unchecked Sendable {
     guard !all.isEmpty else { throw FBSimulatorError.describe("No screens to observe").build() }
     try Task.checkCancellation()
     // Registration precedes the first authoritative properties and guest-state snapshots.
-    return try FBSimulatorHIDDisplayFeed(screens: all, state: state)
+    return try FBSimulatorHIDDisplayFeed(screens: all, canvases: FBSimulatorRenderCanvas.sizes(for: simulator), state: state)
   }
 
   func close() {

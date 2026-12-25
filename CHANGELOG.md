@@ -97,6 +97,12 @@ The Wireless Bridge lets Xcode on your Mac build, run and debug on an iPhone or 
 - **It needs Xcode 27 or later.** With an older Xcode selected, the bridge says which is selected and does not start, on the command line and in AXe for Mac.
 - **It keeps running.** A service started from the command line is started again if it stops by itself. AXe for Mac does the same from its menu. See [Developer VPN for a remote device](README.md#developer-vpn-for-a-remote-device).
 
+### Fixed
+
+- On an iPhone 12 mini or 13 mini simulator, taps, swipes and touches landed about 4% too far right and too low, by up to 30 points near the bottom of the screen, and `axe displays` gave the screen as 360×780 points in place of 375×812. On iOS 27 every tap failed with "The simulator reported an inconsistent screen layout". ([#110](https://github.com/cameroncooke/AXe/issues/110))
+- When `xcode-select` points at an Xcode that an update has replaced, or at the Command Line Tools, AXe now says plainly that no valid Xcode is selected and to select one with `xcode-select`, in place of "could not find an active Xcode installation". AXe for Mac says the same in its menu and welcome, with a button that opens Terminal. `axe remote status --json` has `xcodeSelected: false`.
+- A background server that cannot start now gives its own reason in `axe remote status` and in AXe for Mac, in place of "Check the host key and the builds folder".
+
 ## [v2.3.0] - 2026-12-13
 
 ### Agent mode on a real iPhone or iPad
@@ -180,8 +186,6 @@ A `batch` on a simulator is several times faster: five taps that took three seco
 
 ### Fixed
 
-- When `xcode-select` points at an Xcode that an update has replaced, or at the Command Line Tools, AXe now says plainly that no valid Xcode is selected and to select one with `xcode-select`, in place of "could not find an active Xcode installation". AXe for Mac says the same in its menu and welcome, with a button that opens Terminal. `axe remote status --json` has `xcodeSelected: false`.
-- A background server that cannot start now gives its own reason in `axe remote status` and in AXe for Mac, in place of "Check the host key and the builds folder".
 - On a physical iPhone Duo with its inner screen open, screenshots and video were black and taps were refused.
 - `rotate` failed every time on a physical iPhone Duo, and now and then on an iPad.
 - Commands on a device connected over Wi-Fi timed out when nothing else was using the device.

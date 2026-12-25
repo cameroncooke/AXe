@@ -77,7 +77,8 @@ public enum FBSimulatorSelectedScreenshotCapture {
       let child = try await OwnedActivePanelChild(command: command).run()
       try Task.checkCancellation()
       try feed.validateCurrentRevision(expected: expected)
-      let dimensions = try FBSelectedScreenshotRules.validatePNG(child.json, observation: expected)
+      let dimensions = try FBSelectedScreenshotRules.validatePNG(child.json, observation: expected,
+        canvases: FBSimulatorRenderCanvas.sizes(for: simulator))
       let after = try await reader.read()
       try FBSelectedScreenshotRules.requireSame(expected, after.observation.sessionObservation())
       try feed.validateCurrentRevision(expected: expected)
@@ -109,7 +110,10 @@ enum FBSelectedScreenshotRules {
     guard expected == actual else { throw FBSimulatorSelectedScreenshotError.changedContext }
   }
 
-  static func validatePNG(_ data: Data, observation: FBSimulatorHIDSessionObservation) throws -> (width: Int, height: Int) {
+  /// A screenshot has the panel's pixels, which on a display drawn at another size (`canvases`) are
+  /// not the pixels its context is described by.
+  static func validatePNG(_ data: Data, observation: FBSimulatorHIDSessionObservation,
+                          canvases: [UInt32: FBSimulatorRenderCanvas.Sizes] = [:]) throws -> (width: Int, height: Int) {
     let signature: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10]
     let end: [UInt8] = [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
     guard data.count >= 33, data.count <= maximumBytes,
@@ -123,7 +127,7 @@ enum FBSelectedScreenshotRules {
     }
     let context = observation.displayContext
     let swapped = context.rotation == .rot90 || context.rotation == .rot270
-    let size = context.nativePixelSize
+    let size = FBSimulatorRenderCanvas.panel(context.nativePixelSize, screenID: observation.screenID, in: canvases)
     let width = swapped ? size.height : size.width
     let height = swapped ? size.width : size.height
     guard width.isFinite, height.isFinite, width > 0, height > 0,

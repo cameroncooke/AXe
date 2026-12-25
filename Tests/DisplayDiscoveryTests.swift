@@ -12,12 +12,12 @@ struct DisplayDiscoveryTests {
 
     private func panelJSON(displayID: UInt32, uniqueID: UUID, active: Bool, primary: Bool,
                            width: Double, height: Double, orientation: String = "rot0",
-                           backlight: String? = nil) -> String {
+                           backlight: String? = nil, native: (Double, Double)? = nil) -> String {
         let backlightField = backlight.map { ",\"backlightState\":\"\($0)\"" } ?? ""
         return """
         {"identity":{"displayID":\(displayID),"uniqueID":"\(uniqueID.uuidString)"},
         "active":\(active),"primary":\(primary),"currentOrientation":"\(orientation)","nativeOrientation":"rot0",
-        "nativePixelWidth":\(width),"nativePixelHeight":\(height),"boundsOriginX":0,"boundsOriginY":0,
+        "nativePixelWidth":\(native?.0 ?? width),"nativePixelHeight":\(native?.1 ?? height),"boundsOriginX":0,"boundsOriginY":0,
         "boundsWidth":\(width),"boundsHeight":\(height),"pointScale":3\(backlightField)}
         """
     }
@@ -35,9 +35,10 @@ struct DisplayDiscoveryTests {
         return try JSONDecoder().decode(ActivePanelSnapshot.self, from: Data(json.utf8))
     }
 
-    private func singlePanelSnapshot() throws -> ActivePanelSnapshot {
-        let panel = panelJSON(displayID: 1, uniqueID: outerID, active: true, primary: true, width: 1206, height: 2622,
-            backlight: "inactiveOn")
+    private func singlePanelSnapshot(width: Double = 1206, height: Double = 2622,
+                                     native: (Double, Double)? = nil) throws -> ActivePanelSnapshot {
+        let panel = panelJSON(displayID: 1, uniqueID: outerID, active: true, primary: true, width: width, height: height,
+            backlight: "inactiveOn", native: native)
         let json = """
         {"requestedSimulatorUDID":"\(simulatorID.uuidString)","sourceCommandType":"com.apple.coredevice.action.displayinfo",
         "sourceJSONVersion":0,"sourceVersion":"689.2","activePanel":\(panel),
@@ -80,6 +81,12 @@ struct DisplayDiscoveryTests {
         #expect(screens.active.role == "main" && screens.others.isEmpty)
         #expect(screens.active.width == 402 && screens.active.height == 874)
         #expect(screens.active.state == .locked)
+    }
+
+    /// An iPhone 13 mini draws 1125 x 2436 on a 1080 x 2340 panel: 375 x 812 points, not 360 x 780 (#110).
+    @Test func aScreenDrawnLargerThanItsPanelIsMeasuredByWhatIsDrawn() throws {
+        let mini = try DeviceState.screens(from: singlePanelSnapshot(width: 1125, height: 2436, native: (1080, 2340))).active
+        #expect(mini.width == 375 && mini.height == 812 && mini.scale == 3)
     }
 
     @Test func postureUsesSensedAngleAndTolerance() {

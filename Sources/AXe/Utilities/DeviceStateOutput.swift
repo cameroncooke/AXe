@@ -198,8 +198,10 @@ enum DeviceState {
         guard let displayRotation = FBSimulatorHIDDisplayRotation(rawValue: rotation) else {
             throw CLIOutputFailure(code: "displayUnavailable", message: "The active screen reported an unsupported rotation.")
         }
+        // A screen's points are its bounds over its scale. Its panel can be smaller than what is
+        // drawn on it: an iPhone 13 mini's is 1080 wide and shows 1125 pixels' worth, 375 points (#110).
         let context = try FBSimulatorHIDDisplayContext(hidTarget: UInt64(active.identity.displayID),
-            nativePixelSize: CGSize(width: active.nativePixelWidth, height: active.nativePixelHeight),
+            nativePixelSize: CGSize(width: active.boundsWidth, height: active.boundsHeight),
             scale: Double(active.pointScale), rotation: displayRotation)
         let size = context.logicalSize
         let activeScreen = ScreenStateOutput(id: active.identity.displayID, uuid: active.identity.uniqueID.uuidString,
@@ -207,8 +209,8 @@ enum DeviceState {
             rotation: rotation, orientation: size.width > size.height ? "landscape" : "portrait", state: state(active))
         let others = panels.filter { $0.identity != active.identity }.map { panel in
             ScreenStateOutput(id: panel.identity.displayID, uuid: panel.identity.uniqueID.uuidString, role: role(panel),
-                width: panel.nativePixelWidth / Double(max(panel.pointScale, 1)),
-                height: panel.nativePixelHeight / Double(max(panel.pointScale, 1)),
+                width: panel.boundsWidth / Double(max(panel.pointScale, 1)),
+                height: panel.boundsHeight / Double(max(panel.pointScale, 1)),
                 scale: panel.pointScale, rotation: nil, orientation: nil, state: state(panel))
         }
         return (activeScreen, others)

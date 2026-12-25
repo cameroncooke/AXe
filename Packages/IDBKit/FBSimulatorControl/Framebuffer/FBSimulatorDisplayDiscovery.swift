@@ -17,6 +17,9 @@ public struct FBSimulatorDisplayInfo: Sendable {
   public let uniqueID: String?
   public let name: String?
   public let deviceName: String?
+  /// The size the display is drawn at, in pixels: its panel's own size on every device but the
+  /// iPhone 12 mini and 13 mini (see `FBSimulatorRenderCanvas`). Divided by `scale` it is the
+  /// display's size in points.
   public let nativePixelSize: CGSize
   public let scale: Double
   public let propertiesSeed: UInt32
@@ -76,7 +79,7 @@ public enum FBSimulatorDisplayDiscovery {
       foundAdapter = true
       let remaining = deadline - ProcessInfo.processInfo.systemUptime
       guard remaining > 0 else { throw FBSimulatorError.describe("Display discovery timed out").build() }
-      let snapshots = try await snapshots(from: adapter, timeout: remaining)
+      let snapshots = try await snapshots(from: adapter, canvases: FBSimulatorRenderCanvas.sizes(for: simulator), timeout: remaining)
       result.append(contentsOf: snapshots)
     }
     guard foundAdapter else {
@@ -137,7 +140,8 @@ public enum FBSimulatorDisplayDiscovery {
     return nil
   }
 
-  private static func snapshots(from adapter: any SimScreenAdapter, timeout: TimeInterval) async throws -> [FBSimulatorDisplayInfo] {
+  private static func snapshots(from adapter: any SimScreenAdapter, canvases: [UInt32: FBSimulatorRenderCanvas.Sizes],
+                                timeout: TimeInterval) async throws -> [FBSimulatorDisplayInfo] {
     let result = FBSimulatorBoundedResult<[FBSimulatorDisplayInfo]>()
     return try await result.value(timeout: timeout, operation: "Display enumeration") { finish in
       adapter.enumerateScreens(withCompletionQueue: DispatchQueue.global(qos: .userInitiated)) { screens, error in
@@ -146,22 +150,24 @@ public enum FBSimulatorDisplayDiscovery {
           finish(.failure(FBSimulatorError.describe("Screen enumeration returned no result").build()))
           return
         }
-        do { finish(.success(try screens.map { try snapshot(of: $0) })) }
+        do { finish(.success(try screens.map { try snapshot(of: $0, canvases: canvases) })) }
         catch { finish(.failure(error)) }
       }
     }
   }
 
-  static func snapshot(of screen: any SimScreen) throws -> FBSimulatorDisplayInfo {
+  static func snapshot(of screen: any SimScreen, canvases: [UInt32: FBSimulatorRenderCanvas.Sizes]) throws -> FBSimulatorDisplayInfo {
     guard screen.responds(to: #selector(getter: SimScreen.screenProperties)),
       let properties = screen.screenProperties
     else {
       throw FBSimulatorError.describe("Runtime screen properties or mode are unavailable").build()
     }
-    return try snapshot(properties: properties)
+    return try snapshot(properties: properties, canvases: canvases)
   }
 
-  static func snapshot(properties: any SimScreenProperties) throws -> FBSimulatorDisplayInfo {
+  /// `canvases` is `FBSimulatorRenderCanvas.sizes(for:)` of the simulator the screen belongs to.
+  static func snapshot(properties: any SimScreenProperties,
+                       canvases: [UInt32: FBSimulatorRenderCanvas.Sizes]) throws -> FBSimulatorDisplayInfo {
     guard let mode = properties.currentMode else {
       throw FBSimulatorError.describe("Runtime screen mode is unavailable").build()
     }
@@ -179,7 +185,7 @@ public enum FBSimulatorDisplayDiscovery {
       name: properties.name,
       // CoreSimulator 1051 (Xcode 26) has no deviceName; calling it raises an exception (#101).
       deviceName: properties.responds(to: #selector(getter: SimScreenProperties.deviceName)) ? properties.deviceName : nil,
-      nativePixelSize: pixelSize,
+      nativePixelSize: FBSimulatorRenderCanvas.drawn(pixelSize, screenID: properties.screenID, in: canvases),
       scale: scale,
       propertiesSeed: properties.seed,
       rawScreenType: properties.screenType,
