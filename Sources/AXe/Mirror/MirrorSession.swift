@@ -51,6 +51,9 @@ final class MirrorSession: NSObject, @unchecked Sendable {
         var relaySeed = ""              // decides which of several equally near relays this host uses
         var watchRelays = false         // choose again while running if the relay is lost or the list changes
         var viewers: MirrorViewers?     // only these viewers may connect; nil lets any viewer in (tests)
+        var hello: MirrorHello?         // what this host tells each viewer it is and can do
+        var vpnHostID: String?          // this Mac's Developer VPN identity, for a viewer that gives its own
+        var bridgeState: (@Sendable (String) -> MirrorBridgeState)?   // how the Wireless Bridge is, for the viewer that asks; nil on a host without it
         var demo = false                // a demo host: see `MirrorDemo`
         var demoApp: String?            // the sample app a demo host keeps in front
         var relayOnly = false
@@ -110,6 +113,13 @@ final class MirrorSession: NSObject, @unchecked Sendable {
     /// This viewer is about to shut down, delete or restart a simulator (its UDID, then the
     /// `MirrorSimulatorAction`), and, with `done`, has finished. The host tells its other viewers.
     var onManaging: ((_ udid: String, _ action: String, _ done: Bool) -> Void)?
+    /// This viewer asks that a build be passed on to the host's other viewers. The host does, and
+    /// calls back with what each of them did with it.
+    var onOffer: ((_ build: MirrorBuild, _ told: @escaping ([MirrorOfferAnswer]) -> Void) -> Void)?
+    /// The name this session's viewer was paired under, for the viewers it passes a build on to.
+    var viewerName: String?
+    private var installsBuilds = false          // the viewer has asked for the certificate it installs builds with
+    private var viewerHello: MirrorHello?       // what the viewer connected now said of itself; nil from an app before 1.3
 
     private var surface: IOSurface?
     private var lastSeed: UInt32 = 0
@@ -127,6 +137,18 @@ final class MirrorSession: NSObject, @unchecked Sendable {
     /// Which way the simulator's screen is turned, in degrees as its display reports it: 90 for
     /// landscape left, 270 for landscape right. Frames are turned upright by this much.
     private var rotation = 0
+    /// How a viewer last asked for the simulator to be held, in degrees, until another hand turns
+    /// it. An iPhone's Home Screen, and any app that is upright only, stays as it was drawn when
+    /// the device is turned: the screen's own report never changes, and going by it alone the
+    /// viewer saw nothing happen and every further press asked for the same turn again. The
+    /// picture is the device as it is held, as it is in Simulator and Device Hub. Not for an
+    /// iPhone Duo's outer screen is the same.
+    private var held: Int?
+    /// How far a touch on the picture is turned back as it is sent (`MirrorInput.rotation`).
+    private var touchTurn: Int {
+        guard hasHinge, let lit else { return rotation }
+        return ((rotation - lit.rotation) % 360 + 360) % 360
+    }
     private var rotationWatch: Task<Void, Never>?
     private var rotator: VTPixelRotationSession?
     private var unrotatedPool: CVPixelBufferPool?       // the scaled frame before it is turned
@@ -171,6 +193,8 @@ final class MirrorSession: NSObject, @unchecked Sendable {
 
     // A host that lets the viewer choose; see `greet(_:)` and `choose(_:)`.
     private var greeted = false             // this connection's first viewer info has been dealt with
+    private var saidHello = false           // this connection has been told what the host is
+    private var saidBridgeWanted = false    // this connection's viewer asked for a bridge that is off, and that was said
     private var awaitingChoice = false      // the viewer is at the list: nothing is streamed until it has chosen
     private var choiceNumber = 0            // counts choices and connections; the result of an older choice is dropped
 
@@ -280,7 +304,7 @@ final class MirrorSession: NSObject, @unchecked Sendable {
                 } else {
                     hid = try await FBSimulatorHID.ready(for: simulator)
                 }
-                let owner = MirrorInput(hid: hid, width: width, height: height, hertz: 60, delay: settings.inputDelayMs / 1000, oriented: aimed)
+                let owner = MirrorInput(hid: hid, width: width, height: height, hertz: 60, delay: settings.inputDelayMs / 1000)
                 owner.delayRule = settings.delayRule
                 owner.lead = settings.replayLeadMs / 1000
                 owner.onResult = { [weak self] ok in self?.queue.async { self?.noteHealth { $0.touch(ok: ok) } } }
@@ -289,7 +313,7 @@ final class MirrorSession: NSObject, @unchecked Sendable {
                     guard number == self.inputNumber, self.simulator === simulator else { owner.close(); return }
                     self.inputOpening = false
                     self.inputFailures = 0
-                    owner.rotation = self.rotation
+                    owner.rotation = self.touchTurn
                     self.input = owner
                     self.noteHealth { $0.input(ready: true) }
                 }
@@ -826,6 +850,10 @@ final class MirrorSession: NSObject, @unchecked Sendable {
                 paneWidth = width
                 paneHeight = height
             }
+            if !saidHello {
+                saidHello = true
+                exchangeHello(json["hello"], vpnDeviceID: json["vpnDeviceID"] as? String)
+            }
             if settings.choosesSimulator, !greeted {
                 greeted = true
                 greet(json)
@@ -889,10 +917,32 @@ final class MirrorSession: NSObject, @unchecked Sendable {
             fold(request)
         case MirrorMessage.button where payload.count >= 2 && !settings.demo:   // pressed in the viewer: button, number of presses
             input?.press(button: payload[payload.startIndex], count: payload[payload.startIndex + 1])
+        case MirrorMessage.key where !settings.demo:        // typed on the viewer's own keyboard
+            if let key = MirrorKey(payload) { input?.press(key: key) }
         case MirrorMessage.listBuilds where !settings.demo:
             watchBuilds()
         case MirrorMessage.installIdentityRequest where !settings.demo:
+            installsBuilds = true
             sendInstallIdentity()
+        case MirrorMessage.bridgeAsk where !settings.demo:
+            // Read off this queue: it is a look at the service's files.
+            guard let read = settings.bridgeState else { return }
+            let viewer = link.viewerID
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let state = read(viewer)
+                self?.queue.async {
+                    guard let self else { return }
+                    self.send(MirrorMessage.bridgeState, json: state)
+                    // Said once: the viewer asks again while it waits for the bridge.
+                    if !state.running, !self.saidBridgeWanted {
+                        self.saidBridgeWanted = true
+                        self.onEvent?(["event": "bridgeWanted"])
+                    }
+                }
+            }
+        case MirrorMessage.offerBuild where !settings.demo:
+            guard let request = try? JSONDecoder().decode(MirrorBuildInstall.self, from: payload) else { return }
+            passOn(request.id)
         case MirrorMessage.fetchBuild where !settings.demo:
             guard let request = try? JSONDecoder().decode(MirrorBuildFetch.self, from: payload) else { return }
             sendBuildPiece(request)
@@ -926,6 +976,44 @@ final class MirrorSession: NSObject, @unchecked Sendable {
         timer.setEventHandler { [weak self] in self?.readBuilds(from: catalogue) }
         timer.resume()
         buildsTimer = timer
+    }
+
+    /// The viewer cannot install a build itself, as a Mac cannot, and asks that the host's other
+    /// viewers be offered it. It is told who was: the viewers connected now that install builds.
+    private func passOn(_ id: String) {
+        guard let build = offeredBuilds?.first(where: { $0.id == id }) else {
+            send(MirrorMessage.offerResult, json: MirrorBuildOfferResult(id: id, devices: [], problem: "This Mac no longer has that build."))
+            return
+        }
+        let number = pieceNumber
+        let told: ([MirrorOfferAnswer]) -> Void = { [weak self] answers in
+            self?.queue.async {
+                // The viewer that asked may have gone, and another connection come, meanwhile.
+                guard let self, number == self.pieceNumber else { return }
+                let result = MirrorBuildOfferResult(id: id, answers: answers)
+                let names = result.devices
+                self.send(MirrorMessage.offerResult, json: result)
+                mirrorNote("the viewer passed \(build.name) \(build.versionText) on to \(names.isEmpty ? "no other viewer: \(result.problem ?? "none that installs builds is connected")" : names.joined(separator: ", "))")
+                self.onEvent?(["event": "buildPassedOn", "bundleID": build.bundleID, "name": build.name, "version": build.version, "build": build.build,
+                               "to": names.joined(separator: ", ")])
+            }
+        }
+        if let onOffer { onOffer(build, told) } else { told([]) }
+    }
+
+    /// Another of the host's viewers passed a build on. This viewer is told if it is connected, is
+    /// offered that build, installs builds and its app knows the message; `done` says whether it
+    /// was, or why its app could not be, and nothing for a viewer the build is not for.
+    func offer(_ build: MirrorBuild, from name: String?, done: @escaping (MirrorOfferAnswer?) -> Void) {
+        queue.async {
+            guard !self.settings.demo, self.installsBuilds, self.link.hasViewer, self.offeredBuilds?.contains(where: { $0.id == build.id }) == true else {
+                done(nil)
+                return
+            }
+            let answer = MirrorOfferAnswer.of(self.viewerHello, name: self.viewerName)
+            if case .told = answer { self.send(MirrorMessage.buildOffered, json: MirrorBuildOffer(id: build.id, from: name)) }
+            done(answer)
+        }
     }
 
     /// Sends the viewer the certificate its own build server uses, making it the first time.
@@ -1047,6 +1135,8 @@ final class MirrorSession: NSObject, @unchecked Sendable {
         // A choice the last viewer made and did not see finished is dropped. A simulator it was
         // watching stays attached, for a viewer that has only lost its connection and returns.
         greeted = false
+        saidHello = false
+        saidBridgeWanted = false
         awaitingChoice = false
         buildsTimer?.cancel()
         buildsTimer = nil
@@ -1092,6 +1182,26 @@ final class MirrorSession: NSObject, @unchecked Sendable {
     /// simulator left attached by the last one is let go. An app from before the list existed
     /// cannot show it; it is shown the attached simulator if there is one, and the host says why
     /// it gets no picture if there is none.
+    /// Each side says what it is and can do, once for each connection. The viewer's is kept with
+    /// its pairing, for what is said about it when it is not connected. A viewer from before
+    /// AXe Mirror 1.3 says nothing, and passes over what it is told.
+    private func exchangeHello(_ said: Any?, vpnDeviceID given: String?) {
+        let viewer = link.viewerID
+        // The Developer VPN's identities go the same way, to a viewer that has one and from a Mac
+        // that has the bridge: a device paired before its app had the VPN then needs no pairing again.
+        let vpnDeviceID = given.flatMap { settings.vpnHostID != nil && MirrorVPNIdentity.isValid($0, besides: viewer) ? $0 : nil }
+        if let hello = settings.hello {
+            send(MirrorMessage.hello, json: MirrorGreeting(hello, vpnHostID: vpnDeviceID == nil ? nil : settings.vpnHostID))
+        }
+        var hello: MirrorHello?
+        if let said, JSONSerialization.isValidJSONObject(said), let data = try? JSONSerialization.data(withJSONObject: said) {
+            hello = try? JSONDecoder().decode(MirrorHello.self, from: data)
+        }
+        viewerHello = hello
+        guard hello != nil || vpnDeviceID != nil, let viewers = settings.viewers else { return }
+        DispatchQueue.global(qos: .utility).async { viewers.heard(hello, vpnDeviceID: vpnDeviceID, from: viewer) }
+    }
+
     private func greet(_ info: [String: Any]) {
         guard info["chooser"] as? Bool == true else {
             if simulator == nil {
@@ -1363,14 +1473,11 @@ final class MirrorSession: NSObject, @unchecked Sendable {
                 onEvent?(["event": "screenChanged", "udid": read.udid, "screen": screen.role])
             }
         }
-        if screen.rotation != rotation {
-            rotation = screen.rotation
-            input?.rotation = screen.rotation
-            let names = [0: "portrait", 90: "landscapeLeft", 180: "portraitUpsideDown", 270: "landscapeRight"]
-            mirrorNote("screen turned \(screen.rotation)°")
-            onEvent?(["event": "rotated", "udid": read.udid, "orientation": names[screen.rotation] ?? "\(screen.rotation)"])
-            rebuildNeeded = true
-        }
+        // The screen turned to something a viewer did not ask for, or an iPhone Duo lit its other
+        // screen: another hand turned or folded the device, and the picture goes by the screen.
+        if let previous, previous.displayID != screen.displayID || (previous.rotation != screen.rotation && screen.rotation != held) { held = nil }
+        if turn(to: held ?? screen.rotation, of: read) { rebuildNeeded = true }
+        input?.rotation = touchTurn
         if hasHinge, previous.map({ $0.displayID != screen.displayID || $0.rotation != screen.rotation }) ?? false {
             retargetInput(screen)
         }
@@ -1402,8 +1509,10 @@ final class MirrorSession: NSObject, @unchecked Sendable {
     /// The angle is sent to the degree.
     private func sendScreenIfChanged() {
         guard sessionStarted, let lit else { return }
-        let state = MirrorScreenState(role: lit.role, width: lit.logicalWidth, height: lit.logicalHeight,
-                                      degrees: hasHinge ? hingeDegrees.map { $0.rounded() } : nil)
+        // The size is the picture's: held a quarter turn from how its screen is drawn, it is the other way up.
+        let sideways = (rotation - lit.rotation) % 180 != 0
+        let state = MirrorScreenState(role: lit.role, width: sideways ? lit.logicalHeight : lit.logicalWidth, height: sideways ? lit.logicalWidth : lit.logicalHeight,
+                                      degrees: hasHinge ? hingeDegrees.map { $0.rounded() } : nil, rotation: rotation)
         guard state != sentScreen else { return }
         sentScreen = state
         send(MirrorMessage.screen, json: state)
@@ -1415,22 +1524,31 @@ final class MirrorSession: NSObject, @unchecked Sendable {
     /// through AXe's input broker, as `axe rotate` does.
     private func rotate(to wanted: String) {
         guard let simulator else { return }
+        // A quarter turn is asked for by hand, and is shown at once. A turn to the shape of the
+        // viewer's room is asked for by the viewer itself, and is shown when the screen follows:
+        // an app that will not turn stays upright in the picture.
+        let byHand = wanted == MirrorRotationRequest.left || wanted == MirrorRotationRequest.right
         if hasHinge {
-            guard let lit, let held = MirrorFold.held(turning: wanted, role: lit.role, rotation: lit.rotation) else { return }
+            guard let lit, let target = MirrorFold.target(turning: wanted, role: lit.role, rotation: rotation),
+                  let pose = MirrorFold.held(turning: wanted, role: lit.role, rotation: rotation) else { return }
             do {
-                try duoControl(for: simulator).setOrientation(held)
-                mirrorNote("holding the simulator \(held.rawValue)")
+                try duoControl(for: simulator).setOrientation(pose)
+                mirrorNote("holding the simulator \(pose.rawValue)")
                 burst.start(for: 1.5)
             } catch {
                 mirrorNote("could not turn the simulator: \(CLIErrorMapping.failure(for: error).message)")
+                return
             }
+            if byHand { show(held: target, of: simulator) }
             return
         }
         let iPad = (simulator.device.deviceType?.name ?? "").hasPrefix("iPad")
         var target: Int
         switch wanted {
         case MirrorRotationRequest.left, MirrorRotationRequest.right:
-            let step = wanted == MirrorRotationRequest.left ? 90 : 270
+            // A left turn puts the top of the device on the left, as Simulator's Rotate Left does
+            // and as an iPhone Duo's turns go (`MirrorFold.held`). An iPhone skips upside down.
+            let step = wanted == MirrorRotationRequest.left ? 270 : 90
             target = (rotation + step) % 360
             if target == 180, !iPad { target = (target + step) % 360 }
         case MirrorRotationRequest.landscape:
@@ -1446,6 +1564,28 @@ final class MirrorSession: NSObject, @unchecked Sendable {
         guard let orientation = orientations[target] else { return }
         mirrorNote("turning the simulator to \(orientation.name)")
         input?.turn(to: orientation)
+        if byHand { show(held: target, of: simulator) }
+    }
+
+    /// The picture turns with the device at once, whether or not what is on its screen follows.
+    private func show(held target: Int, of simulator: FBSimulator) {
+        held = target
+        guard turn(to: target, of: simulator), sessionStarted else { return }
+        // Said before the first picture of it, so the viewer knows which way to show it turning.
+        sendScreenIfChanged()
+        rebuild()
+        encode(recheck: 3)
+    }
+
+    /// Takes the picture, and the touches on it, to be turned this way. True when that is a change.
+    private func turn(to degrees: Int, of simulator: FBSimulator) -> Bool {
+        guard degrees != rotation else { return false }
+        rotation = degrees
+        input?.rotation = touchTurn
+        let names = [0: "portrait", 90: "landscapeLeft", 180: "portraitUpsideDown", 270: "landscapeRight"]
+        mirrorNote("picture turned \(degrees)°")
+        onEvent?(["event": "rotated", "udid": simulator.udid, "orientation": names[degrees] ?? "\(degrees)"])
+        return true
     }
 
     /// A Duo that is shut has its outer screen lit, and its inner one cannot be seen. iOS can leave
@@ -1587,6 +1727,7 @@ final class MirrorSession: NSObject, @unchecked Sendable {
         rotator = nil
         unrotatedPool = nil
         rotation = 0
+        held = nil
         onEvent?(["event": "simulatorReleased", "udid": simulator.udid])
     }
 }

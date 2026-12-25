@@ -139,6 +139,16 @@ struct MirrorDuoTests {
         #expect(!MirrorViewerLayout.usesPages(pane: tall, video: CGSize(width: 466, height: 678), sideBySide: false))
         #expect(MirrorViewerLayout.usesPages(pane: tall, video: CGSize(width: 951, height: 669), sideBySide: false))
     }
+
+    @Test("The picture is the largest of the video's shape that fits its room, in the middle")
+    func pictureInItsRoom() {
+        let room = CGSize(width: 400, height: 300)
+        #expect(MirrorViewerLayout.picture(video: CGSize(width: 100, height: 200), in: room) == CGRect(x: 125, y: 0, width: 150, height: 300))
+        #expect(MirrorViewerLayout.picture(video: CGSize(width: 800, height: 200), in: room) == CGRect(x: 0, y: 100, width: 400, height: 100))
+        // Before the first frame says the video's size, the picture has all of its room.
+        #expect(MirrorViewerLayout.picture(video: .zero, in: room) == CGRect(origin: .zero, size: room))
+        #expect(MirrorViewerLayout.picture(video: CGSize(width: 100, height: 200), in: .zero) == .zero)
+    }
 }
 
 /// Whether the simulator on screen is answering, as the host judges it.

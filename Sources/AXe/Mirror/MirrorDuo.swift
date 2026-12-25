@@ -101,6 +101,13 @@ enum MirrorFold {
     /// the picture is not that shape already. Nil when there is nothing to do. A left turn takes 90
     /// degrees off the rotation and a right turn adds 90; the outer screen skips upside down.
     static func held(turning wanted: String, role: String, rotation: Int) -> FBSimulatorDuoOrientation? {
+        guard let target = target(turning: wanted, role: role, rotation: rotation) else { return nil }
+        let degrees = role == "outer" ? target : (target + 270) % 360
+        return FBSimulatorDuoOrientation.allCases.first { $0.degrees == degrees }
+    }
+
+    /// The rotation the picture has after that turn, in degrees; nil when there is nothing to do.
+    static func target(turning wanted: String, role: String, rotation: Int) -> Int? {
         let outer = role == "outer"
         let wide = rotation == 90 || rotation == 270
         var target: Int
@@ -118,8 +125,7 @@ enum MirrorFold {
         default:
             return nil
         }
-        let degrees = outer ? target : (target + 270) % 360
-        return FBSimulatorDuoOrientation.allCases.first { $0.degrees == degrees }
+        return target
     }
 
     /// Carries out a plan. Nothing here waits for a time: the waits are for the inner screen to

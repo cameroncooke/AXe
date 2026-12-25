@@ -9,6 +9,25 @@ struct MirrorViewer: Codable, Equatable, Sendable {
     var name: String
     var paired: Date
     var vpnDeviceID: String?
+    /// What its app said it is and can do, when it paired or last connected. An app from before
+    /// AXe Mirror 1.3 says nothing.
+    var hello: MirrorHello?
+}
+
+extension MirrorHello {
+    /// What this `axe` says of itself. It has the Developer VPN when it has the Wireless Bridge,
+    /// and keeps the records the bridge reads.
+    ///
+    /// With the bridge it finds a device from the record the device sends over its VPN, and with
+    /// the pairing helper beside the bridge it can pair that device with Xcode for the first time.
+    static func host(developerVPN: Bool, firstPairing: Bool = false) -> MirrorHello {
+        var features: [MirrorFeature] = [.buildOffers]
+        if developerVPN {
+            features += [.developerVPN, .deviceDiscovery]
+            if firstPairing { features.append(.pairingRelay) }
+        }
+        return MirrorHello(product: .axe, version: VERSION, features: features)
+    }
 }
 
 /// The list of paired viewers, kept in a file beside the host key and readable by the user alone.
@@ -79,14 +98,28 @@ struct MirrorViewers: Sendable {
     /// can be told from the others in `axe remote devices` and in the host's events, and removed
     /// by its name.
     @discardableResult
-    func add(id: String, name: String, now: Date = Date(), vpnDeviceID: String? = nil) throws -> MirrorViewer {
-        var viewer = MirrorViewer(id: id, name: Self.clean(name), paired: now, vpnDeviceID: vpnDeviceID)
+    func add(id: String, name: String, now: Date = Date(), vpnDeviceID: String? = nil, hello: MirrorHello? = nil) throws -> MirrorViewer {
+        var viewer = MirrorViewer(id: id, name: Self.clean(name), paired: now, vpnDeviceID: vpnDeviceID, hello: hello)
         try change { viewers in
             viewers.removeAll { $0.id == id }
             viewer.name = Self.unique(viewer.name, among: viewers.map(\.name))
             viewers.append(viewer)
         }
         return viewer
+    }
+
+    /// A paired viewer connected and said what it is, and perhaps gave its Developer VPN's
+    /// identity. Its app may have been updated since it paired, so what it says now replaces what
+    /// it said then: that is how a device paired before its app had the Developer VPN comes to
+    /// have it without pairing again. Nothing is written when nothing changed.
+    func heard(_ hello: MirrorHello?, vpnDeviceID: String? = nil, from id: String) {
+        guard let known = (try? all())?.first(where: { $0.id == id }) else { return }
+        guard (hello != nil && known.hello != hello) || (vpnDeviceID != nil && known.vpnDeviceID != vpnDeviceID) else { return }
+        try? change { viewers in
+            guard let index = viewers.firstIndex(where: { $0.id == id }) else { return }
+            if let hello { viewers[index].hello = hello }
+            if let vpnDeviceID { viewers[index].vpnDeviceID = vpnDeviceID }
+        }
     }
 
     /// `name`, or `name` with the lowest number from 2 that no name in `taken` has.

@@ -22,6 +22,37 @@ struct MirrorPairingTests {
 
     private let now = Date(timeIntervalSince1970: 1_000)
 
+    @Test("A Mac on an older AXe, which knows nothing of the Developer VPN, still pairs")
+    func olderMac() throws {
+        // What AXe 2.3.0 and earlier read and wrote on the pairing connection.
+        struct OldRequest: Codable, Equatable {
+            var v = 1
+            var requestId: String
+            var code: String
+            var name: String
+        }
+        struct OldReply: Codable {
+            var v = 1
+            var requestId: String
+            var hostId: String
+            var name: String
+            var homeRelay: String
+            var relays: [String]
+            var mode = "paired"
+        }
+        // It reads a request that carries a VPN identity, as the fields it knows.
+        let sent = try JSONEncoder().encode(MirrorPairRequest(requestId: "r", code: code, name: "Phone", vpnDeviceID: phone))
+        #expect(try JSONDecoder().decode(OldRequest.self, from: sent) == OldRequest(requestId: "r", code: code, name: "Phone"))
+        // A viewer with no VPN sends only what the older app sent.
+        let plain = try JSONSerialization.jsonObject(with: JSONEncoder().encode(request(code))) as? [String: Any]
+        #expect(plain.map { Set($0.keys) } == ["v", "requestId", "code", "name"])
+        // Its answer has no VPN identity, and is read as a pairing without one.
+        let answered = try JSONEncoder().encode(OldReply(requestId: "r", hostId: "host", name: "Mac", homeRelay: "", relays: []))
+        let reply = try JSONDecoder().decode(MirrorPairReply.self, from: answered)
+        #expect(reply.vpnHostID == nil)
+        #expect(reply.hostId == "host" && reply.mode == "paired")
+    }
+
     @Test("A new code has ten symbols from the alphabet, and two codes differ")
     func randomCode() {
         let codes = Set((0..<200).map { _ in MirrorPairingCode.random() })

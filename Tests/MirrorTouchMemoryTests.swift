@@ -165,3 +165,24 @@ struct MirrorRotationTouchTests {
     }
 }
 #endif
+
+@Suite("Mirror: keys from a viewer's keyboard")
+struct MirrorKeyTests {
+    @Test("A key survives the trip, down and up")
+    func roundTrip() throws {
+        let down = try #require(MirrorKey(usage: 4, isDown: true))
+        #expect(MirrorKey(down.payload) == down)
+        let up = try #require(MirrorKey(usage: 231, isDown: false))
+        #expect(MirrorKey(up.payload) == up)
+        #expect(down.payload.count == 5)
+    }
+
+    @Test("Only keys a keyboard has are passed on")
+    func refusesOthers() {
+        #expect(MirrorKey(usage: 3, isDown: true) == nil)
+        #expect(MirrorKey(usage: 232, isDown: true) == nil)
+        #expect(MirrorKey(Data([1, 4, 0, 0])) == nil, "Too short")
+        #expect(MirrorKey(Data([3, 4, 0, 0, 0])) == nil, "Neither down nor up")
+        #expect(MirrorKey(Data([1, 0xFF, 0xFF, 0xFF, 0xFF])) == nil)
+    }
+}

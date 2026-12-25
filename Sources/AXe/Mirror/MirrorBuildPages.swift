@@ -88,7 +88,15 @@ struct MirrorBuildPages: Sendable {
     // MARK: Addresses
 
     /// The path of a build's page. A bundle ID and a build ID hold nothing that needs escaping.
-    static func path(of build: MirrorPublishedBuild) -> String { "/apps/\(build.bundleID)/\(build.buildID)/" }
+    static func path(of build: MirrorPublishedBuild) -> String { path(bundleID: build.bundleID, buildID: build.buildID) }
+    static func path(bundleID: String, buildID: String) -> String { "/apps/\(bundleID)/\(buildID)/" }
+
+    /// Where a device can open this store's build pages, while a host serves them at an HTTPS
+    /// address: iOS installs from nothing else. Nil otherwise. A build's page is this and its `path`.
+    static func deviceOrigin(in store: MirrorBuildStore) -> String? {
+        guard let origin = record(in: store)?.origin, origin.lowercased().hasPrefix("https://") else { return nil }
+        return origin
+    }
 
     /// An origin as it is kept: `scheme://host[:port][/prefix]`, with no slash at its end. Nil for
     /// text that is not the address of a web page.

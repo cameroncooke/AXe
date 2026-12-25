@@ -372,7 +372,7 @@ struct MirrorBuildsTests {
     func knownDevices() throws {
         let listing = Data(#"""
         {"result":{"devices":[
-          {"hardwareProperties":{"reality":"physical","udid":"00008160-AAAA"},"deviceProperties":{"name":"Sam's iPhone"}},
+          {"hardwareProperties":{"reality":"physical","udid":"00008160-AAAA","productType":"iPhone19,4"},"deviceProperties":{"name":"Sam's iPhone"}},
           {"hardwareProperties":{"reality":"simulated","udid":"1111-2222"},"deviceProperties":{"name":"iPhone 17"}},
           {"hardwareProperties":{"udid":"00008103-bbbb"},"deviceProperties":{"name":"An iPad"}},
           {"hardwareProperties":{"reality":"physical"},"deviceProperties":{"name":"No identifier"}}
@@ -380,6 +380,7 @@ struct MirrorBuildsTests {
         """#.utf8)
         let known = MirrorKnownDevices.parse(listing)
         #expect(known.map(\.name) == ["An iPad", "Sam's iPhone"])
+        #expect(known.map(\.model) == [nil, "iPhone19,4"])
         let coverage = MirrorKnownDevices.coverage(of: ["00008103-BBBB", "0000-OTHER"], among: known)
         #expect(coverage.covered == ["An iPad"] && coverage.notCovered == ["Sam's iPhone"])
         #expect(MirrorKnownDevices.parse(Data("nonsense".utf8)).isEmpty)

@@ -10,18 +10,23 @@ import Foundation
 /// the names that point at the device itself, and no address. iOS refuses anything else signed by
 /// it. The viewer reads the constraints here before it offers the certificate to be trusted, and
 /// offers none that is not limited to those names, so the limit does not rest on the Mac's word.
-enum MirrorCertificateLimits {
-    struct Limits: Equatable, Sendable {
+public enum MirrorCertificateLimits {
+    public struct Limits: Equatable, Sendable {
         /// The DNS names the authority may sign for. A name covers the names under it.
-        var names: [String]
+        public var names: [String]
         /// Whether it may sign for no IP address at all.
-        var refusesAddresses: Bool
+        public var refusesAddresses: Bool
+
+        public init(names: [String], refusesAddresses: Bool) {
+            self.names = names
+            self.refusesAddresses = refusesAddresses
+        }
     }
 
     /// The limits in an authority's certificate (DER). Nil when it has none, when they are not
     /// marked critical, when they allow anything that is not a DNS name, or when the certificate
     /// cannot be read.
-    static func limits(ofAuthority certificate: Data) -> Limits? {
+    public static func limits(ofAuthority certificate: Data) -> Limits? {
         // Certificate ::= SEQUENCE { tbsCertificate SEQUENCE { ..., extensions [3] }, ... }
         guard let whole = children(of: [UInt8](certificate)), whole.count == 1, whole[0].tag == 0x30,
               let parts = children(of: whole[0].body), let signed = parts.first, signed.tag == 0x30,
@@ -53,7 +58,7 @@ enum MirrorCertificateLimits {
 
     /// Whether the authority can vouch for these names and for nothing else that iOS connects to:
     /// no other name, and no address.
-    static func isLimited(_ certificate: Data, to names: [String]) -> Bool {
+    public static func isLimited(_ certificate: Data, to names: [String]) -> Bool {
         guard let limits = limits(ofAuthority: certificate) else { return false }
         return limits.refusesAddresses && Set(limits.names).isSubset(of: Set(names.map { $0.lowercased() }))
     }

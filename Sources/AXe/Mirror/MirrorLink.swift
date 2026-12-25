@@ -148,6 +148,9 @@ final class MirrorLink: @unchecked Sendable {
     /// Bytes of control messages handed over but not yet accepted by the QUIC stream.
     var controlBacklog: Int { lock.lock(); defer { lock.unlock() }; return controlQueued }
 
+    /// The ID of the viewer whose connection this is, or was last.
+    var viewerID: String { lock.lock(); defer { lock.unlock() }; return connectedViewer }
+
     /// Video messages handed over but not yet accepted by the QUIC stream.
     var videoBacklog: Int { lock.lock(); defer { lock.unlock() }; return backlog }
 

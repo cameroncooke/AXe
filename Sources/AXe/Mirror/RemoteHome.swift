@@ -3,7 +3,7 @@ import Foundation
 /// Where `axe remote` keeps what it owns: the host key, the paired devices, the builds on offer,
 /// the bridge's device records and the state of the background services.
 ///
-/// `AXE_REMOTE_HOME` names another folder. A test, or a second copy of AXe Remote, then has its own
+/// `AXE_REMOTE_HOME` names another folder. A test, or a second copy of the AXe app, then has its own
 /// key, its own paired devices and its own services, and never touches the user's.
 enum RemoteHome {
     static var override: URL? {

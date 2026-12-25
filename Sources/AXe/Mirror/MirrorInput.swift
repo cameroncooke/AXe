@@ -34,13 +34,12 @@ enum MirrorTouchLimits {
 /// the network: what those share is read and written under `lock`, and the rest belongs to the
 /// command task. The compiler cannot check that, so it is declared, not proved.
 final class MirrorInput: @unchecked Sendable {
-    private enum Command { case discrete(MirrorTouch), tick, lift, retarget(FBSimulatorHID, width: Double, height: Double) }
+    private enum Command { case discrete(MirrorTouch), key(MirrorKey), tick, lift, retarget(FBSimulatorHID, width: Double, height: Double) }
+    /// The keyboard keys a viewer has down, by usage. Only the command task touches it.
+    private var keysDown: Set<UInt32> = []
     // Changed only by `retarget`, on the command task; read under `lock` elsewhere.
     private var hid: FBSimulatorHID
     private var width: Double, height: Double       // the simulator's screen in points
-    /// True when the connection takes upright points of the screen as it is turned now, as one
-    /// aimed at an iPhone Duo screen does; false when it takes the unturned panel's points.
-    private let oriented: Bool
     private let interval: TimeInterval
     private let lock = NSLock()
     private var commands: AsyncStream<Command>.Continuation?
@@ -79,11 +78,10 @@ final class MirrorInput: @unchecked Sendable {
     private var startShift: TimeInterval = 0     // how much later than that delay this gesture started
     private var stall: TimeInterval = 0          // time this gesture's clock has waited for late samples
 
-    init(hid: FBSimulatorHID, width: Double, height: Double, hertz: Double, delay: TimeInterval = 0, oriented: Bool = false) {
+    init(hid: FBSimulatorHID, width: Double, height: Double, hertz: Double, delay: TimeInterval = 0) {
         self.hid = hid
         self.width = width
         self.height = height
-        self.oriented = oriented
         self.delay = delay
         interval = 1 / hertz
         let (stream, input) = AsyncStream<Command>.makeStream()
@@ -117,9 +115,11 @@ final class MirrorInput: @unchecked Sendable {
         }
     }
 
-    /// Which way the simulator's screen is turned, in degrees (see `MirrorSession`). Touches arrive
-    /// as shares of the upright picture and the simulator takes them on its unturned panel, so each
-    /// is turned back by this much as it is sent.
+    /// How far each touch is turned back as it is sent, in degrees (see `MirrorSession`). Touches
+    /// arrive as shares of the picture. A simulator with one screen takes them on its unturned
+    /// panel, so this is how far the picture is turned. A connection aimed at an iPhone Duo screen
+    /// takes them on that screen as it is turned now, so this is how far the picture is turned
+    /// beyond that: nothing, unless the device is held a way its screen has not followed.
     var rotation: Int {
         get { lock.lock(); defer { lock.unlock() }; return turned }
         set { lock.lock(); turned = newValue; lock.unlock() }
@@ -259,8 +259,21 @@ final class MirrorInput: @unchecked Sendable {
             }
             active = false
             swapConnection(to: connection, width: newWidth, height: newHeight).disconnect()
+        case .key(let key):
+            // A key already down is not pressed again, and one that is not down has nothing to
+            // release: a viewer that repeats itself cannot leave the simulator's keyboard confused.
+            guard key.isDown ? keysDown.insert(key.usage).inserted : keysDown.remove(key.usage) != nil else { return }
+            do {
+                try await FBSimulatorHIDEvent.keyboard(direction: key.isDown ? .down : .up, keyCode: key.usage).sendAsync(on: currentHID)
+            } catch {
+                if key.isDown { keysDown.remove(key.usage) }
+                noteKeyFailure(error)
+            }
         case .lift:
             active = false
+            // A key the last viewer left down is released, as a finger is: its release will never come.
+            for usage in keysDown { try? await FBSimulatorHIDEvent.keyboard(direction: .up, keyCode: usage).sendAsync(on: currentHID) }
+            keysDown.removeAll()
             guard let held else { return }
             while mirrorNow() < lastMove + interval {}
             let points = held.contacts >= 2 ? [CGPoint(x: held.x1, y: held.y1), CGPoint(x: held.x2, y: held.y2)] : [CGPoint(x: held.x1, y: held.y1)]
@@ -462,7 +475,7 @@ final class MirrorInput: @unchecked Sendable {
     }
 
     private func inject(_ message: MirrorTouch, direction: FBSimulatorHIDDirection) async {
-        let turn = oriented ? 0 : rotation
+        let turn = rotation
         let (hid, width, height) = connectionNow
         let one = Self.panelShare(x: message.x1, y: message.y1, rotation: turn), two = Self.panelShare(x: message.x2, y: message.y2, rotation: turn)
         let first = CGPoint(x: one.x * width, y: one.y * height)
@@ -477,6 +490,20 @@ final class MirrorInput: @unchecked Sendable {
         onResult?(delivered)
         held = direction == .down ? message : nil
     }
+
+    /// A key of the viewer's keyboard went down or came up. Keys take their turn with touches, so a
+    /// click and the typing after it reach the simulator in the order they were made.
+    func press(key: MirrorKey) {
+        commands?.yield(.key(key))
+    }
+
+    /// Said once a session, not once a key: a simulator that refuses keys refuses all of them.
+    private func noteKeyFailure(_ error: Error) {
+        guard !keyFailureNoted else { return }
+        keyFailureNoted = true
+        mirrorNote("could not send a key to the simulator: \(error)")
+    }
+    private var keyFailureNoted = false
 
     /// Presses a hardware button `count` times. `button` is FBSimulatorHIDButton's raw value:
     /// 2 Home, 3 Lock, 4 Side, 5 Siri. Two quick Home presses open the app switcher.

@@ -10,18 +10,24 @@ import Foundation
 /// asks its user to update. `demo` is the ID of the demo host behind the app's "Try the demo"
 /// button, and `demo-relay` the relay it listens on; with no `demo` the button is hidden. Words
 /// this version does not know are skipped.
-struct MirrorConfig: Equatable, Sendable {
-    var minimumBuild = 0
-    var demoHost: String?
-    var demoRelay: String?
+public struct MirrorConfig: Equatable, Sendable {
+    public var minimumBuild = 0
+    public var demoHost: String?
+    public var demoRelay: String?
 
-    static let recordName = "_mirror.axe-cli.com"
+    public init(minimumBuild: Int = 0, demoHost: String? = nil, demoRelay: String? = nil) {
+        self.minimumBuild = minimumBuild
+        self.demoHost = demoHost
+        self.demoRelay = demoRelay
+    }
+
+    public static let recordName = "_mirror.axe-cli.com"
 
     /// Used when the record cannot be read: no demo, nothing forbidden.
-    static let builtIn = MirrorConfig()
+    public static let builtIn = MirrorConfig()
 
     /// Reads one published record. Nil when it is not a version 1 record.
-    static func parse(_ record: String) -> MirrorConfig? {
+    public static func parse(_ record: String) -> MirrorConfig? {
         let words = record.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
         guard words.first == "v=1" else { return nil }
         var config = MirrorConfig()
@@ -44,20 +50,20 @@ struct MirrorConfig: Equatable, Sendable {
     }
 
     /// The published settings, or nil when the record cannot be read.
-    static func published() -> MirrorConfig? {
+    public static func published() -> MirrorConfig? {
         MirrorRelays.lookup(recordName).compactMap(parse).first
     }
 
     /// The published settings, or the built-in ones when the record cannot be read.
-    static func load() -> MirrorConfig { published() ?? builtIn }
+    public static func load() -> MirrorConfig { published() ?? builtIn }
 
     /// Whether to read the settings now. Once they have been read they are kept for the run. If
     /// the record could not be read, it is tried again, but no more than once in `retryAfter`: it
     /// used to be read again on every call for as long as the settings equalled the built-in
     /// ones, which they also do when that is what is published, so every pairing and every return
     /// to the list of Macs paid for a DNS lookup and a round of relay timings.
-    static func shouldRead(loaded: Bool, wasRead: Bool, sinceLastTry: TimeInterval) -> Bool {
+    public static func shouldRead(loaded: Bool, wasRead: Bool, sinceLastTry: TimeInterval) -> Bool {
         !loaded || (!wasRead && sinceLastTry >= retryAfter)
     }
-    static let retryAfter: TimeInterval = 60
+    public static let retryAfter: TimeInterval = 60
 }

@@ -11,7 +11,7 @@ func performGlobalSetup(logger: AxeLogger) async throws {
     do {
         let xcodePath = try FBXcodeDirectory.resolveDeveloperDirectory()
         if xcodePath.isEmpty {
-            let errorMessage = "AXe could not find an active Xcode installation. Select Xcode with `xcode-select` or set `DEVELOPER_DIR`, then try again."
+            let errorMessage = XcodeSelection.message
             logger.error().log(errorMessage)
             throw CLIError(errorDescription: errorMessage, code: .xcodeUnavailable)
         }
@@ -19,7 +19,7 @@ func performGlobalSetup(logger: AxeLogger) async throws {
     } catch let error as CLIError {
         throw error
     } catch {
-        let errorMessage = "AXe could not resolve the active Xcode installation: \(error.localizedDescription)"
+        let errorMessage = XcodeSelection.isValid ? "AXe could not resolve the active Xcode installation: \(error.localizedDescription)" : XcodeSelection.message
         logger.error().log(errorMessage)
         throw CLIError(errorDescription: errorMessage, code: .xcodeUnavailable)
     }

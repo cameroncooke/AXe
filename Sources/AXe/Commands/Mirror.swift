@@ -81,7 +81,7 @@ enum MirrorHelp {
     ]
 
     static let usage = """
-    axe remote [--relay-url <relay-url>] [--no-builds] [--web-url <web-url>]
+    axe remote [--relay-url <relay-url>] [--no-builds] [--no-nearby] [--web-url <web-url>]
     axe remote mirror --udid <udid> [--relay-url <relay-url>] [--demo --demo-app <demo-app>]
     axe remote pair [--name <name>] [--json] [--relay-url <relay-url>]
     axe remote devices [--json]
@@ -106,7 +106,7 @@ enum MirrorHelp {
 
         The host prints one JSON line per event, starting with the host ID. Logs go to standard error. Stop it with Ctrl+C, SIGTERM or SIGHUP.
 
-        axe remote service start server runs the same host in the background, and axe remote service start bridge keeps Xcode connected to a paired iPhone after it leaves this Mac's network (experimental: it needs an AXe Mirror with Developer VPN, and the iPhone trusted by Xcode). axe remote status shows both. The AXe Remote app for the Mac's menu bar uses the same commands.
+        axe remote service start server runs the same host in the background, and axe remote service start bridge keeps Xcode connected to a paired iPhone or iPad on any network, through the Developer VPN in AXe Mirror 1.3 or later (beta). The device need never have been on this Mac's network, and one Xcode has not met is paired from its own Settings, so a Mac in a data centre with nobody at it can build, run and debug on it. Both are started again if they stop by themselves. axe remote status shows both, and the code of a pairing under way. The AXe app for the Mac's menu bar uses the same commands.
 
         Each command has its own help, for example axe remote pair --help. The commands were under axe mirror before AXe 2.2, and still run from there.
         """
@@ -207,6 +207,10 @@ struct MirrorHostOptions: ParsableArguments {
     @Flag(name: .customLong("no-builds"), help: "Offer paired devices no builds to install.")
     var noBuilds = false
 
+    @Flag(name: .customLong("no-nearby"),
+          help: "Do not tell devices on this network that this Mac can be paired with. Pairing by code works as before.")
+    var noNearby = false
+
     @Flag(name: .customLong("web"), help: "Also serve each build as a web page on this Mac, to install from a browser.")
     var web = false
 
@@ -299,6 +303,26 @@ struct MirrorHostOptions: ParsableArguments {
             pagesServer?.stop()
             if let pagesStore { MirrorBuildPages.clearRecord(in: pagesStore) }
         }
+        // A device looking for a Mac to pair with on this network is told this one is here, by name
+        // and nothing else: pairing still takes the code from `axe remote pair` (see `MirrorNearby`).
+        // The AXe app, when it is open, says so too, and shows the code itself when asked.
+        var advert: MirrorNearbyAdvert?
+        if personal, !noNearby, !relayOnly, simulator == nil {
+            // A code is shown only where somebody can see one: by the AXe app, which watches the status
+            // of the server it runs. Anywhere else the device is told to ask for `axe remote pair`.
+            // AXE_REMOTE_NEARBY_NAME is for tests, where two hosts on one Mac need two names.
+            let announced = ProcessInfo.processInfo.environment["AXE_REMOTE_NEARBY_NAME"].flatMap { $0.isEmpty ? nil : $0 }
+            let nearby = MirrorNearbyAdvert(name: announced ?? Host.current().localizedName ?? "Mac") { device in
+                MirrorHost.emit(["event": "pairRequest", "name": device])
+                let shown = RemoteServices.isManagedServer && RemoteServices.isWatched()
+                if !shown { mirrorNote("\(device) is asking to pair with this Mac. Run axe remote pair for a code to type there.") }
+                return shown
+            }
+            nearby.onFailure = { mirrorNote("nearby: this Mac could not be announced on the local network (\($0)). Pairing by code is unaffected.") }
+            nearby.start()
+            advert = nearby
+        }
+        defer { advert?.stop() }
         settings.watchRelays = relayURL == nil
         let relays = await MirrorRelays.choose(explicit: relayURL, seed: settings.relaySeed, record: relayList)
         settings.relayURLs = relays.relays
@@ -316,6 +340,22 @@ struct MirrorHostOptions: ParsableArguments {
             mirrorNote("Warning: " + MirrorLocalNetwork.advice)
         }
         settings.viewers = allowUnpaired || demo ? nil : MirrorViewers(url: viewersFile.map { URL(fileURLWithPath: $0) } ?? MirrorViewers.defaultURL)
+        // As pairing says it: the bridge reads this Mac's own records, so a host with others has none.
+        settings.hello = .host(developerVPN: keyFile == nil && viewersFile == nil && RemoteBridge.available,
+                               firstPairing: RemoteBridge.canPair)
+        settings.vpnHostID = settings.hello?.has(.developerVPN) == true ? RemoteBridge.publicID() : nil
+        if settings.vpnHostID != nil {
+            settings.bridgeState = { viewer in
+                guard let bridge = try? RemoteServices.entry(.bridge) else { return MirrorBridgeState(running: false) }
+                // The bridge serves the device it was started for. Another one is told so, and
+                // not how far that device has got.
+                if bridge.isRunning, let serving = bridge.forDevice, serving.id != viewer {
+                    return MirrorBridgeState(running: true, other: serving.name)
+                }
+                return MirrorBridgeState(running: bridge.isRunning, state: bridge.state, step: bridge.step,
+                                         pairingCode: bridge.xcodePairing?.code, xcode: bridge.xcodeState)
+            }
+        }
         settings.delayRule = delayRule
         settings.choosesSimulator = simulator == nil
         try await MirrorHost.run(simulator: simulator, secret: secret, settings: settings)
@@ -432,7 +472,8 @@ struct MirrorPairCommand: AsyncParsableCommand {
         let vpnHostID = keyFile == nil && viewersFile == nil ? RemoteBridge.publicID() : nil
         let viewer = try await MirrorPairHost.run(hostSecret: secret, relays: relays, viewers: viewers,
                                                   hostName: name ?? Host.current().localizedName ?? "Mac",
-                                                  lifetime: lifetime, vpnHostID: vpnHostID) { shown in
+                                                  lifetime: lifetime, vpnHostID: vpnHostID,
+                                                  hello: .host(developerVPN: vpnHostID != nil, firstPairing: RemoteBridge.canPair)) { shown in
             if json {
                 MirrorHost.emit(["event": "code", "code": MirrorPairingCode.display(shown.code), "link": shown.link,
                                  "expires": dates.string(from: shown.expires), "relay": shown.relay])
@@ -448,6 +489,7 @@ struct MirrorPairCommand: AsyncParsableCommand {
         if json {
             var result = ["event": "paired", "viewer": viewer.id, "name": viewer.name]
             result["vpnDeviceID"] = viewer.vpnDeviceID
+            result["app"] = viewer.hello?.title
             MirrorHost.emit(result)
         } else {
             print("Paired with \(viewer.name).")
@@ -520,8 +562,12 @@ struct RemoteDevicesCommand: AsyncParsableCommand {
         if json {
             // "viewers" is the name this list had in AXe 2.1, and scripts read it.
             let list = viewers.map { viewer in
-                var item = ["id": viewer.id, "name": viewer.name, "paired": dates.string(from: viewer.paired)]
+                var item: [String: Any] = ["id": viewer.id, "name": viewer.name, "paired": dates.string(from: viewer.paired)]
                 item["vpnDeviceID"] = viewer.vpnDeviceID
+                // What its app said it is, when it paired or last connected. An app from before 1.3 said nothing.
+                if let hello = viewer.hello {
+                    item["app"] = ["product": hello.product, "version": hello.version, "features": hello.features]
+                }
                 return item
             }
             let data = try JSONSerialization.data(withJSONObject: ["viewers": list], options: [.sortedKeys, .withoutEscapingSlashes])

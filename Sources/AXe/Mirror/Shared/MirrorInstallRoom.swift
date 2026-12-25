@@ -8,33 +8,33 @@ import Foundation
 /// unpacked. iOS removes its own copy when it is done, and this app keeps its copy until the next
 /// install (`MirrorViewerRules.tidyBuilds`). So an install needs more room than it ends up taking,
 /// and iOS says nothing useful when there is not enough: the install just fails.
-struct MirrorInstallRoom: Equatable, Sendable {
+public struct MirrorInstallRoom: Equatable, Sendable {
     /// The build's file, in bytes: what is fetched from the Mac.
-    var package: Int
+    public var package: Int
     /// The app once installed, in bytes, when the Mac says (`MirrorBuild.installedSize`).
-    var installed: Int?
+    public var installed: Int?
     /// How much of the file this device already holds: all of it after an install before, part of
     /// it after a fetch that stopped.
-    var held: Int = 0
+    public var held: Int = 0
     /// The room the device has, in bytes. Nil when it does not say, and then nothing is judged by it.
-    var free: Int?
+    public var free: Int?
 
     /// A fetch of more than this is asked about first: 250 MB as iOS counts a file's size.
-    static let largeDownload = 250_000_000
+    public static let largeDownload = 250_000_000
     /// With less than this left once the app is installed, that is asked about first.
-    static let tight = 1_000_000_000
+    public static let tight = 1_000_000_000
 
     /// What is still to come from the Mac.
-    var toFetch: Int { max(0, package - max(0, held)) }
+    public var toFetch: Int { max(0, package - max(0, held)) }
     /// The app on the device. Without the Mac's figure, the package's own size: packed, an app is
     /// never larger than unpacked, so this is the least it can be.
-    var unpacked: Int { max(installed ?? package, 0) }
+    public var unpacked: Int { max(installed ?? package, 0) }
     /// The room the install needs while it runs.
-    var needed: Int { toFetch + package + unpacked }
+    public var needed: Int { toFetch + package + unpacked }
     /// The room left when it is done, with this app's copy still kept.
-    var leftAfter: Int? { free.map { $0 - toFetch - unpacked } }
+    public var leftAfter: Int? { free.map { $0 - toFetch - unpacked } }
 
-    enum Verdict: Equatable {
+    public enum Verdict: Equatable {
         /// Nothing to say: fetch it.
         case install
         /// Fetch it if the person agrees.
@@ -44,7 +44,7 @@ struct MirrorInstallRoom: Equatable, Sendable {
     }
 
     /// Whether to go ahead, for a build called `name` ("Example 1.2 (7)").
-    func verdict(for name: String) -> Verdict {
+    public func verdict(for name: String) -> Verdict {
         if let free, free < needed {
             return .refuse(title: "Not enough storage",
                            message: "Installing \(name) needs about \(Self.size(needed)) free, and this device has \(Self.size(max(0, free))). Free some space, then try again.")
@@ -62,7 +62,14 @@ struct MirrorInstallRoom: Equatable, Sendable {
     }
 
     /// A number of bytes as iOS writes a file's size: "312 MB".
-    static func size(_ bytes: Int) -> String {
+    public static func size(_ bytes: Int) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    public init(package: Int, installed: Int? = nil, held: Int = 0, free: Int? = nil) {
+        self.package = package
+        self.installed = installed
+        self.held = held
+        self.free = free
     }
 }

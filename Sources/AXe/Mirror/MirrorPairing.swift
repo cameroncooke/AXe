@@ -10,7 +10,7 @@ enum MirrorPairHost {
     /// Returns the viewer that paired. Throws when nobody does before the code expires.
     static func run(hostSecret: Data, relays: MirrorRelays.Choice, viewers: MirrorViewers, hostName: String,
                     lifetime: TimeInterval = MirrorPairingCode.lifetime, vpnHostID: String? = nil,
-                    shown: (Shown) -> Void) async throws -> MirrorViewer {
+                    hello: MirrorHello? = nil, shown: (Shown) -> Void) async throws -> MirrorViewer {
         let hostId = try SecretKey.fromBytes(bytes: hostSecret).public().description
         let code = MirrorPairingCode.random()
         let endpoint = try await Endpoint.bind(options: EndpointOptions(
@@ -27,7 +27,7 @@ enum MirrorPairHost {
         let reply = { @Sendable (request: MirrorPairRequest) in
             MirrorPairReply(requestId: request.requestId, hostId: hostId, name: MirrorViewers.clean(hostName),
                             homeRelay: relays.relays.isEmpty ? "" : relay, relays: relays.relays,
-                            vpnHostID: request.vpnDeviceID == nil ? nil : vpnHostID)
+                            vpnHostID: request.vpnDeviceID == nil ? nil : vpnHostID, hello: hello)
         }
         let paired = await MirrorTimeout.finishes(within: lifetime) { () -> MirrorViewer? in
             while let incoming = await endpoint.acceptNext() {
@@ -69,7 +69,7 @@ enum MirrorPairHost {
         func decide(_ request: MirrorPairRequest, from viewer: String, viewers: MirrorViewers,
                     reply: @Sendable (MirrorPairRequest) -> MirrorPairReply) -> Result<(MirrorPairReply, MirrorViewer), MirrorInvitation.Refusal> {
             if let vpn = request.vpnDeviceID {
-                guard vpn != viewer, (try? EndpointId.fromString(s: vpn).description) == vpn else { return .failure(.malformed) }
+                guard MirrorVPNIdentity.isValid(vpn, besides: viewer) else { return .failure(.malformed) }
             }
             switch invitation.accept(request, from: viewer, answer: reply) {
             case .failure(let refusal): return .failure(refusal)
@@ -79,7 +79,7 @@ enum MirrorPairHost {
                     guard stored.vpnDeviceID == vpnID else { return .failure(.malformed) }
                     return .success((made, stored))
                 }
-                guard let saved = try? viewers.add(id: viewer, name: request.name, vpnDeviceID: vpnID) else { return .failure(.malformed) }
+                guard let saved = try? viewers.add(id: viewer, name: request.name, vpnDeviceID: vpnID, hello: request.hello) else { return .failure(.malformed) }
                 stored = saved
                 return .success((made, saved))
             }

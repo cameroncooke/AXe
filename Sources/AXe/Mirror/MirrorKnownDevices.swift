@@ -11,6 +11,8 @@ enum MirrorKnownDevices {
     struct Device: Equatable, Sendable {
         var name: String
         var udid: String
+        /// The model as Apple names it, "iPhone19,4".
+        var model: String?
     }
 
     static func list() -> [Device] {
@@ -39,7 +41,7 @@ enum MirrorKnownDevices {
             let hardware = device["hardwareProperties"] as? [String: Any] ?? [:]
             guard hardware["reality"] as? String != "simulated", let udid = hardware["udid"] as? String, !udid.isEmpty,
                   let name = (device["deviceProperties"] as? [String: Any])?["name"] as? String, !name.isEmpty else { return nil }
-            return Device(name: name, udid: udid)
+            return Device(name: name, udid: udid, model: hardware["productType"] as? String)
         }
         .sorted { $0.name < $1.name }
     }

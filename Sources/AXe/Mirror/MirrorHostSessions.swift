@@ -4,6 +4,14 @@ import FBSimulatorControl
 import Foundation
 import IrohLib
 
+/// What the viewers a build was passed on to did with it, gathered from their sessions' own queues.
+private final class MirrorPassedOn: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [MirrorOfferAnswer] = []
+    func add(_ answer: MirrorOfferAnswer) { lock.withLock { answers.append(answer) } }
+    var all: [MirrorOfferAnswer] { lock.withLock { answers } }
+}
+
 /// The mirror host: one endpoint for every paired viewer, and a session for each of them.
 ///
 /// A viewer's session is made the first time it connects and kept while the host runs, so each
@@ -153,6 +161,21 @@ final class MirrorHostSessions: @unchecked Sendable {
             self?.onEvent?(event)
         }
         session.onFatal = { [weak self] in self?.onFatal?($0) }
+        session.viewerName = name
+        // A viewer that cannot install a build passes it on: the others that can are offered it.
+        session.onOffer = { [weak self, weak session] build, told in
+            let others = (self?.all() ?? []).filter { $0 !== session }
+            let group = DispatchGroup()
+            let answers = MirrorPassedOn()
+            for other in others {
+                group.enter()
+                other.offer(build, from: name) { answer in
+                    if let answer { answers.add(answer) }
+                    group.leave()
+                }
+            }
+            group.notify(queue: .global(qos: .userInitiated)) { told(answers.all) }
+        }
         // Two viewers may be watching one simulator: what one does to it, the other is told.
         session.onManaging = { [weak self, weak session] udid, action, done in
             for other in self?.all() ?? [] where other !== session { other.simulatorManagedElsewhere(udid: udid, action: action, done: done) }

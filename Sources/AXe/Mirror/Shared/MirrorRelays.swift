@@ -15,55 +15,67 @@ import Foundation
 /// `v=1` names the format. Each `https://` word is a relay of ours. The word `public` allows iroh's
 /// public relays as a last resort, when none of ours answers. Words this version does not know are
 /// skipped, so later versions can add to the record.
-enum MirrorRelays {
-    static let recordName = "_relays.axe-cli.com"
+public enum MirrorRelays {
+    public static let recordName = "_relays.axe-cli.com"
 
-    struct List: Equatable, Sendable {
-        var own: [String]
-        var allowsPublic: Bool
+    public struct List: Equatable, Sendable {
+        public var own: [String]
+        public var allowsPublic: Bool
+
+        public init(own: [String], allowsPublic: Bool) {
+            self.own = own
+            self.allowsPublic = allowsPublic
+        }
     }
 
     /// Used when the record cannot be read.
-    static let builtIn = List(own: ["https://eu1.relay.axe-cli.com"], allowsPublic: true)
+    public static let builtIn = List(own: ["https://eu1.relay.axe-cli.com"], allowsPublic: true)
 
     /// What a session will use, and where that came from, for the log.
-    struct Choice: Equatable, Sendable {
+    public struct Choice: Equatable, Sendable {
         /// Our relays in order of preference. Empty means iroh's public relays.
-        var relays: [String]
-        var source: String
+        public var relays: [String]
+        public var source: String
         /// Every relay of ours the other side of a pairing may be listening on: the ones that
         /// answer, nearest first, then the rest. `relays` keeps one of each group of equally near
         /// relays, chosen by this side's own seed, and the other side's seed may choose another of
         /// that group. Whoever looks for the other side must look on all of them.
-        var everyRelay: [String] = []
+        public var everyRelay: [String] = []
         /// Whether the other side may be on iroh's public relays instead, as it is when none of
         /// ours answered it.
-        var allowsPublic = true
+        public var allowsPublic = true
+
+        public init(relays: [String], source: String, everyRelay: [String] = [], allowsPublic: Bool = true) {
+            self.relays = relays
+            self.source = source
+            self.everyRelay = everyRelay
+            self.allowsPublic = allowsPublic
+        }
 
         /// True when the relay was named on the command line, and so is on no list a viewer has.
-        var isNamed: Bool { source == "--relay-url" }
+        public var isNamed: Bool { source == "--relay-url" }
 
         /// Where a viewer looks for a Mac that is showing a pairing code: `first`, when the code
         /// came with a relay of its own, then every relay of ours, then the public ones.
-        func pairingRelays(first: String? = nil, public publicRelays: [String]) -> [String] {
+        public func pairingRelays(first: String? = nil, public publicRelays: [String]) -> [String] {
             var seen = Set<String>()
             return ([first].compactMap { $0 } + everyRelay + relays + (allowsPublic ? publicRelays : [])).filter { seen.insert($0).inserted }
         }
 
         /// The line `axe remote` prints for it.
-        var event: [String: String] {
+        public var event: [String: String] {
             ["event": "relays", "source": source, "relays": relays.isEmpty ? "public" : relays.joined(separator: " ")]
         }
     }
 
     /// A value that differs from one host to the next and stays the same for one host, made from the
     /// host's key without revealing it. It decides which of several equally near relays a host uses.
-    static func seed(for secret: Data) -> String {
+    public static func seed(for secret: Data) -> String {
         SHA256.hash(data: Data("axe mirror relay choice".utf8) + secret).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Reads one published record. Nil when it is not a version 1 record or names no relay.
-    static func parse(_ record: String) -> List? {
+    public static func parse(_ record: String) -> List? {
         let words = record.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
         guard words.first == "v=1" else { return nil }
         var list = List(own: [], allowsPublic: false)
@@ -86,7 +98,7 @@ enum MirrorRelays {
     /// without moving any other host. iroh itself always prefers the nearest relay it is given, so
     /// the rest of that group is not offered to it. The relays further away follow, nearest first,
     /// for iroh to move to if the first stops answering.
-    static func order(_ own: [String], latency: [String: TimeInterval], seed: String = "", near: TimeInterval = 0.015) -> [String] {
+    public static func order(_ own: [String], latency: [String: TimeInterval], seed: String = "", near: TimeInterval = 0.015) -> [String] {
         let answering = own.filter { latency[$0] != nil }
         guard let quickest = answering.compactMap({ latency[$0] }).min() else { return [] }
         let nearGroup = answering.filter { (latency[$0] ?? .infinity) <= quickest + near }
@@ -103,7 +115,7 @@ enum MirrorRelays {
     /// The relays for one host: the one named on the command line, or the published list (the
     /// built-in list when it cannot be read) ordered by `order`. When none of ours answers and the
     /// list allows it, iroh's public relays are used. `record` stands in for the published record.
-    static func choose(explicit: String?, seed: String = "", record: String? = nil) async -> Choice {
+    public static func choose(explicit: String?, seed: String = "", record: String? = nil) async -> Choice {
         if let explicit, !explicit.isEmpty { return Choice(relays: [explicit], source: "--relay-url", everyRelay: [explicit], allowsPublic: false) }
         var list = builtIn
         var source = "built-in list"
@@ -128,7 +140,7 @@ enum MirrorRelays {
     /// a row it did not answer. After two the host chooses again. A host on the public relays looks
     /// every two minutes for ours to return. Otherwise it looks every half hour, which is how a
     /// relay added to or taken off the published list reaches hosts that never restart.
-    static func checkDue(onOwn: Bool, missed: Int, sinceCheck: TimeInterval) -> Bool {
+    public static func checkDue(onOwn: Bool, missed: Int, sinceCheck: TimeInterval) -> Bool {
         if onOwn, missed >= 2 { return true }
         return sinceCheck >= (onOwn ? 1800 : 120)
     }
@@ -139,7 +151,7 @@ enum MirrorRelays {
     /// Each relay is asked twice at `/ping`, which every iroh relay answers with an empty reply. The
     /// first request pays for the name lookup and the TLS handshake. The second goes over the same
     /// connection and is the one timed, so the figure is one round trip and relays can be compared.
-    static func measure(_ relays: [String], limit: TimeInterval = 2.5) async -> [String: TimeInterval] {
+    public static func measure(_ relays: [String], limit: TimeInterval = 2.5) async -> [String: TimeInterval] {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = limit
         configuration.timeoutIntervalForResource = limit
@@ -173,7 +185,7 @@ enum MirrorRelays {
     /// "No such record" is not taken as final at once. The system resolver can give that answer from
     /// its memory and the record itself a moment later, as it did for half an hour after this record
     /// was first published. So the lookup waits `patience` longer for a record to follow.
-    static func lookup(_ name: String, limit: TimeInterval = 2, patience: TimeInterval = 0.75) -> [String] {
+    public static func lookup(_ name: String, limit: TimeInterval = 2, patience: TimeInterval = 0.75) -> [String] {
         final class Answers { var texts: [String] = []; var finished = false; var refused: TimeInterval? }
         let answers = Answers()
         let reply: DNSServiceQueryRecordReply = { _, flags, _, error, _, _, _, length, data, _, context in

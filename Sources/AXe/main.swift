@@ -79,6 +79,7 @@ struct Axe: AsyncParsableCommand {
                 try await run(&command)
             } catch {
                 if let status = CLIErrorMapping.interruptionExitCode(for: error) { Darwin.exit(status) }
+                RemoteServices.tellParent(why: error)
                 exit(withError: CLIErrorMapping.isArgumentParserError(error) ? error : CLIErrorMapping.failure(for: error))
             }
             return

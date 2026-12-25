@@ -140,6 +140,14 @@ struct MirrorConfigTests {
         #expect(MirrorViewerRules.handOverLimit >= 5 && MirrorViewerRules.handOverLimit <= 20)
     }
 
+    @Test("Only a new copy of the installing app itself has to wait for that app's VPN to stop")
+    func replacesThisApp() {
+        #expect(MirrorViewerRules.replacesThisApp("com.example.mirror", this: "com.example.mirror"))
+        #expect(!MirrorViewerRules.replacesThisApp("com.example.game", this: "com.example.mirror"))
+        #expect(!MirrorViewerRules.replacesThisApp(nil, this: "com.example.mirror"))
+        #expect(!MirrorViewerRules.replacesThisApp("com.example.mirror", this: nil))
+    }
+
     @Test("An install needs room for the fetched copy, iOS's own copy and the app unpacked")
     func installRoom() {
         let megabyte = 1_000_000, gigabyte = 1_000_000_000

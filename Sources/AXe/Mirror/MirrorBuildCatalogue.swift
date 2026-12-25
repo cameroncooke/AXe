@@ -34,7 +34,13 @@ struct MirrorBuildCatalogue: Sendable {
             }
         }
         look(in: folder, depth: 2)
-        return Array(found.sorted { ($0.published ?? 0, $0.id) > ($1.published ?? 0, $1.id) }.prefix(Self.limit))
+        // A viewer that cannot install a build, as a Mac cannot, shows the build's page as a code to scan.
+        let origin = MirrorBuildPages.deviceOrigin(in: MirrorBuildStore(root: folder))
+        return found.sorted { ($0.published ?? 0, $0.id) > ($1.published ?? 0, $1.id) }.prefix(Self.limit).map { build in
+            var build = build
+            build.page = origin.map { $0 + MirrorBuildPages.path(bundleID: build.bundleID, buildID: build.id) }
+            return build
+        }
     }
 
     /// One build from its `metadata.json`, or nil when the file does not describe one.

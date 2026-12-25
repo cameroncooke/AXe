@@ -23,6 +23,29 @@ enum RemoteServices {
         var text: String
     }
 
+    /// A device on this network that asked for a pairing code, and when (see `MirrorNearby`).
+    struct PairRequest: Codable, Equatable, Sendable {
+        var name: String
+        var at: Date
+    }
+
+    /// The code of a first-time pairing with Xcode that is under way: what Xcode would show in
+    /// a window on this Mac, for a Mac with nobody at its screen. Apple's pairing service made
+    /// it, for one try; it is typed on the device.
+    struct XcodePairing: Codable, Equatable, Sendable {
+        var code: String
+        /// The code as a person reads it, "012 345", for whoever shows it by itself.
+        var shown: String?
+        /// What to say beside a code shown by itself.
+        var prompt: String?
+
+        init(code: String, device: String) {
+            self.code = code
+            shown = PairingEvent.spaced(code)
+            prompt = "Type it on \(device) to pair it with Xcode."
+        }
+    }
+
     /// `state` is one of stopped, starting, running, ready, connected, waiting, offline, failed
     /// and external. `step` names what a waiting bridge is waiting for.
     struct Entry: Codable, Equatable, Sendable {
@@ -34,12 +57,56 @@ enum RemoteServices {
         var activity: [Activity]?
         /// A device has a simulator open, or Xcode is moving data through the bridge.
         var busy: Bool?
+        /// The last device that asked the server for a pairing code, for whoever watches to show one.
+        var pairRequest: PairRequest?
+        /// The device the bridge was started for, which is the only one it serves until it is stopped.
+        var forDevice: Device?
+        /// A first-time pairing of that device with Xcode is under way, and this is its code.
+        var xcodePairing: XcodePairing?
+        /// Whether Xcode on this Mac trusts that device, as far as the running bridge knows:
+        /// "unknown" while a bridge that finds its device over the VPN is finding out, then
+        /// "paired", "notPaired", "pairing" while a code is waiting to be typed, or "pairFailed"
+        /// after a try that did not finish. None when there was nothing to find out.
+        var xcodeState: String?
+        /// The bridge's state in a word or two, for a row in a menu: "Waiting for iPhone",
+        /// "Enter the code", "Connected". Said here so that every place that shows it agrees.
+        var title: String?
+        /// How that stands: "good" when there is nothing to do, "busy" while something is
+        /// under way, "warn" while it waits on a person. Present with `title`.
+        var tone: String?
 
         init(_ state: String, _ detail: String? = nil, pid: Int? = nil) {
             self.state = state
             self.detail = detail
             self.pid = pid
         }
+
+        /// This entry with the bridge's title and tone worked out from the rest of it.
+        func titled() -> Entry {
+            var entry = self
+            let busy = entry.busy == true
+            let standing: (String?, String?) = switch (state, step) {
+            case ("starting", _), ("running", _): ("Starting", "busy")
+            case ("waiting", "developerVPN"): ("Waiting for iPhone", "warn")
+            case ("waiting", "reconnect"), ("waiting", "pairUnavailable"), ("failed", _): ("Needs attention", "warn")
+            // Done on the device, in Settings: the code it asks for is made here.
+            case ("waiting", "pairXcode"): (xcodePairing == nil ? "Pair in Settings" : "Enter the code", "warn")
+            case ("waiting", _): ("Setting up", "warn")
+            // Xcode has the device on this network and nothing is being connected: the bridge
+            // takes over by itself when the device is on another one.
+            case ("connected", "here"): ("Ready", "good")
+            case ("connected", _): ("Connecting", "busy")
+            case ("ready", _): busy ? ("In use", "busy") : ("Connected", "good")
+            // Stopped, or started outside service control: whoever shows it says so itself.
+            case ("stopped", _), ("external", _): (nil, nil)
+            default: ("Running", "good")
+            }
+            (entry.title, entry.tone) = standing
+            return entry
+        }
+
+        /// Up, or on its way up: not stopped and not failed.
+        var isRunning: Bool { state != "stopped" && state != "failed" }
     }
 
     struct Status: Codable, Equatable, Sendable {
@@ -48,6 +115,9 @@ enum RemoteServices {
         var axe = VERSION
         let server: Entry
         let bridge: Entry
+        /// False, and only then present, when no valid Xcode is selected on this Mac: neither
+        /// service can start until one is, with `xcode-select`.
+        var xcodeSelected: Bool?
     }
 
     static let encoder: JSONEncoder = {
@@ -72,10 +142,24 @@ enum RemoteServices {
     private struct Job: Codable {
         let id: UUID
         let executable: URL
-        let arguments: [String]
+        var arguments: [String]
         /// The bridge's device, by name, for the status to say.
         var label: String?
+        /// The bridge's device as it is paired, for telling it from another that asks.
+        var target: String?
+        /// Start the host again when it stops by itself, for a Mac with nobody to do it.
+        var keepRunning: Bool?
     }
+
+    /// How long to wait before starting a host again, given how many times in a row it has
+    /// stopped soon after starting: 2 s, doubling to a minute. It is never given up on, since a
+    /// Mac in a data centre has nobody to start it again, and a try a minute costs nothing.
+    static func restartDelay(afterFailures count: Int) -> Int {
+        min(60, 2 << min(max(count, 1) - 1, 5))
+    }
+
+    /// A run that lasted this long was working: what stopped it is new, and tried again at once.
+    static let settledAfter: Duration = .seconds(60)
 
     private struct Record: Codable {
         let id: UUID
@@ -182,7 +266,7 @@ enum RemoteServices {
         guard !RemoteHome.isOwn else { return nil }
         let pattern = service == .server
             ? "^(.*/)?axe (remote|mirror)( start| mirror)?( --.*)?$"
-            : "^(.*/)?axe-vpn-host serve [0-9a-f]{64}( --hold-first-open)?$"
+            : "^(.*/)?axe-vpn-host serve [0-9a-f]{64}( --hold-first-open)?( --control)?$"
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
         process.arguments = ["-U", String(getuid()), "-fl", pattern]
@@ -227,14 +311,39 @@ enum RemoteServices {
         return running
     }
 
-    static func status() throws -> Status {
-        func entry(_ service: Service) throws -> Entry {
-            let files = try Files(service)
-            let control = try files.control()
-            defer { control.close() }
-            return try files.current()
+    private static let watchMark = "watch.lock"
+
+    /// Whether something is watching the status as it changes: the AXe app does, for as long as it
+    /// is open, and it is what shows a pairing code when a device nearby asks for one.
+    static func isWatched() -> Bool {
+        guard let root = try? Files(.server).root else { return false }
+        let mark = open(root.appending(path: watchMark).path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard mark >= 0 else { return false }
+        defer { close(mark) }
+        // A watcher shares the lock, so it cannot be taken alone while one is there.
+        if flock(mark, LOCK_EX | LOCK_NB) == 0 {
+            flock(mark, LOCK_UN)
+            return false
         }
-        return try Status(server: entry(.server), bridge: entry(.bridge))
+        return errno == EWOULDBLOCK
+    }
+
+    /// Whether this process is the server that `axe remote service` runs, whose events reach the status.
+    static var isManagedServer: Bool {
+        ProcessInfo.processInfo.environment["AXE_REMOTE_PARENT"]?.hasPrefix(Service.server.rawValue + ":") == true
+    }
+
+    static func status() throws -> Status {
+        try Status(server: entry(.server), bridge: entry(.bridge), xcodeSelected: XcodeSelection.isValid ? nil : false)
+    }
+
+    /// One service's part of the status, for whoever needs only that.
+    static func entry(_ service: Service) throws -> Entry {
+        let files = try Files(service)
+        let control = try files.control()
+        defer { control.close() }
+        let entry = try files.current()
+        return service == .bridge ? entry.titled() : entry
     }
 
     /// Calls `changed` with the status now, and again each time it changes, until the process that
@@ -244,6 +353,10 @@ enum RemoteServices {
     static func watch(_ changed: (Status) -> Void) throws {
         let parent = getppid()
         let files = try [Files(.server), Files(.bridge)]
+        // Held for as long as this watches: how the server knows that somebody is looking (`isWatched`).
+        let watching = open(files[0].root.appending(path: watchMark).path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        if watching >= 0 { flock(watching, LOCK_SH) }
+        defer { if watching >= 0 { close(watching) } }
         var last: Status?
         var stamps: [Date?] = []
         var read = ContinuousClock.now - .seconds(10)
@@ -262,15 +375,23 @@ enum RemoteServices {
         }
     }
 
+    /// Whether a state means the host got as far as running. One that fails as it starts says
+    /// "failed" without ever having been up, and starting it again would fail the same way.
+    static func isUp(_ state: String) -> Bool {
+        state != "starting" && state != "failed"
+    }
+
     @discardableResult
-    static func start(_ service: Service, executable: URL, arguments: [String], label: String? = nil) throws -> Entry {
+    static func start(_ service: Service, executable: URL, arguments: [String], label: String? = nil, target: String? = nil,
+                      keepRunning: Bool = true) throws -> Entry {
         let files = try Files(service)
         let control = try files.control()
         defer { control.close() }
         let before = try files.current()
         guard before.state == "stopped" || (before.state == "failed" && before.pid == nil) else { return before }
         guard let axe = Bundle.main.executableURL else { throw Failure("Cannot locate AXe.") }
-        let job = Job(id: UUID(), executable: executable, arguments: arguments, label: label)
+        let job = Job(id: UUID(), executable: executable, arguments: arguments, label: label, target: target,
+                      keepRunning: keepRunning ? true : nil)
         let input = Pipe()
         let supervisor = Process()
         supervisor.executableURL = axe
@@ -329,11 +450,13 @@ enum RemoteServices {
         throw Failure("The \(service.rawValue) host has not stopped.")
     }
 
-    static func worker(_ service: Service) throws {
+    /// `relaunch` is asked, before a host that stopped is started again, what to start it with:
+    /// it is given what the host ran with and who it was for, and nil keeps that.
+    static func worker(_ service: Service, relaunch: (([String], String?) -> [String]?)? = nil) throws {
         guard let token = ProcessInfo.processInfo.environment["AXE_REMOTE_JOB"] else {
             throw Failure("Start a service with axe remote service start.")
         }
-        let job = try JSONDecoder().decode(Job.self, from: FileHandle.standardInput.readDataToEndOfFile())
+        var job = try JSONDecoder().decode(Job.self, from: FileHandle.standardInput.readDataToEndOfFile())
         guard job.id.uuidString == token else { throw Failure("Invalid service request.") }
         let files = try Files(service)
         guard let lease = try files.claim() else { throw Failure("The service is already running.") }
@@ -350,7 +473,31 @@ enum RemoteServices {
         }
         defer { signals.forEach { $0.cancel() } }
         do {
-            try supervise(job, files, stop)
+            var failures = 0
+            while true {
+                let began = ContinuousClock.now
+                let run = try supervise(job, files, stop)
+                // A host that never came up is not started again: whatever is wrong with how it
+                // was started is still wrong, and whoever started it is told so.
+                guard job.keepRunning == true, run.final.state == "failed", run.cameUp else {
+                    try files.save(job.id, run.final)
+                    return
+                }
+                failures = ContinuousClock.now - began >= settledAfter ? 1 : failures + 1
+                let wait = restartDelay(afterFailures: failures)
+                var starting = Entry("starting", "\(run.final.detail ?? "It stopped unexpectedly.") Starting again in \(wait) second\(wait == 1 ? "" : "s").")
+                starting.forDevice = run.final.forDevice
+                try files.save(job.id, starting)
+                let until = ContinuousClock.now + .seconds(wait)
+                while ContinuousClock.now < until {
+                    if FileManager.default.fileExists(atPath: stop.path) {
+                        try files.save(job.id, Entry("stopped"))
+                        return
+                    }
+                    usleep(200_000)
+                }
+                if let fresh = relaunch?(job.arguments, job.target) { job.arguments = fresh }
+            }
         } catch {
             try files.save(job.id, Entry("failed", "The \(service.rawValue) could not be run."))
             throw error
@@ -358,23 +505,57 @@ enum RemoteServices {
     }
 
     /// What a host wrote to standard error, for whoever has to find out why it stopped. Started
-    /// afresh with each run; past a megabyte the file is put aside as `.log.1` and begun again,
-    /// so a host that runs for months keeps the last of what it said and no more.
+    /// afresh with each run, with the run before put aside as `.log.1`: a start that stopped at
+    /// once is then still there to read after the start that worked. Past a megabyte the file
+    /// is put aside the same way and begun again, so a host that runs for months keeps the last
+    /// of what it said and no more.
     private final class Log: @unchecked Sendable {
         static let limit = 1 << 20
         private let url: URL
+        private let lock = NSLock()
         private var size = 0
         private var file: FileHandle?
 
         init(_ url: URL) {
             self.url = url
+            if ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) > 0 { putAside() }
             open()
+        }
+
+        private func putAside() {
+            let old = url.appendingPathExtension("1")
+            try? FileManager.default.removeItem(at: old)
+            try? FileManager.default.moveItem(at: url, to: old)
         }
 
         private func open() {
             _ = FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
             file = try? FileHandle(forWritingTo: url)
             size = 0
+        }
+
+        private func write(_ data: Data) {
+            lock.lock()
+            defer { lock.unlock() }
+            if size + data.count > Self.limit {
+                try? file?.close()
+                putAside()
+                open()
+            }
+            try? file?.write(contentsOf: data)
+            size += data.count
+        }
+
+        private var lastEvent = Data()
+
+        /// Keeps one of the host's events, with the time, unless it only repeats the one before.
+        /// The status file holds where a service is now; this is how it got there, which is what
+        /// is needed when it stops part of the way.
+        func event(_ line: Data) {
+            guard !line.isEmpty, line != lastEvent else { return }
+            lastEvent = line
+            let time = Date().formatted(.iso8601.time(includingFractionalSeconds: false))
+            write(Data("\(time) ".utf8) + line + Data([10]))
         }
 
         /// Reads until the host closes its end, on a thread of its own: a host must never wait
@@ -384,25 +565,21 @@ enum RemoteServices {
                 while true {
                     let data = input.availableData
                     if data.isEmpty { break }
-                    if size + data.count > Self.limit {
-                        try? file?.close()
-                        let old = url.appendingPathExtension("1")
-                        try? FileManager.default.removeItem(at: old)
-                        try? FileManager.default.moveItem(at: url, to: old)
-                        open()
-                    }
-                    try? file?.write(contentsOf: data)
-                    size += data.count
+                    write(data)
                 }
-                try? file?.close()
             }
         }
     }
 
-    /// Where a service's log is, for `axe remote status` and the AXe Remote app to point at.
-    static func logURL(_ service: Service) -> URL? { try? Files(service).file("log") }
+    /// A host that a service started says why it is stopping, when it stops with an error of its
+    /// own before it ever ran. Whoever watches the service then shows that reason and not a guess.
+    static func tellParent(why error: Error) {
+        guard ProcessInfo.processInfo.environment["AXE_REMOTE_PARENT"] != nil, !CLIErrorMapping.isArgumentParserError(error) else { return }
+        MirrorHost.emit(["event": "error", "message": CLIErrorMapping.failure(for: error).message])
+    }
 
-    private static func supervise(_ job: Job, _ files: Files, _ stop: URL) throws {
+    /// Runs the host once, to its end. `cameUp`: it got as far as saying it was up.
+    private static func supervise(_ job: Job, _ files: Files, _ stop: URL) throws -> (final: Entry, cameUp: Bool) {
         let process = Process()
         process.executableURL = job.executable
         process.arguments = job.arguments
@@ -420,10 +597,12 @@ enum RemoteServices {
         process.standardError = diagnostics
         try process.run()
         try? diagnostics.fileHandleForWriting.close()
-        Log(files.file("log")).follow(diagnostics.fileHandleForReading)
+        let log = Log(files.file("log"))
+        log.follow(diagnostics.fileHandleForReading)
         defer { if process.isRunning { process.terminate(); process.waitUntilExit() } }
-        var report = RemoteServiceReport(service: files.service, pid: Int(process.processIdentifier), label: job.label)
+        var report = RemoteServiceReport(service: files.service, pid: Int(process.processIdentifier), label: job.label, target: job.target)
         try files.save(job.id, report.entry)
+        var cameUp = false
         var pending = Data()
         var bytes = [UInt8](repeating: 0, count: 16384)
         let input = events.fileHandleForReading
@@ -450,14 +629,20 @@ enum RemoteServices {
             pending.append(contentsOf: bytes.prefix(count))
             let previous = report.entry
             while let end = pending.firstIndex(of: 10) {
+                // The bridge's steps depend on the phone, the network and Xcode's own daemon, and
+                // a step that never comes leaves nothing in the status. The server's events name
+                // people's devices and apps and are in its own log already, as text.
+                if files.service == .bridge { log.event(Data(pending[..<end])) }
                 report.consume(pending[..<end])
                 pending.removeSubrange(...end)
             }
             if pending.count > 65536 { pending.removeAll() }
+            if isUp(report.entry.state) { cameUp = true }
             if report.entry != previous { try files.save(job.id, report.entry) }
         }
         process.waitUntilExit()
-        let final = stopping ? Entry("stopped") : report.exited(process.terminationStatus)
-        try files.save(job.id, final)
+        var final = stopping ? Entry("stopped") : report.exited(process.terminationStatus)
+        if !stopping { final.forDevice = report.entry.forDevice }
+        return (final, cameUp)
     }
 }
