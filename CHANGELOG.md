@@ -100,6 +100,7 @@ The Wireless Bridge lets Xcode on your Mac build, run and debug on an iPhone or 
 ### Fixed
 
 - On an iPhone 12 mini or 13 mini simulator, taps, swipes and touches landed about 4% too far right and too low, by up to 30 points near the bottom of the screen, and `axe displays` gave the screen as 360×780 points in place of 375×812. On iOS 27 every tap failed with "The simulator reported an inconsistent screen layout". ([#110](https://github.com/cameroncooke/AXe/issues/110))
+- When a simulator's accessibility connection drops, AXe restarts `testmanagerd` there, which ends any other XCUITest runner's session on that simulator (Maestro, WebDriverAgent). It now says so on stderr when it does, and `AXE_NO_TESTMANAGERD_RESTART=1` turns the restart off, so the read fails with its own error and the runner keeps its session ([#76](https://github.com/cameroncooke/AXe/issues/76)).
 - When `xcode-select` points at an Xcode that an update has replaced, or at the Command Line Tools, AXe now says plainly that no valid Xcode is selected and to select one with `xcode-select`, in place of "could not find an active Xcode installation". AXe for Mac says the same in its menu and welcome, with a button that opens Terminal. `axe remote status --json` has `xcodeSelected: false`.
 - A background server that cannot start now gives its own reason in `axe remote status` and in AXe for Mac, in place of "Check the host key and the builds folder".
 

@@ -91,6 +91,8 @@ axe describe-ui --minimal-keys --udid "$UDID"  # fewer fields, faster
 
 `--minimal-keys` reads only each element's label, identifier, value, frame, role, role description, type and enabled state (plus an empty `traits` list), which made a read of the Settings screen about 30 ms faster. For agents, `describe-ui --agent` returns compact rows with refs instead; see [Agent mode](#agent-mode).
 
+If a simulator's accessibility connection drops, AXe restarts `testmanagerd` on that simulator and reads once more. That also ends the session of any other XCUITest runner on it, such as Maestro's or WebDriverAgent's, so AXe says on stderr when it has done it. Set `AXE_NO_TESTMANAGERD_RESTART=1` when you share a simulator with one: the read then fails with its own error and the runner is left alone.
+
 ## Taps, typing and keys
 
 ```bash

@@ -12,11 +12,26 @@ struct AccessibilityRecoveryDependencies {
 
     let runProcess: ProcessRunner
     let wait: Waiter
+    /// False when the caller has asked AXe to leave testmanagerd alone (`AXE_NO_TESTMANAGERD_RESTART`):
+    /// restarting it ends the session of any other XCUITest runner on the simulator (#76).
+    var restartAllowed = true
+    /// Tells the person that testmanagerd was restarted. The log alone is not seen by a caller.
+    var notice: @MainActor (String) -> Void = { _ in }
 
     static let live = AccessibilityRecoveryDependencies(
         runProcess: AccessibilityFetcher.runProcess,
-        wait: { duration in try await Task.sleep(for: duration) }
+        wait: { duration in try await Task.sleep(for: duration) },
+        restartAllowed: restartAllowed(in: ProcessInfo.processInfo.environment),
+        notice: { message in print(message, to: &standardError) }
     )
+
+    static let restartSwitch = "AXE_NO_TESTMANAGERD_RESTART"
+
+    /// Any value but empty, `0` or `false` turns the restart off.
+    static func restartAllowed(in environment: [String: String]) -> Bool {
+        guard let value = environment[restartSwitch]?.lowercased() else { return true }
+        return ["", "0", "false", "no"].contains(value)
+    }
 }
 
 struct AccessibilityPoint: Equatable {
@@ -350,11 +365,18 @@ struct AccessibilityFetcher {
             guard shouldRecoverTestManagerDaemon(from: error) else {
                 throw error
             }
+            guard dependencies.restartAllowed else {
+                logger.info().log("Accessibility transport failed; \(AccessibilityRecoveryDependencies.restartSwitch) is set, so testmanagerd was left running")
+                throw error
+            }
             logger.info().log("Accessibility transport failed; restarting testmanagerd and retrying once")
             try await recoverTestManagerDaemon(
                 simulatorUDID: simulatorUDID,
                 dependencies: dependencies
             )
+            dependencies.notice("AXe restarted testmanagerd on simulator \(simulatorUDID) to get its accessibility connection back. "
+                + "That ends any other XCUITest session on it, such as a Maestro or WebDriverAgent runner. "
+                + "Set \(AccessibilityRecoveryDependencies.restartSwitch)=1 to have AXe fail instead.")
             return try await operation()
         }
     }

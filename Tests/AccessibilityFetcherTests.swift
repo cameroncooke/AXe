@@ -453,6 +453,48 @@ struct AccessibilityFetcherTests {
         #expect(recoveryCount == 1)
     }
 
+    /// Restarting testmanagerd ends another XCUITest runner's session, so it is said on stderr, and
+    /// `AXE_NO_TESTMANAGERD_RESTART` turns it off: the read then fails with its own error (#76).
+    @Test("Says that testmanagerd was restarted, and leaves it alone when asked to")
+    func restartIsAnnouncedAndCanBeTurnedOff() async throws {
+        let disconnected = NSError(domain: "Accessibility", code: 1, userInfo: [NSLocalizedDescriptionKey: "Channel disconnected"])
+        var restarts = 0
+        var notices: [String] = []
+        var dependencies = AccessibilityRecoveryDependencies(
+            runProcess: { _, _, _ in restarts += 1; return 0 }, wait: { _ in },
+            notice: { notices.append($0) })
+        var reads = 0
+        let read = try await AccessibilityFetcher.retryingAfterTestManagerRecovery(
+            simulatorUDID: "TEST-UDID", logger: AxeLogger(), dependencies: dependencies
+        ) {
+            reads += 1
+            if reads == 1 { throw disconnected }
+            return "read"
+        }
+        #expect(read == "read" && restarts == 1 && notices.count == 1)
+        #expect(notices.first?.contains("restarted testmanagerd on simulator TEST-UDID") == true)
+        #expect(notices.first?.contains("AXE_NO_TESTMANAGERD_RESTART=1") == true)
+
+        dependencies.restartAllowed = false
+        reads = 0
+        do {
+            _ = try await AccessibilityFetcher.retryingAfterTestManagerRecovery(
+                simulatorUDID: "TEST-UDID", logger: AxeLogger(), dependencies: dependencies
+            ) {
+                reads += 1
+                throw disconnected
+            } as String
+            Issue.record("Expected the read to fail")
+        } catch {
+            #expect(error.localizedDescription == "Channel disconnected")
+        }
+        #expect(reads == 1 && restarts == 1 && notices.count == 1)
+
+        let allowed = AccessibilityRecoveryDependencies.restartAllowed
+        #expect(allowed([:]) && allowed(["AXE_NO_TESTMANAGERD_RESTART": "0"]) && allowed(["AXE_NO_TESTMANAGERD_RESTART": ""]))
+        #expect(!allowed(["AXE_NO_TESTMANAGERD_RESTART": "1"]) && !allowed(["AXE_NO_TESTMANAGERD_RESTART": "true"]))
+    }
+
     @Test("Does not loop when the retry also disconnects")
     func boundsRecoveryToOneRetry() async {
         var operationCount = 0
