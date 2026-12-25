@@ -1,0 +1,9 @@
+# AXe Mirror Dev: the app under an identifier of its own, so that a development copy can sit beside
+# the one from the App Store.
+include:
+  - project.yml
+name: AXeMirrorDev
+settings:
+  base:
+    AXE_APP_ID: com.cameroncooke.axemirror.dev
+    AXE_DISPLAY_NAME: AXe Mirror Dev

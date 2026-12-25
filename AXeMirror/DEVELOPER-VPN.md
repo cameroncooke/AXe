@@ -1,28 +1,52 @@
 # AXe Mirror developer VPN
 
-The optional project includes a packet tunnel for a Mac that already has Xcode trust on this device. The regular `project.yml` build keeps its existing signing requirements and has no VPN extension.
+AXe Mirror has a packet tunnel for a Mac that already has Xcode trust on this device. It is in the app as it ships, from version 1.3 (`project.yml`), marked beta and off until it is turned on for a Mac. `project-novpn.yml` builds the app without it, for an Apple ID that cannot sign a packet tunnel.
+
+AXe Mirror Dev is the same app under an identifier of its own, so that a development copy can sit beside the one from the App Store. The verification below was done with it, when it was the only build with the VPN (then `project-vpn.yml`, `AXeMirrorVPN.xcodeproj`).
 
 ## Build
 
 From the repository root, run:
 
 ```sh
-xcodegen generate --spec AXeMirror/project-vpn.yml
-open AXeMirror/AXeMirrorVPN.xcodeproj
+xcodegen generate --spec AXeMirror/project-dev.yml
+open AXeMirror/AXeMirrorDev.xcodeproj
 ```
 
-Build the AXeMirror scheme. AXe Mirror Dev uses `com.cameroncooke.axemirror.dev` so the two apps can coexist. The extension uses `com.cameroncooke.axemirror.dev.tunnel`. Both targets require the Packet Tunnel capability and access to the shared Keychain group `$(AppIdentifierPrefix)com.cameroncooke.axemirror.dev.vpn.shared`. The app retains its private Keychain group for the viewer identity. The standalone VPN Agent uses a different group.
+Build the AXeMirror scheme. AXe Mirror Dev uses `com.cameroncooke.axemirror.dev` so the two apps can coexist; the app itself is `com.cameroncooke.axemirror`. The extension's identifier is the app's with `.tunnel` after it. Both targets require the Packet Tunnel capability and access to the shared Keychain group, the app's identifier with `.vpn.shared` after it (all three follow `AXE_APP_ID`). The app retains its private Keychain group for the viewer identity, so the Macs paired with an earlier version stay paired. The standalone VPN Agent uses a different group.
 
-For a signed build, confirm the team, identifiers and provisioning profiles for both targets. Keep the extension version and build number in `project-vpn.yml` aligned with `project.yml`.
+For a signed build, confirm the team, identifiers and provisioning profiles for both targets. The app and the extension take their version and build number from `version.yml`.
 
 ## Connect
 
-1. Run `axe remote pair` on the Mac. In Mirror, scan the code or enter it manually. The app and Mac exchange separate public VPN IDs during pairing. The VPN stays off.
+1. Run `axe remote pair` on the Mac. In Mirror, scan the code or enter it manually. The app and Mac exchange separate public VPN IDs during pairing, and again each time the app connects, so a Mac paired before the app had the VPN needs no pairing again. The VPN stays off.
 2. Complete the Mac's device setup and start its VPN service. Use `axe remote service --help` for the command options.
-3. Each paired Mac has two independent controls. **Mirror** opens simulators and builds. **Developer VPN** shows this Mac’s VPN status and opens the VPN controls. **Add Mac** pairs another Mac. If the pairing lacks a VPN key, update AXe and use **Pair Again**.
+3. Each paired Mac is one card. **Connect** opens the Mac's screen, which has three sections: **Simulators**, **Apps** and **Developer VPN**. Developer VPN shows this Mac’s VPN status and its controls. If the Mac cannot be reached, the screen that says so has a **Developer VPN** button too, since the VPN does not need AXe Server. **Pair** pairs another Mac. If Developer VPN says the Mac runs an older AXe, update AXe on the Mac.
 4. Check the Mac name. Select **Connect VPN** and approve the iOS configuration. This can disconnect another VPN and use mobile data. Only connect to a Mac you trust for development.
-5. Check the active Mac in **Developer VPN**. Check the device in Xcode separately. VPN status alone does not prove that a developer session works. The packet tunnel runs independently of the Mirror screen.
+5. The screen then lists what is left: **VPN connected**, **Xcode connects**, **Go anywhere**. On any Wi-Fi network, a hotspot included, Xcode connects by itself and there is nothing to do. A step for you is added to the list only when the Mac knows it is needed:
+   - **Join a Wi-Fi network** on mobile data alone, where the device refuses a new connection from Xcode. Any network will do, not only the Mac's.
+   - **Turn Wi-Fi off** or **Unplug this device** when Xcode still reaches the device on the Mac's own network or by cable, and has to let go of that first.
+
+   **Xcode connected** is said after a live read of the device through the VPN, not when the VPN connects. The packet tunnel runs independently of the Mirror screen.
 6. Use **Disconnect VPN** to stop. **Forget This Mac** also removes its matching VPN profile. To revoke the pairing on the Mac, use `axe remote unpair`.
+
+## What needs the Mac's network, and what does not
+
+Nothing, with AXe Mirror 1.3 and AXe 2.4. The two things that used to be done once on the Mac's network or by cable are now done over the VPN: the device sends the Mac its own discovery record, so there is nothing to capture, and a device Xcode has not met is paired from its own Settings (the app's step list says **Pair this device with Xcode** and shows the code to type; see [First-time pairing with Xcode](../AXeVPNAgent/README.md#first-time-pairing-with-xcode)). On 22 December 2026 an iPad joined to a phone's hotspot was paired with AXe Mirror by code and connected to Xcode from nothing in 27 seconds, and on 23 December an iPad on a hotspot was paired with Xcode on a Mac that had never met it.
+
+A Mac that runs an AXe from before 2.4 still needs both done on its network first, and the app asks for them as before.
+
+What a device still will not do is start a new connection with Xcode on mobile data alone: 12 of 12 were refused on the Duo. A connection that is already open carries on there.
+
+The Wireless Bridge serves one device at a time. A second device's Developer VPN screen says which device the Mac's bridge is set up for, in place of connecting and waiting.
+
+## If the link fails
+
+From build 78, an active Mirror packet tunnel tries to reconnect to the same Mac for up to 90 seconds after a transport error. It leaves the private IP addresses and routes in place. The updated Mac bridge keeps the TCP connections for 30 seconds after it detects the loss. The running extension must authenticate as the same device and present the same temporary session ID. A fresh VPN start cannot use the old connections.
+
+The extension sends its session ID over the authenticated link. If registration did not arrive, the Mac is older or the saved session expired, the extension can open a fresh VPN. Xcode may then need Wi-Fi again. Wait for a live Xcode read before relying on the connection. Turning off the VPN, stopping the extension or restarting the device ends automatic recovery. VPN On Demand stays off.
+
+On 22 December 2026 the Duo resumed after a forced transport close on home Wi-Fi. The same data socket carried another verified lock read five seconds later. Apple also had a direct path. This check does not establish recovery after an overnight idle period or loss of the Apple tunnel on mobile data.
 
 ## Verification on 12 December 2026
 

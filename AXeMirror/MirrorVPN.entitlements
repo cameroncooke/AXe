@@ -8,7 +8,7 @@
     <array>
         <!-- Keep the existing viewer key in the app's original group. -->
         <string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
-        <string>$(AppIdentifierPrefix)com.cameroncooke.axemirror.dev.vpn.shared</string>
+        <string>$(AppIdentifierPrefix)$(AXE_APP_ID).vpn.shared</string>
     </array>
 </dict>
 </plist>

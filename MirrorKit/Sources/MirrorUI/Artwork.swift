@@ -1,3 +1,6 @@
+import MirrorCore
+import MirrorProtocol
+import MirrorSession
 import SwiftUI
 
 /// A small drawn scene for a screen that has something to say and nothing yet to show: the home
@@ -8,8 +11,8 @@ import SwiftUI
 /// here, in shapes, and not kept as pictures: they stay sharp at any size, take the app's own
 /// colours, and move a little where something is going on. They are decoration, and hidden from
 /// VoiceOver: the words beside them say the same thing.
-struct Artwork: View {
-    enum Scene {
+public struct Artwork: View {
+    public enum Scene {
         /// The Mac's simulator, shown on the phone: what the app is for.
         case mirroring
         /// Reaching the Mac.
@@ -40,9 +43,9 @@ struct Artwork: View {
         case ready
     }
 
-    let scene: Scene
+    public let scene: Scene
     /// The width to draw at; the height follows.
-    var width: CGFloat = 240
+    public var width: CGFloat = 240
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -82,7 +85,7 @@ struct Artwork: View {
         }
     }
 
-    var body: some View {
+    public var body: some View {
         let parts = parts
         // Where things stand. A scene with one thing in it has that thing in the middle.
         let alone = parts.mac == nil || parts.phone == nil
@@ -228,5 +231,10 @@ struct Artwork: View {
             .background(tint.gradient, in: RoundedRectangle(cornerRadius: u(28), style: .continuous))
             .rotationEffect(.degrees(-6))
             .shadow(color: tint.opacity(0.4), radius: u(14), y: u(8))
+    }
+
+    public init(scene: Scene, width: CGFloat = 240) {
+        self.scene = scene
+        self.width = width
     }
 }

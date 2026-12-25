@@ -1,5 +1,8 @@
+import MirrorCore
+import MirrorProtocol
+import MirrorSession
+import MirrorUI
 import SwiftUI
-import UIKit
 
 /// The Mac's simulators, behind the Simulators door of `MacHub`: a Mac started with `axe remote`
 /// and no `--udid` waits for one to be chosen.
@@ -8,21 +11,28 @@ import UIKit
 /// running: one tap and you are in. Then the few used most recently, which are the likeliest to be
 /// started again. Everything else is one row away, under "All simulators", and making a new one is
 /// a button in the bar. Shutting down and deleting are swipes and a long press, as in any list.
-struct SimulatorChooser: View {
-    let session: StreamSession
-    let macName: String
+public struct SimulatorChooser: View {
+    public let session: StreamSession
+    public let macName: String
     /// True beside the Mac's menu on a wide screen, where it is part of that screen and not one of
     /// its own: it then gives the bar no title and no search field, so that the bar is the same
     /// whichever of the menu's two is shown and nothing beside it moves.
-    var beside = false
+    public var beside = false
     @State private var creating = false
     @State private var search = ""
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var deleting: MirrorSimulator?
+
+    public init(session: StreamSession, macName: String, beside: Bool = false) {
+        self.session = session
+        self.macName = macName
+        self.beside = beside
+    }
 
     /// How many recently used simulators are offered before "All simulators".
     private static let recentCount = 5
 
-    var body: some View {
+    public var body: some View {
         Group {
             if let list = session.list {
                 simulators(list)
@@ -46,7 +56,7 @@ struct SimulatorChooser: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
         .navigationTitle(beside ? "" : "Simulators")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .sheet(isPresented: $creating) {
             if let list = session.list {
                 NewSimulatorView(runtimes: list.runtimes, macName: macName) { name, deviceType, runtime in
@@ -71,6 +81,12 @@ struct SimulatorChooser: View {
           // A wide screen has room for the running simulators as tiles, beside the list of the
           // rest: nothing is drawn out across the width.
           let tiles = balance.wide && wanted.isEmpty && !running.isEmpty
+          // The list keeps the width to the screen's edge, where its scroll bar belongs, and its
+          // rows are kept to a column by its margins: beside the tiles, the pair is centred.
+          let pair = max(0, (proxy.size.width - 440 - 400) / 2)
+          let usual = GroupedListMargin.usual(compact: sizeClass == .compact)
+          let sides = tiles ? (leading: usual, trailing: pair + proxy.safeAreaInsets.trailing + usual)
+                            : balance.listSides(maxWidth: 520, compact: sizeClass == .compact)
           ScrollViewReader { scroll in
            HStack(alignment: .top, spacing: 0) {
             if tiles {
@@ -89,9 +105,11 @@ struct SimulatorChooser: View {
                     .padding(.trailing, 6)
                     .padding(.top, 10)
                 }
-                .frame(width: 440)
+                .contentMargins(.leading, pair, for: .scrollContent)
+                .frame(width: 440 + pair)
             }
             List {
+              Group {
                 if let problem = session.choiceProblem {
                     Section { ProblemCard(problem: problem, session: session) }
                         .id(Self.problemID)
@@ -124,7 +142,7 @@ struct SimulatorChooser: View {
                         } header: {
                             Text("Recent")
                         } footer: {
-                            Text("Tap one to start it and connect.")
+                            Text("\(MirrorPlatform.current.tapWord) one to start it and connect.")
                         }
                     }
                     if everythingHere {
@@ -138,8 +156,10 @@ struct SimulatorChooser: View {
                         }
                     }
                 }
+              }
+              .groupedRows()
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .scrollContentBackground(.hidden)
             .background(Color.black)
             // What the Mac could not do is said at the top: the list goes there, wherever it was.
@@ -147,12 +167,11 @@ struct SimulatorChooser: View {
                 if failed { withAnimation { scroll.scrollTo(Self.problemID, anchor: .top) } }
             }
             .accessibilityIdentifier("chooser.list")
-            .frame(maxWidth: tiles ? 400 : 520)
+            .contentMargins(.leading, sides.leading, for: .scrollContent)
+            .contentMargins(.trailing, sides.trailing, for: .scrollContent)
+            .contentMargins(.trailing, balance.scrollBarShift, for: .scrollIndicators)
            }
            .frame(maxWidth: .infinity, maxHeight: .infinity)
-           // Balanced against the side column, unless both halves need the room.
-           .padding(.leading, tiles ? 0 : balance.leading)
-           .padding(.trailing, tiles ? 0 : balance.trailing)
           }
         }
             .background(Color.black)
@@ -160,7 +179,7 @@ struct SimulatorChooser: View {
                 // Beside the menu, New is with the list: a button in the bar would make the bar
                 // taller for this half of the menu than for the other, and move the menu down.
                 if !list.runtimes.isEmpty, !beside {
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .barTrailing) {
                         // A stack, not a Label: the toolbar draws a Label as its icon alone.
                         Button { creating = true } label: {
                             HStack(spacing: 4) {
@@ -243,14 +262,14 @@ private struct NothingRunning: View {
 }
 
 /// The Mac is creating, booting or opening a simulator: shown over whatever screen asked for it.
-struct SimulatorProgress: View {
-    let session: StreamSession
-    let progress: MirrorSimulatorProgress
+public struct SimulatorProgress: View {
+    public let session: StreamSession
+    public let progress: MirrorSimulatorProgress
 
     /// The Mac is creating, booting or opening the simulator. The steps it goes through are shown
     /// with the one it is on, and the simulator's ID as soon as the Mac has one for it, because a
     /// boot can take a minute and the ID is already good to use.
-    var body: some View {
+    public var body: some View {
         let name = progress.name.flatMap { $0.isEmpty ? nil : $0 } ?? "the simulator"
         let title: String
         switch progress.step {
@@ -280,7 +299,7 @@ struct SimulatorProgress: View {
             }
             if let udid = progress.udid, !udid.isEmpty {
                 Button {
-                    UIPasteboard.general.string = udid
+                    MirrorPlatform.current.copy(udid)
                 } label: {
                     Label(udid, systemImage: "doc.on.doc")
                         .font(.caption.monospaced())
@@ -290,7 +309,7 @@ struct SimulatorProgress: View {
                 .accessibilityLabel("Copy simulator ID \(udid)")
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(.primary)
         .padding(24)
         .frame(maxWidth: 400)
         .accessibilityIdentifier("chooser.progress")
@@ -303,24 +322,29 @@ struct SimulatorProgress: View {
         return HStack(spacing: 6) {
             switch state {
             case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            case .now: ProgressView().controlSize(.mini).tint(.white)
-            case .later: Image(systemName: "circle").foregroundStyle(.white.opacity(0.35))
+            case .now: ProgressView().controlSize(.mini).tint(.primary)
+            case .later: Image(systemName: "circle").foregroundStyle(Color.primary.opacity(0.35))
             }
-            Text(label).font(.footnote.weight(.semibold)).foregroundStyle(state == .later ? Color.white.opacity(0.45) : Color.white)
+            Text(label).font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(state == .later ? 0.45 : 1))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(Color.white.opacity(state == .now ? 0.16 : 0.07), in: Capsule())
+        .background(Color.primary.opacity(state == .now ? 0.16 : 0.07), in: Capsule())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(label): \(state == .done ? "done" : state == .now ? "in progress" : "to do")")
+    }
+
+    public init(session: StreamSession, progress: MirrorSimulatorProgress) {
+        self.session = session
+        self.progress = progress
     }
 }
 
 /// The name, iOS version and device of a simulator for the Mac to create.
-struct NewSimulatorView: View {
-    let runtimes: [MirrorRuntime]
-    let macName: String
-    let create: (String, MirrorDeviceType, MirrorRuntime) -> Void
+public struct NewSimulatorView: View {
+    public let runtimes: [MirrorRuntime]
+    public let macName: String
+    public let create: (String, MirrorDeviceType, MirrorRuntime) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
@@ -338,7 +362,7 @@ struct NewSimulatorView: View {
         return typed.isEmpty ? (deviceType?.name ?? "New simulator") : typed
     }
 
-    var body: some View {
+    public var body: some View {
         NavigationStack {
             Form {
                 // What is about to be made, as it will appear in the list.
@@ -383,14 +407,14 @@ struct NewSimulatorView: View {
                             }
                         }
                     }
-                    .pickerStyle(.navigationLink)
+                    .drillDownPicker()
                     .accessibilityIdentifier("new.device")
                 } footer: {
                     Text("The Mac creates the simulator, starts it and shows it here.")
                 }
             }
             .navigationTitle("New simulator")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -416,6 +440,12 @@ struct NewSimulatorView: View {
             }
         }
     }
+
+    public init(runtimes: [MirrorRuntime], macName: String, create: @escaping (String, MirrorDeviceType, MirrorRuntime) -> Void) {
+        self.runtimes = runtimes
+        self.macName = macName
+        self.create = create
+    }
 }
 
 // MARK: - Rows
@@ -423,9 +453,12 @@ struct NewSimulatorView: View {
 extension MirrorSimulator {
     /// The device and the iOS version on one line. The model says nothing new when the simulator
     /// still has its device's name.
-    var detail: String { name == model ? os : "\(model) · \(os)" }
+    public var detail: String { name == model ? os : "\(model) · \(os)" }
 
-    func matches(_ wanted: String) -> Bool {
+    /// The SF Symbol for the kind of device it is.
+    public var symbol: String { model.hasPrefix("iPad") ? "ipad" : "iphone" }
+
+    public func matches(_ wanted: String) -> Bool {
         [name, model, os].contains { $0.localizedCaseInsensitiveContains(wanted) }
     }
 }
@@ -485,14 +518,14 @@ private struct SimulatorRow: View {
             }
         }
         .swipeActions(edge: .leading) {
-            Button("Copy ID", systemImage: "doc.on.doc") { UIPasteboard.general.string = simulator.udid }.tint(.accentColor)
+            Button("Copy ID", systemImage: "doc.on.doc") { MirrorPlatform.current.copy(simulator.udid) }.tint(.accentColor)
         }
         .contextMenu { SimulatorMenu(simulator: simulator, session: session, askToDelete: askToDelete) }
     }
 
     @ViewBuilder
     private var icon: some View {
-        let symbol = simulator.model.hasPrefix("iPad") ? "ipad" : "iphone"
+        let symbol = simulator.symbol
         if prominent {
             Image(systemName: symbol)
                 .font(.title2)
@@ -513,7 +546,7 @@ private struct SimulatorMenu: View {
 
     var body: some View {
         Button(simulator.booted ? "Open" : "Start and open", systemImage: "play.fill") { session.open(simulator) }
-        Button("Copy ID", systemImage: "doc.on.doc") { UIPasteboard.general.string = simulator.udid }
+        Button("Copy ID", systemImage: "doc.on.doc") { MirrorPlatform.current.copy(simulator.udid) }
         if simulator.booted {
             Button("Shut down", systemImage: "power") { session.shutDown(simulator) }
             Button("Restart", systemImage: "arrow.clockwise") { session.restart(simulator) }
@@ -537,7 +570,7 @@ private struct SimulatorTile: View {
         } label: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
-                    Image(systemName: simulator.model.hasPrefix("iPad") ? "ipad" : "iphone")
+                    Image(systemName: simulator.symbol)
                         .font(.title2)
                         .foregroundStyle(.green)
                         .frame(width: 46, height: 46)
@@ -595,37 +628,45 @@ private struct SimulatorSections: View {
 
 /// Every simulator on the Mac, by iOS version, one row away from the first screen so that the
 /// first screen stays short.
-struct AllSimulators: View {
-    let session: StreamSession
-    let macName: String
+public struct AllSimulators: View {
+    public let session: StreamSession
+    public let macName: String
     @State private var search = ""
     @State private var deleting: MirrorSimulator?
 
-    var body: some View {
+    public var body: some View {
         let wanted = search.trimmingCharacters(in: .whitespaces)
         let all = session.list?.simulators ?? []
         let shown = wanted.isEmpty ? all : all.filter { $0.matches(wanted) }
         List {
-            SimulatorSections(simulators: shown, order: session.list?.runtimes.map(\.name) ?? [], session: session) { deleting = $0 }
-            if shown.isEmpty {
-                Text(wanted.isEmpty ? "\(macName) has no iOS simulators." : "No simulator matches “\(wanted)”.").foregroundStyle(.secondary)
+            Group {
+                SimulatorSections(simulators: shown, order: session.list?.runtimes.map(\.name) ?? [], session: session) { deleting = $0 }
+                if shown.isEmpty {
+                    Text(wanted.isEmpty ? "\(macName) has no iOS simulators." : "No simulator matches “\(wanted)”.").foregroundStyle(.secondary)
+                }
             }
+            .groupedRows()
         }
-        .listStyle(.insetGrouped)
+        .groupedList()
         .scrollContentBackground(.hidden)
         .background(Color.black)
         .screenColumn()
         .background(Color.black)
         .navigationTitle("All simulators")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .searchable(text: $search, prompt: "Search simulators")
         .refreshable { await session.refresh() }
         .confirmsDeleting($deleting, on: macName, with: session)
         .accessibilityIdentifier("chooser.allList")
     }
+
+    public init(session: StreamSession, macName: String) {
+        self.session = session
+        self.macName = macName
+    }
 }
 
-private extension View {
+public extension View {
     /// Asks before a simulator is deleted, and says what goes with it.
     func confirmsDeleting(_ deleting: Binding<MirrorSimulator?>, on macName: String, with session: StreamSession) -> some View {
         confirmationDialog(deleting.wrappedValue.map { "Delete \($0.name)?" } ?? "",
@@ -642,12 +683,12 @@ private extension View {
 /// Something the Mac could not do, in plain words, with the one thing that can be done about it
 /// from this device as a button. The Mac's own technical message waits behind Details: it is for
 /// whoever looks after the Mac, not for the person holding the phone.
-struct ProblemCard: View {
-    let problem: MirrorProblem
-    let session: StreamSession
+public struct ProblemCard: View {
+    public let problem: MirrorProblem
+    public let session: StreamSession
     @State private var showsDetail = false
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(problem.title, systemImage: icon)
                 .font(.headline)
@@ -692,5 +733,10 @@ struct ProblemCard: View {
         case MirrorProblem.noSpace: return "externaldrive.badge.exclamationmark"
         default: return "exclamationmark.triangle.fill"
         }
+    }
+
+    public init(problem: MirrorProblem, session: StreamSession) {
+        self.problem = problem
+        self.session = session
     }
 }

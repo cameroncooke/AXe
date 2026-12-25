@@ -1,5 +1,7 @@
 import CryptoKit
 import Foundation
+import MirrorCore
+import MirrorProtocol
 import Network
 import Security
 
@@ -15,13 +17,21 @@ import Security
 ///            /b/<build>/manifest.plist    what iOS asks for first
 ///            /b/<build>/app.ipa           the build, whole or a byte range of it
 ///     HTTP   /authority.cer               the authority's certificate, for Safari to install
-final class LocalInstallServer: @unchecked Sendable {
-    struct Served {
-        var file: URL
-        var bundleID: String
-        var buildNumber: String
-        var title: String
-        var host: String
+public final class LocalInstallServer: @unchecked Sendable {
+    public struct Served {
+        public var file: URL
+        public var bundleID: String
+        public var buildNumber: String
+        public var title: String
+        public var host: String
+
+        public init(file: URL, bundleID: String, buildNumber: String, title: String, host: String) {
+            self.file = file
+            self.bundleID = bundleID
+            self.buildNumber = buildNumber
+            self.title = title
+            self.host = host
+        }
     }
 
     private let queue = DispatchQueue(label: "axemirror.install")
@@ -30,16 +40,16 @@ final class LocalInstallServer: @unchecked Sendable {
     private var plain: NWListener?
     private var builds: [String: Served] = [:]
     /// Called on the main queue when iOS's installer has fetched something: "manifest", "package".
-    var onFetched: ((_ build: String, _ what: String) -> Void)?
+    public var onFetched: ((_ build: String, _ what: String) -> Void)?
     /// Called on the main queue when a caller of the HTTPS server went away before it asked for
     /// anything. iOS's installer does that when it does not trust the certificate.
-    var onHungUp: (() -> Void)?
+    public var onHungUp: (() -> Void)?
 
-    private(set) var securePort: UInt16 = 0
-    private(set) var plainPort: UInt16 = 0
+    public private(set) var securePort: UInt16 = 0
+    public private(set) var plainPort: UInt16 = 0
 
     /// Starts both listeners on ports the system picks. Nil when the certificate cannot be used.
-    init?(identity: MirrorInstallIdentity) {
+    public init?(identity: MirrorInstallIdentity) {
         authority = identity.authority
         var items: CFArray?
         guard SecPKCS12Import(identity.identity as CFData, [kSecImportExportPassphrase as String: identity.password] as CFDictionary, &items) == errSecSuccess,
@@ -86,7 +96,7 @@ final class LocalInstallServer: @unchecked Sendable {
         self.plainPort = plainPort
     }
 
-    func stop() {
+    public func stop() {
         secure?.cancel()
         plain?.cancel()
     }
@@ -105,7 +115,7 @@ final class LocalInstallServer: @unchecked Sendable {
 
     /// Whether the server still takes connections. iOS closes an app's listeners when it suspends
     /// the app, as it may while the person is in Settings, and they do not come back by themselves.
-    func isAlive() async -> Bool {
+    public func isAlive() async -> Bool {
         guard let port = NWEndpoint.Port(rawValue: securePort) else { return false }
         let connection = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
         return await withCheckedContinuation { continuation in
@@ -135,7 +145,7 @@ final class LocalInstallServer: @unchecked Sendable {
     }
 
     /// Offers a downloaded build to iOS. Returns the address of its manifest.
-    func serve(_ id: String, _ build: Served) -> String {
+    public func serve(_ id: String, _ build: Served) -> String {
         queue.sync { builds[id] = build }
         return "https://\(build.host):\(securePort)/b/\(id)/manifest.plist"
     }
@@ -235,7 +245,8 @@ final class LocalInstallServer: @unchecked Sendable {
         connection.send(content: Self.head(status: status, type: "application/octet-stream", length: total, extra: extra), completion: .contentProcessed { [weak self] error in
             guard error == nil, !bodiless, let self else { try? handle.close(); connection.cancel(); return }
             try? handle.seek(toOffset: UInt64(first))
-            self.pump(connection, id: id, from: handle, left: total, whole: first == 0 && last == Int(size) - 1)
+            // "Whole" is the package's last byte going out: iOS may collect it in ranges.
+            self.pump(connection, id: id, from: handle, left: total, whole: last == Int(size) - 1)
         })
     }
 
@@ -264,7 +275,7 @@ final class LocalInstallServer: @unchecked Sendable {
     }
 
     /// The SHA-256 of a file, in hex, read a megabyte at a time.
-    static func digest(of file: URL) -> String? {
+    public static func digest(of file: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
         var hash = SHA256()

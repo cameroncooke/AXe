@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>AXeKeychainGroup</key>
-	<string>$(AppIdentifierPrefix)com.cameroncooke.axemirror.dev.vpn.shared</string>
+	<string>$(AppIdentifierPrefix)$(AXE_APP_ID).vpn.shared</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>AXe Mirror Dev VPN</string>
+	<string>$(AXE_DISPLAY_NAME) VPN</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -22,6 +22,11 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_remotepairing-pairable-host._tcp</string>
+		<string>_remotepairing._tcp</string>
+	</array>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

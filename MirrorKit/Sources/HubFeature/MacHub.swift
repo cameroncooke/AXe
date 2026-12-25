@@ -1,93 +1,50 @@
+import BuildsFeature
+import MirrorCore
+import MirrorProtocol
+import MirrorSession
+import MirrorUI
+import SimulatorsFeature
 import SwiftUI
 
-/// Where a person can go on a Mac they have connected to.
-enum HubPlace: Hashable {
-    case simulators
-    /// Every simulator on the Mac, one row away from the Simulators screen.
-    case allSimulators
-    /// An app's builds, by its bundle ID.
-    case app(String)
-    /// One build, by its ID.
-    case build(String)
-    /// All the builds of one of an app's groups.
-    case group(MirrorBuildGroupPlace)
-    /// The one-time setup that lets this device install builds.
-    case setup
-}
-
 /// The first screen on a Mac that lets its viewer choose: what the Mac offers, Simulators and
-/// Apps, under the Mac's name and how this device reaches it.
+/// Apps, and whatever the platform adds (`HubDoor`: the iPhone app's Developer VPN), under the
+/// Mac's name and how this device reaches it. Everything a Mac is for is on this one screen.
 ///
-/// Where the screen has the width (an unfolded iPhone Duo or an iPad held sideways), the two are
-/// down one side and what the chosen one holds is beside them: the Mac's simulators, or its apps.
-/// Nothing unfolds and nothing moves. An app opens on a screen of its own (`BuildsPlace`).
+/// Where the screen has the width (an unfolded iPhone Duo or an iPad held sideways), they are
+/// down one side and what the chosen one holds is beside them. Nothing unfolds and nothing moves.
+/// An app opens on a screen of its own (`BuildsPlace`).
 ///
-/// Where it has not, Simulators is a door to a screen of its own, and Apps is a heading: tapping
-/// it brings the Mac's apps out under it and folds them away again. They are folded away to begin
-/// with.
-struct MacHub: View {
-    let session: StreamSession
-    let macName: String
-    @Binding var path: [HubPlace]
+/// Where it has not, Simulators and the platform's section are doors to screens of their own, and
+/// Apps is a heading: tapping it brings the Mac's apps out under it and folds them away again.
+/// They are folded away to begin with.
+public struct MacHub: View {
+    public let session: StreamSession
+    public let macName: String
+    @Binding public var path: [HubPlace]
+    /// What the platform adds beside Simulators and Apps.
+    public var extra: HubDoor?
     /// Leaves this Mac.
-    let close: () -> Void
+    public let close: () -> Void
+    /// On a wide screen: the platform's section is the one shown beside the menu. Kept by the
+    /// screen this is on, which has to know that section is open when the Mac drops away.
+    @Binding private var extraChosen: Bool
     /// Whether the apps are shown: under their heading on a narrow screen, or as what is beside
     /// the menu on a wide one, where Simulators is shown otherwise. Kept from one visit to the next.
     @AppStorage(MacHub.appsOpenKey) private var appsOpen = false
-    static let appsOpenKey = "hub.apps.open"
+    public static let appsOpenKey = "hub.apps.open"
 
-    var body: some View {
+    public var body: some View {
         NavigationStack(path: $path) {
-            SideBySide {
-                ScrollView {
-                    VStack(spacing: 14) {
-                        header
-                            .padding(.top, 8)
-                            .padding(.bottom, 10)
-                        door(apps: false, chooses: true)
-                        door(apps: true, chooses: true)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 24)
-                }
-            } main: {
-                if appsOpen {
-                    ScrollView {
-                        HubApps(session: session, macName: macName, path: $path)
-                            // No wider than reads well, in the middle of the room it has.
-                            .frame(maxWidth: 560)
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 12)
-                    }
-                } else {
-                    SimulatorChooser(session: session, macName: macName, beside: true)
-                }
-            } narrow: {
-                ScrollView {
-                    VStack(spacing: 14) {
-                        header
-                            .padding(.top, 8)
-                            .padding(.bottom, 10)
-                        door(apps: false, chooses: false)
-                        door(apps: true, chooses: false)
-                        if appsOpen { HubApps(session: session, macName: macName, path: $path) }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 24)
-                }
-                .screenColumn()
+            Group {
+                // A device that cannot install the Mac's apps has one thing to choose from, so it
+                // is shown at once: there is no menu of one.
+                if MirrorPlatform.current.installsBuilds { menu } else { SimulatorChooser(session: session, macName: macName, beside: true) }
             }
             // Pulled down, the menu asks the Mac for its simulators and its builds again.
             .refreshable { await session.refresh() }
             .background(Color.black)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Close", systemImage: "xmark", action: close)
-                        .accessibilityIdentifier("stream.close")
-                }
-            }
+            .inlineTitle()
+            .closeItem(close)
             .navigationDestination(for: HubPlace.self) { place in
                 switch place {
                 case .simulators: SimulatorChooser(session: session, macName: macName)
@@ -96,10 +53,23 @@ struct MacHub: View {
                 case .build(let id): BuildsPlace(session: session, macName: macName, app: nil, build: id)
                 case .group(let place): BuildsPlace(session: session, macName: macName, app: place.app, build: nil, only: place)
                 case .setup: LocalInstallSetup(session: session, macName: macName)
+                case .door:
+                    if let extra {
+                        // No wider than reads well: a device turned on its side with this open
+                        // has far more width than its few lines want.
+                        extra.content()
+                            .screenColumn(maxWidth: 560)
+                            .background(Color.black)
+                            .navigationTitle(extra.title)
+                            .inlineTitle()
+                    }
                 }
             }
         }
         .installNotes(session)
+        // On the stack and not on the menu inside it: a screen pushed over the menu ends the
+        // menu's own tasks, and the Developer VPN's screen is one of those.
+        .task { if extra != nil { await followBridge() } }
         // What the Mac could not do is said at the top of the Simulators screen: a failure after
         // choosing from the long list of all of them comes back there, where it can be read.
         .onChange(of: session.choiceProblem != nil) { _, failed in
@@ -120,6 +90,67 @@ struct MacHub: View {
         }
     }
 
+    /// Simulators and Apps, and what the chosen one holds.
+    private var menu: some View {
+            SideBySide {
+                ScrollView {
+                    VStack(spacing: 14) {
+                        header
+                            .padding(.top, 8)
+                            .padding(.bottom, 10)
+                        door(apps: false, chooses: true)
+                        door(apps: true, chooses: true)
+                        if let extra { door(extra, chooses: true) }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 24)
+                }
+            } main: {
+                if extraChosen, let extra {
+                    extra.content()
+                        .screenColumn(maxWidth: 560)
+                } else if appsOpen {
+                    ScrollView {
+                        HubApps(session: session, macName: macName, path: $path)
+                            // No wider than reads well, in the middle of the room it has.
+                            .frame(maxWidth: 560)
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 12)
+                    }
+                } else {
+                    SimulatorChooser(session: session, macName: macName, beside: true)
+                }
+            } narrow: {
+                ScrollView {
+                    VStack(spacing: 14) {
+                        header
+                            .padding(.top, 8)
+                            .padding(.bottom, 10)
+                        door(apps: false, chooses: false)
+                        door(apps: true, chooses: false)
+                        if appsOpen { HubApps(session: session, macName: macName, path: $path) }
+                        if let extra { door(extra, chooses: false) }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 24)
+                }
+                .screenColumn(list: false)
+            }
+    }
+
+    /// While this Mac's screen is open the Mac is asked how far its Wireless Bridge has got: the
+    /// platform's row here and its own screen both say it. Every few seconds, and every second
+    /// while the bridge is part of the way through its steps, when a late answer reads as stuck.
+    private func followBridge() async {
+        while !Task.isCancelled {
+            session.askBridge()
+            let bridge = session.bridge
+            let stepping = bridge?.running == true && bridge?.state != "ready" && bridge?.step != "developerVPN"
+            try? await Task.sleep(for: .seconds(stepping ? 1 : 3))
+        }
+    }
+
     private var header: some View {
         VStack(spacing: 10) {
             Image(systemName: "macbook")
@@ -133,7 +164,7 @@ struct MacHub: View {
                 // A long name takes a second line; it is never cut short to save one.
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("hub.name")
-            ConnectionChip(route: session.stats.route)
+            ConnectionChip(route: session.stats.route, connected: session.state == .connected)
         }
         .frame(maxWidth: .infinity)
     }
@@ -149,10 +180,11 @@ struct MacHub: View {
         let title = simulators ? "Simulators" : "Apps"
         let detail = simulators ? simulatorsLine : buildsLine
         let badge = simulators ? runningBadge : buildsBadge
-        let chosen = chooses && apps == appsOpen
+        let chosen = chooses && !extraChosen && apps == appsOpen
         Button {
             if chooses {
                 appsOpen = apps
+                extraChosen = false
             } else if simulators {
                 path.append(.simulators)
             } else {
@@ -192,6 +224,33 @@ struct MacHub: View {
         .accessibilityValue(chooses ? "" : apps ? (appsOpen ? "Shown" : "Hidden") : "")
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier(simulators ? "hub.simulators" : "hub.builds")
+    }
+
+    /// The platform's section, as a row like the other two: a door to a screen of its own, or,
+    /// with `chooses`, what is shown beside the menu.
+    private func door(_ extra: HubDoor, chooses: Bool) -> some View {
+        let chosen = chooses && extraChosen
+        return Button {
+            if chooses { extraChosen = true } else { path.append(.door) }
+        } label: {
+            HStack(spacing: chooses ? 12 : 16) {
+                tile(extra.icon, extra.tint, size: chooses ? 44 : 58)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(extra.title).font(chooses ? .headline : .title3.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                    extra.status().font(chooses ? .footnote : .subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !chooses {
+                    Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(.tertiary)
+                }
+            }
+            .padding(chooses ? 12 : 16)
+            .background(chosen ? Color.accentColor.opacity(0.3) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: chooses ? 20 : 24, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: chooses ? 20 : 24, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityIdentifier("hub.door")
     }
 
     private func tile(_ icon: String, _ tint: Color, size: CGFloat) -> some View {
@@ -238,19 +297,31 @@ struct MacHub: View {
         guard !session.builds.isEmpty else { return nil }
         return session.builds.count == 1 ? "1 BUILD" : "\(session.builds.count) BUILDS"
     }
+
+    public init(session: StreamSession, macName: String, path: Binding<[HubPlace]>, extra: HubDoor? = nil,
+                extraChosen: Binding<Bool> = .constant(false), close: @escaping () -> Void) {
+        self.session = session
+        self.macName = macName
+        self._path = path
+        self.extra = extra
+        self._extraChosen = extraChosen
+        self.close = close
+    }
 }
 
 /// How this device reaches the Mac: straight to it, or through a relay. It is there from the
 /// start, saying only "Connected" for the moment it takes to learn which, so that nothing on the
 /// screen moves down when it is known.
-struct ConnectionChip: View {
-    let route: String
+public struct ConnectionChip: View {
+    public let route: String
+    /// False while the Mac is being reached again, with its menu kept on screen.
+    public let connected: Bool
 
-    var body: some View {
+    public var body: some View {
         let direct = route == "Direct"
         HStack(spacing: 6) {
-            Circle().fill(route.isEmpty ? Color.gray : direct ? Color.green : Color.orange).frame(width: 7, height: 7)
-            Text(route.isEmpty ? "Connected" : direct ? "Connected directly" : "Connected through a relay")
+            Circle().fill(!connected || route.isEmpty ? Color.gray : direct ? Color.green : Color.orange).frame(width: 7, height: 7)
+            Text(!connected ? "Reconnecting" : route.isEmpty ? "Connected" : direct ? "Connected directly" : "Connected through a relay")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
         }
@@ -258,5 +329,10 @@ struct ConnectionChip: View {
         .background(Color.white.opacity(0.08), in: Capsule())
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("hub.connection")
+    }
+
+    public init(route: String, connected: Bool = true) {
+        self.route = route
+        self.connected = connected
     }
 }

@@ -1,29 +1,19 @@
+import MirrorCore
+import MirrorProtocol
+import MirrorSession
+import MirrorUI
+import PairingFeature
+import StreamFeature
 import SwiftUI
-
-@main
-struct AXeMirrorApp: App {
-    @State private var model = AppModel()
-
-    var body: some Scene {
-        WindowGroup {
-            HomeView(model: model)
-                .task { await model.loadSettings() }
-        }
-    }
-}
 
 /// The first screen: a picture of what the app does, with the Macs this device is paired with, or
 /// a welcome when there are none.
 struct HomeView: View {
-    let model: AppModel
+    let model: MirrorModel
     @State private var stream: StreamDestination?
     @State private var pairing = false
     @State private var showingAbout = false
     @State private var forgetting: PairedHost?
-#if AXE_MIRROR_VPN
-    @State private var vpnHost: PairedHost?
-    @State private var pairAfterVPN = false
-#endif
 
     var body: some View {
         NavigationStack {
@@ -57,39 +47,24 @@ struct HomeView: View {
                         Button { pairing = true } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "qrcode.viewfinder")
-#if AXE_MIRROR_VPN
-                                Text("Add Mac")
-#else
                                 Text("Pair")
-#endif
                             }
                             .font(.subheadline.weight(.semibold))
                         }
-#if AXE_MIRROR_VPN
-                        .accessibilityLabel("Pair another Mac")
-#else
                         .accessibilityLabel("Pair a Mac")
-#endif
                         .accessibilityIdentifier("home.pairToolbar")
                     }
                 }
             }
         }
         .fullScreenCover(item: $stream) { destination in
-            StreamScreen(destination: destination, model: model) { pairing = true }
+            // Named, not trailing: a trailing closure is taken as the screen's last one, `onClose`.
+            StreamScreen(destination: destination, model: model, extra: door(for: destination), onPairAgain: { pairing = true })
         }
         .sheet(isPresented: $pairing) { PairView(model: model) }
         .sheet(isPresented: $showingAbout) { AboutView(model: model) }
 #if AXE_MIRROR_VPN
-        .modifier(VPNStatusMonitor(vpn: model.vpn))
-        .sheet(item: $vpnHost, onDismiss: {
-            if pairAfterVPN {
-                pairAfterVPN = false
-                pairing = true
-            }
-        }) { host in
-            MirrorVPNView(host: host, vpn: model.vpn, hosts: model.hosts) { pairAfterVPN = true }
-        }
+        .modifier(VPNStatusMonitor(vpn: AppVPN.shared.manager))
         .alert("Could not remove the previous VPN", isPresented: Binding(
             get: { model.vpnRemovalError != nil }, set: { if !$0 { model.vpnRemovalError = nil } }
         )) {
@@ -97,6 +72,19 @@ struct HomeView: View {
         } message: {
             Text("\(model.vpnRemovalError ?? "") Check the AXe Mirror VPN in Settings before you reconnect.")
         }
+#endif
+    }
+
+    /// What this app adds to a Mac's screen beside its simulators and its apps: the Developer VPN.
+    private func door(for destination: StreamDestination) -> HubDoor? {
+#if AXE_MIRROR_VPN
+        guard !destination.isDemo else { return nil }
+        return DeveloperVPNDoor.make(model: model, hostID: destination.target.hostID) {
+            stream = nil
+            pairing = true
+        }
+#else
+        return nil
 #endif
     }
 
@@ -135,15 +123,6 @@ struct HomeView: View {
     private func welcomeHero(width: CGFloat) -> some View {
         VStack(spacing: 8) {
             Artwork(scene: .mirroring, width: width)
-#if AXE_MIRROR_VPN
-            Text("Pair your first Mac")
-                .font(.title2.weight(.bold))
-                .multilineTextAlignment(.center)
-            Text("Pair once for Mirror and Developer VPN. You choose when to use each one.")
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-#else
             Text("Your simulator, in your hand")
                 .font(.title2.weight(.bold))
                 .multilineTextAlignment(.center)
@@ -151,7 +130,6 @@ struct HomeView: View {
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-#endif
         }
     }
 
@@ -159,8 +137,8 @@ struct HomeView: View {
         VStack(spacing: tight ? 10 : 18) {
             VStack(alignment: .leading, spacing: tight ? 8 : 14) {
                 step(1, "Install AXe on your Mac.", detail: "axe-cli.com")
-                step(2, "Run this in Terminal:", detail: "axe remote pair")
-                step(3, "Scan the code it shows, then start the host:", detail: "axe remote")
+                step(2, "Open it and turn on AXe Server.", command: "axe remote")
+                step(3, "Choose Pair a Device, then scan the code.", command: "axe remote pair")
             }
             .padding(tight ? 12 : 18)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -198,7 +176,9 @@ struct HomeView: View {
         }
     }
 
-    private func step(_ number: Int, _ text: String, detail: String) -> some View {
+    /// One step of setting up. `detail` is something to go to; `command` is what does the same
+    /// step for someone who uses axe without the app.
+    private func step(_ number: Int, _ text: String, detail: String? = nil, command: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("\(number)")
                 .font(.subheadline.weight(.bold))
@@ -207,7 +187,12 @@ struct HomeView: View {
                 .background(Color.accentColor, in: Circle())
             VStack(alignment: .leading, spacing: 3) {
                 Text(text).font(.subheadline)
-                Text(detail).font(.subheadline.monospaced().weight(.semibold)).textSelection(.enabled)
+                if let detail { Text(detail).font(.subheadline.monospaced().weight(.semibold)).textSelection(.enabled) }
+                if let command {
+                    (Text("Without the app: ").font(.footnote) + Text(command).font(.footnote.monospaced().weight(.semibold)))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
             }
         }
         .accessibilityElement(children: .combine)
@@ -221,27 +206,14 @@ struct HomeView: View {
             ScrollView {
                 Group {
                     if balance.wide {
-#if AXE_MIRROR_VPN
-                        HStack(alignment: .center, spacing: 24) {
-                            hero(width: balance.short ? 180 : 240).frame(maxWidth: 290)
-                            macs.frame(maxWidth: 390)
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(maxWidth: .infinity, minHeight: proxy.size.height * 0.9)
-#else
                         HStack(alignment: .center, spacing: 44) {
                             hero(width: balance.short ? 220 : 300).frame(width: 330)
                             macs.frame(width: 390)
                         }
                         .frame(maxWidth: .infinity, minHeight: proxy.size.height * 0.9)
-#endif
                     } else {
                         VStack(spacing: 24) {
-#if AXE_MIRROR_VPN
-                            hero(width: balance.short ? 120 : 172)
-#else
                             hero(width: 250)
-#endif
                             macs
                         }
                         .padding(.horizontal, 18)
@@ -260,47 +232,25 @@ struct HomeView: View {
             Button("Forget This Mac", role: .destructive) { model.remove(host) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("This device will have to be paired again before it can connect. On the Mac, axe remote unpair removes this device from its list.")
+            Text("This device will have to be paired again before it can connect. On the Mac, remove this device in AXe’s Settings under Devices, or run axe remote unpair.")
         }
     }
 
     private func hero(width: CGFloat) -> some View {
         VStack(spacing: 8) {
             Artwork(scene: .mirroring, width: width)
+            Text("Your simulator, in your hand").font(.title2.weight(.bold)).multilineTextAlignment(.center)
 #if AXE_MIRROR_VPN
-            Text("Your paired Macs").font(.title2.weight(.bold)).multilineTextAlignment(.center)
-            Text("Use Mirror for simulators and builds. Turn on Developer VPN to let Xcode reach this device.")
+            Text("Connect to a Mac for its simulators, its builds and the Developer VPN.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
 #else
-            Text("Your simulator, in your hand").font(.title2.weight(.bold)).multilineTextAlignment(.center)
-            Text("Open a Mac to use its simulators and install its builds.")
+            Text("Connect to a Mac to use its simulators and install its builds.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
 #endif
         }
     }
 
     private var macs: some View {
-#if AXE_MIRROR_VPN
-        VStack(spacing: 14) {
-            ForEach(model.hosts) { host in
-                DeveloperMacCard(
-                    host: host, vpn: model.vpn,
-                    mirror: { stream = model.destination(for: host) },
-                    developerVPN: { vpnHost = host },
-                    forget: { forgetting = host }
-                )
-            }
-            Button("Pair Another Mac", systemImage: "qrcode.viewfinder") { pairing = true }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .accessibilityIdentifier("home.pairAnother")
-            if let demo = model.demo {
-                Button("Try the Demo", systemImage: "play.circle") { stream = demo }
-                    .accessibilityIdentifier("home.demo")
-            }
-        }
-#else
         VStack(alignment: .leading, spacing: 10) {
             Text("Your Macs").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 6)
             ForEach(model.hosts) { macCard($0) }
@@ -320,15 +270,13 @@ struct HomeView: View {
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             .padding(.top, 4)
-            Text("Start the host on your Mac with **axe remote**, then tap Connect.")
+            Text("Turn on AXe Server in AXe on your Mac, or run **axe remote**, then tap Connect.")
                 .font(.footnote).foregroundStyle(.secondary).padding(.leading, 6).padding(.top, 2)
         }
-#endif
     }
 
-#if !AXE_MIRROR_VPN
-    /// One paired Mac. The card connects; forgetting the Mac is behind the three dots, or a press
-    /// and hold.
+    /// One paired Mac. The card connects, and everything the Mac is for is on the screen that
+    /// opens; forgetting the Mac is behind the three dots, or a press and hold.
     private func macCard(_ host: PairedHost) -> some View {
         HStack(spacing: 4) {
             Button {
@@ -343,8 +291,12 @@ struct HomeView: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(host.name).font(.headline).foregroundStyle(Color.primary).lineLimit(2).multilineTextAlignment(.leading)
+#if AXE_MIRROR_VPN
+                        MacSubtitle(host: host, vpn: AppVPN.shared.manager).font(.footnote)
+#else
                         Text("Paired \(host.paired.formatted(date: .abbreviated, time: .omitted))")
                             .font(.footnote).foregroundStyle(Color.secondary)
+#endif
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Text("Connect")
@@ -376,12 +328,11 @@ struct HomeView: View {
             Button("Forget This Mac", systemImage: "trash", role: .destructive) { forgetting = host }
         }
     }
-#endif
 }
 
 /// Version, links and the short story of how the app works.
 struct AboutView: View {
-    let model: AppModel
+    let model: MirrorModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {

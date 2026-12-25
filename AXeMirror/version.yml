@@ -1,0 +1,5 @@
+# AXe Mirror's version and build number, for every variant of the app and for the tunnel inside it.
+settings:
+  base:
+    MARKETING_VERSION: "1.3"
+    CURRENT_PROJECT_VERSION: "92"

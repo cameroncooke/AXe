@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import Foundation
 import IrohLib
+import MirrorProtocol
 import Network
 import VideoToolbox
 
@@ -16,14 +17,19 @@ import VideoToolbox
 /// it sends its list (`onSimulators`), and `choose` opens, boots or creates one. See
 /// `MirrorSimulatorList`.
 /// Everything here runs on one private queue; the callbacks are delivered on the main queue.
-final class MirrorClient: @unchecked Sendable {
+public final class MirrorClient: @unchecked Sendable {
     /// Where to find the Mac: its ID and the relays to try, most likely first.
-    struct Target: Equatable {
-        var hostID: String
-        var relays: [String]
+    public struct Target: Equatable {
+        public var hostID: String
+        public var relays: [String]
+
+        public init(hostID: String, relays: [String]) {
+            self.hostID = hostID
+            self.relays = relays
+        }
     }
 
-    enum State: Equatable {
+    public enum State: Equatable {
         case connecting
         case connected
         /// The connection was lost, or has not been made after `attempts` tries; still trying.
@@ -35,55 +41,89 @@ final class MirrorClient: @unchecked Sendable {
         case refused(Refusal)
     }
 
-    enum Refusal: Equatable { case notPaired, busy }
+    public enum Refusal: Equatable { case notPaired, busy }
 
-    struct Stats: Equatable {
-        var framesPerSecond = 0
-        var megabits = 0.0
-        var route = ""              // "Direct" or "Relay"
-        var roundTripMs = 0
-        var width = 0, height = 0
+    public struct Stats: Equatable {
+        public var framesPerSecond = 0
+        public var megabits = 0.0
+        public var route = ""              // "Direct" or "Relay"
+        public var roundTripMs = 0
+        public var width = 0, height = 0
+
+        public init(framesPerSecond: Int = 0, megabits: Double = 0, route: String = "", roundTripMs: Int = 0, width: Int = 0, height: Int = 0) {
+            self.framesPerSecond = framesPerSecond
+            self.megabits = megabits
+            self.route = route
+            self.roundTripMs = roundTripMs
+            self.width = width
+            self.height = height
+        }
     }
 
     /// The simulator the Mac is showing, as it says when a stream starts. A Mac with an AXe from
     /// before the list existed names no simulator, and `udid` is then empty.
-    struct Showing: Equatable {
-        var udid: String
-        var name: String
-        var canChoose: Bool         // the Mac lets this viewer go back to its list of simulators
-        var model = ""              // the kind of device, such as "iPad Air 11-inch (M4)"; empty from an older Mac
-        var canRotate = false       // the Mac turns the simulator when asked
-        var hasHinge = false        // an iPhone Duo: the Mac folds it when asked and says which screen is shown
-        var os = ""                 // its iOS version, such as "iOS 27.3"; empty from an older Mac
-        var osBuild = ""            // that version's build, such as "24D5040f"
-        var scale = 0.0             // its screen's pixels to a point; 0 from an older Mac
-        var isIPad: Bool { model.hasPrefix("iPad") }
+    public struct Showing: Equatable {
+        public var udid: String
+        public var name: String
+        public var canChoose: Bool         // the Mac lets this viewer go back to its list of simulators
+        public var model = ""              // the kind of device, such as "iPad Air 11-inch (M4)"; empty from an older Mac
+        public var canRotate = false       // the Mac turns the simulator when asked
+        public var hasHinge = false        // an iPhone Duo: the Mac folds it when asked and says which screen is shown
+        public var os = ""                 // its iOS version, such as "iOS 27.3"; empty from an older Mac
+        public var osBuild = ""            // that version's build, such as "24D5040f"
+        public var scale = 0.0             // its screen's pixels to a point; 0 from an older Mac
+        public var isIPad: Bool { model.hasPrefix("iPad") }
+
+        public init(udid: String, name: String, canChoose: Bool, model: String = "", canRotate: Bool = false, hasHinge: Bool = false, os: String = "", osBuild: String = "", scale: Double = 0) {
+            self.udid = udid
+            self.name = name
+            self.canChoose = canChoose
+            self.model = model
+            self.canRotate = canRotate
+            self.hasHinge = hasHinge
+            self.os = os
+            self.osBuild = osBuild
+            self.scale = scale
+        }
     }
 
-    var onState: ((State) -> Void)?
-    var onStats: ((Stats) -> Void)?
-    var onVideoSize: ((CGSize) -> Void)?
-    var onShowing: ((Showing) -> Void)?
+    public var onState: ((State) -> Void)?
+    public var onStats: ((Stats) -> Void)?
+    public var onVideoSize: ((CGSize) -> Void)?
+    public var onShowing: ((Showing) -> Void)?
     /// A frame of the simulator now shown is on screen already: called right after `onShowing`.
-    var onPicture: (() -> Void)?
+    public var onPicture: (() -> Void)?
     /// The Mac's simulators: it is waiting for this viewer to choose one.
-    var onSimulators: ((MirrorSimulatorList) -> Void)?
-    var onProgress: ((MirrorSimulatorProgress) -> Void)?
+    public var onSimulators: ((MirrorSimulatorList) -> Void)?
+    public var onProgress: ((MirrorSimulatorProgress) -> Void)?
     /// Which screen the picture is and how far the hinge is open.
-    var onScreen: ((MirrorScreenState) -> Void)?
+    public var onScreen: ((MirrorScreenState) -> Void)?
     /// Whether the simulator is answering the Mac.
-    var onHealth: ((MirrorSimulatorHealth) -> Void)?
+    public var onHealth: ((MirrorSimulatorHealth) -> Void)?
     /// How busy the Mac is.
-    var onHostLoad: ((MirrorHostLoad) -> Void)?
+    public var onHostLoad: ((MirrorHostLoad) -> Void)?
     /// The app builds the Mac offers to install on this device.
-    var onBuilds: (([MirrorBuild]) -> Void)?
+    public var onBuilds: (([MirrorBuild]) -> Void)?
     /// The certificate this device serves builds to iOS with, from the Mac.
-    var onInstallIdentity: ((MirrorInstallIdentity) -> Void)?
+    /// Another of the Mac's devices passed a build on to this one.
+    public var onBuildOffered: ((MirrorBuildOffer) -> Void)?
+    /// What this app tells the Mac it is and can do. Set before `start`.
+    public var hello: MirrorHello?
+    /// This device's Developer VPN identity, in a build that has the VPN. Set before `start`.
+    public var vpnDeviceID: String?
+    /// The Mac said what it is and can do, as it does once for each connection, and gave its
+    /// Developer VPN's identity if this device gave its own. An older Mac never does.
+    public var onHello: ((MirrorHello, _ vpnHostID: String?) -> Void)?
+    /// The Mac said whether its Wireless Bridge is running.
+    public var onBridgeState: ((MirrorBridgeState) -> Void)?
+    /// Who the Mac told of a build this device passed on.
+    public var onOfferResult: ((MirrorBuildOfferResult) -> Void)?
+    public var onInstallIdentity: ((MirrorInstallIdentity) -> Void)?
     /// The Mac could not make that certificate, and why.
-    var onInstallIdentityFailed: ((String) -> Void)?
+    public var onInstallIdentityFailed: ((String) -> Void)?
     /// A piece of a build asked for with `fetchBuild`, or why it could not be sent.
-    var onBuildPiece: ((MirrorBuildPiece) -> Void)?
-    var onFetchFailed: ((MirrorBuildFetchFailure) -> Void)?
+    public var onBuildPiece: ((MirrorBuildPiece) -> Void)?
+    public var onFetchFailed: ((MirrorBuildFetchFailure) -> Void)?
 
     private let queue = DispatchQueue(label: "axemirror.client")
     private let target: Target
@@ -110,7 +150,7 @@ final class MirrorClient: @unchecked Sendable {
     /// How long the Mac may say nothing before the connection is dropped and made again. Left to
     /// itself the connection takes about half a minute to notice, and all that time the app would
     /// look connected while nothing it sent arrived.
-    static let silenceLimit = 15.0
+    public static let silenceLimit = 15.0
 
     private var endpoint: Endpoint?
     private var connection: Connection?
@@ -144,7 +184,7 @@ final class MirrorClient: @unchecked Sendable {
     private var watching: String?
 
     /// `ownRelays` are the relays this device itself listens on; empty means iroh's public relays.
-    init(target: Target, identity: Data, ownRelays: [String], renderer: AVSampleBufferVideoRenderer) {
+    public init(target: Target, identity: Data, ownRelays: [String], renderer: AVSampleBufferVideoRenderer) {
         self.target = target
         self.identity = identity
         self.ownRelays = ownRelays
@@ -155,7 +195,7 @@ final class MirrorClient: @unchecked Sendable {
 
     // MARK: Starting and stopping
 
-    func start() {
+    public func start() {
         pathMonitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             let had = self.network
@@ -178,7 +218,7 @@ final class MirrorClient: @unchecked Sendable {
     }
 
     /// Ends the connection for good. The Mac sees the viewer leave at once.
-    func stop() {
+    public func stop() {
         queue.async { [self] in
             stopped = true
             generation += 1
@@ -199,7 +239,7 @@ final class MirrorClient: @unchecked Sendable {
 
     /// Also shows every frame on these renderers, until it is called again; an empty list stops it.
     /// Each is flushed when it is dropped, so it does not hold a stale picture.
-    func mirror(to renderers: [AVSampleBufferVideoRenderer]) {
+    public func mirror(to renderers: [AVSampleBufferVideoRenderer]) {
         queue.async { [self] in
             for old in mirrors where !renderers.contains(where: { $0 === old }) { old.flush(removingDisplayedImage: true, completionHandler: nil) }
             let added = renderers.filter { new in !mirrors.contains(where: { $0 === new }) }
@@ -209,7 +249,7 @@ final class MirrorClient: @unchecked Sendable {
     }
 
     /// The size, in pixels, of the area the picture is shown in. The Mac sizes the video to fit it.
-    func setPane(_ size: CGSize, displayHertz: Int) {
+    public func setPane(_ size: CGSize, displayHertz: Int) {
         queue.async { [self] in
             self.displayHertz = displayHertz
             guard size != paneSize else { return }
@@ -221,7 +261,7 @@ final class MirrorClient: @unchecked Sendable {
     /// Sends one touch. `points` are in the picture view's coordinates and `viewSize` is that view's
     /// size; the view shows exactly the picture, so a point's share of the view is its share of the
     /// simulator's screen. Kinds: 1 down, 2 up, 3 cancel, 4 move, 5 a second finger joining the first.
-    func touch(kind: UInt8, points: [CGPoint], in viewSize: CGSize, at time: TimeInterval) {
+    public func touch(kind: UInt8, points: [CGPoint], in viewSize: CGSize, at time: TimeInterval) {
         queue.async { [self] in
             guard viewSize.width > 0, viewSize.height > 0, !points.isEmpty else { return }
             let fractions = points.prefix(2).map { point in
@@ -233,30 +273,42 @@ final class MirrorClient: @unchecked Sendable {
 
     /// Presses one of the simulator's hardware buttons: 2 Home, 3 Lock. Two Home presses in one
     /// message open the app switcher.
-    func pressButton(_ button: UInt8, count: UInt8 = 1) {
+    public func pressButton(_ button: UInt8, count: UInt8 = 1) {
         queue.async { [self] in send(MirrorMessage.button, Data([button, count])) }
+    }
+
+    /// A key of this device's own keyboard went down or came up, by its number on the USB keyboard
+    /// page. The simulator takes it as its hardware keyboard's.
+    public func pressKey(usage: UInt32, isDown: Bool) {
+        guard let key = MirrorKey(usage: usage, isDown: isDown) else { return }
+        queue.async { [self] in send(MirrorMessage.key, key.payload) }
     }
 
     // MARK: Choosing a simulator
 
     /// Asks the Mac for its list of simulators again.
-    func requestSimulators() {
+    public func requestSimulators() {
         queue.async { [self] in send(MirrorMessage.list, Data()) }
     }
 
     /// Asks the Mac for the builds it offers; it sends them again whenever they change. A Mac
     /// that knows nothing of builds ignores this.
-    func requestBuilds() {
+    /// Asks the Mac whether its Wireless Bridge is running. A Mac without one does not answer.
+    public func requestBridgeState() {
+        queue.async { [self] in send(MirrorMessage.bridgeAsk, Data()) }
+    }
+
+    public func requestBuilds() {
         queue.async { [self] in send(MirrorMessage.listBuilds, Data()) }
     }
 
     /// Asks the Mac for the certificate this device serves builds to iOS with.
-    func requestInstallIdentity() {
+    public func requestInstallIdentity() {
         queue.async { [self] in send(MirrorMessage.installIdentityRequest, Data()) }
     }
 
     /// Asks the Mac for one piece of a build's file. The piece comes back through `onBuildPiece`.
-    func fetchBuild(_ id: String, offset: Int) {
+    public func fetchBuild(_ id: String, offset: Int) {
         queue.async { [self] in
             guard let data = try? JSONEncoder().encode(MirrorBuildFetch(id: id, offset: offset, length: MirrorBuildFetch.largest)) else { return }
             send(MirrorMessage.fetchBuild, data)
@@ -264,7 +316,15 @@ final class MirrorClient: @unchecked Sendable {
     }
 
     /// Tells the Mac that Install was tapped on a build, so whoever published it can see that.
-    func reportInstall(_ id: String) {
+    /// Asks the Mac to pass a build on to its other devices. Who was told comes back through `onOfferResult`.
+    public func offerBuild(_ id: String) {
+        queue.async { [self] in
+            guard let data = try? JSONEncoder().encode(MirrorBuildInstall(id: id)) else { return }
+            send(MirrorMessage.offerBuild, data)
+        }
+    }
+
+    public func reportInstall(_ id: String) {
         queue.async { [self] in
             guard let data = try? JSONEncoder().encode(MirrorBuildInstall(id: id)) else { return }
             send(MirrorMessage.installing, data)
@@ -273,7 +333,7 @@ final class MirrorClient: @unchecked Sendable {
 
     /// Opens a simulator, or creates one; the Mac boots it first if it has to. The stream starting
     /// says it worked, and `onProgress` says how far the Mac has got or why it failed.
-    func choose(_ choice: MirrorSimulatorChoice) {
+    public func choose(_ choice: MirrorSimulatorChoice) {
         queue.async { [self] in
             guard let data = try? JSONEncoder().encode(choice) else { return }
             forgetPicture()
@@ -283,7 +343,7 @@ final class MirrorClient: @unchecked Sendable {
 
     /// Turns the simulator: `MirrorRotationRequest.left` or `.right` for a quarter turn, `.landscape`
     /// or `.portrait` to make it so. The picture changes shape when the screen has turned.
-    func rotate(_ to: String) {
+    public func rotate(_ to: String) {
         queue.async { [self] in
             guard let data = try? JSONEncoder().encode(MirrorRotationRequest(to: to)) else { return }
             send(MirrorMessage.rotate, data)
@@ -291,7 +351,7 @@ final class MirrorClient: @unchecked Sendable {
     }
 
     /// Folds an iPhone Duo simulator. The picture, and `onScreen`, show what happened.
-    func fold(_ request: MirrorFoldRequest) {
+    public func fold(_ request: MirrorFoldRequest) {
         queue.async { [self] in
             guard let data = try? JSONEncoder().encode(request) else { return }
             send(MirrorMessage.fold, data)
@@ -299,7 +359,7 @@ final class MirrorClient: @unchecked Sendable {
     }
 
     /// Stops watching the simulator and goes back to the Mac's list. The simulator stays booted.
-    func leaveSimulator() {
+    public func leaveSimulator() {
         queue.async { [self] in
             forgetPicture()
             send(MirrorMessage.leave, Data())
@@ -308,7 +368,7 @@ final class MirrorClient: @unchecked Sendable {
 
     /// Shuts a simulator down or deletes it on the Mac. The Mac answers with its list as it then
     /// is. Naming the simulator on screen leaves it first.
-    func manage(_ action: MirrorSimulatorAction) {
+    public func manage(_ action: MirrorSimulatorAction) {
         queue.async { [self] in
             guard let data = try? JSONEncoder().encode(action) else { return }
             if let watching, UUID(uuidString: watching) == UUID(uuidString: action.udid) { forgetPicture() }
@@ -328,7 +388,7 @@ final class MirrorClient: @unchecked Sendable {
         for mirror in mirrors { mirror.flush(removingDisplayedImage: true, completionHandler: nil) }
     }
 
-    func enteredBackground() {
+    public func enteredBackground() {
         queue.async { [self] in
             appState = "background"
             sendInfo()
@@ -336,7 +396,7 @@ final class MirrorClient: @unchecked Sendable {
     }
 
     /// A decoder session does not survive the background, so the picture restarts from a keyframe.
-    func enteredForeground() {
+    public func enteredForeground() {
         queue.async { [self] in
             appState = "active"
             lastHeard = Self.now()      // nothing was read while in the background
@@ -479,7 +539,7 @@ final class MirrorClient: @unchecked Sendable {
     }
 
     /// Tries again after a refusal, for example once the user has paired or the demo is free.
-    func retry() {
+    public func retry() {
         queue.async { [self] in
             guard !stopped else { return }
             attempts = 0
@@ -549,6 +609,15 @@ final class MirrorClient: @unchecked Sendable {
                     case MirrorMessage.frame: decode(payload, received: received)
                     case MirrorMessage.pong: pong(payload)
                     case MirrorMessage.sessionInfo: showing(payload)
+                    case MirrorMessage.hello:
+                        guard let hello = try? JSONDecoder().decode(MirrorHello.self, from: payload) else { return }
+                        // Only one this device asked for, and only one that could be a VPN's.
+                        let vpn = (try? JSONDecoder().decode(MirrorGreeting.self, from: payload))?.vpnHostID
+                            .flatMap { vpnDeviceID != nil && MirrorVPNIdentity.isValid($0, besides: target.hostID) ? $0 : nil }
+                        DispatchQueue.main.async { [weak self] in self?.onHello?(hello, vpn) }
+                    case MirrorMessage.bridgeState:
+                        guard let state = try? JSONDecoder().decode(MirrorBridgeState.self, from: payload) else { return }
+                        DispatchQueue.main.async { [weak self] in self?.onBridgeState?(state) }
                     case MirrorMessage.simulators: simulators(payload)
                     case MirrorMessage.progress:
                         guard let progress = try? JSONDecoder().decode(MirrorSimulatorProgress.self, from: payload) else { return }
@@ -565,6 +634,12 @@ final class MirrorClient: @unchecked Sendable {
                     case MirrorMessage.builds:
                         guard let list = try? JSONDecoder().decode(MirrorBuildList.self, from: payload) else { return }
                         DispatchQueue.main.async { [weak self] in self?.onBuilds?(list.builds) }
+                    case MirrorMessage.buildOffered:
+                        guard let offer = try? JSONDecoder().decode(MirrorBuildOffer.self, from: payload) else { return }
+                        DispatchQueue.main.async { [weak self] in self?.onBuildOffered?(offer) }
+                    case MirrorMessage.offerResult:
+                        guard let result = try? JSONDecoder().decode(MirrorBuildOfferResult.self, from: payload) else { return }
+                        DispatchQueue.main.async { [weak self] in self?.onOfferResult?(result) }
                     case MirrorMessage.installIdentity:
                         guard let identity = try? JSONDecoder().decode(MirrorInstallIdentity.self, from: payload) else { return }
                         DispatchQueue.main.async { [weak self] in self?.onInstallIdentity?(identity) }
@@ -614,7 +689,7 @@ final class MirrorClient: @unchecked Sendable {
     }
 
     /// No simulator is being watched any more: a connection made again will not name one.
-    func stoppedWatching() {
+    public func stoppedWatching() {
         queue.async { [self] in watching = nil }
     }
 
@@ -683,6 +758,8 @@ final class MirrorClient: @unchecked Sendable {
             "chooser": true,        // this app can show the Mac's list of simulators
         ]
         if let watching { info["resume"] = watching }
+        if let hello { info["hello"] = ["product": hello.product, "version": hello.version, "features": hello.features] }
+        if let vpnDeviceID { info["vpnDeviceID"] = vpnDeviceID }
         if let path = connection?.paths().first(where: { $0.isSelected }) {
             info["path"] = path.isRelay ? "relay" : "direct"
             info["pathRttMs"] = Int(path.rttMs)

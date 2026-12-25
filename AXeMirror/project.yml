@@ -1,63 +1,65 @@
+# AXe Mirror as it ships: the viewer, and the Developer VPN that lets Xcode on a paired Mac reach
+# this device. Everything but the VPN is in project-novpn.yml; the version is in version.yml.
+include:
+  - project-novpn.yml
 name: AXeMirror
-options:
-  deploymentTarget:
-    iOS: "17.5"
-packages:
-  IrohFFI:
-    url: https://github.com/n0-computer/iroh-ffi
-    exactVersion: 1.2.0
 targets:
   AXeMirror:
-    type: application
+    sources:
+      - VPN
+      - path: ../AXeVPNAgent/Shared
+      - path: ../AXeVPNAgent/App/VPNManager.swift
+    dependencies:
+      - sdk: NetworkExtension.framework
+      - target: AXeMirrorTunnel
+        embed: true
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) AXE_MIRROR AXE_MIRROR_VPN
+        CODE_SIGN_ENTITLEMENTS: MirrorVPN.entitlements
+    info:
+      properties:
+        # What the VPN extension uses for first-time Xcode pairing (see AXeMirrorTunnel).
+        NSBonjourServices:
+          - _remotepairing-pairable-host._tcp
+          - _remotepairing._tcp
+  AXeMirrorTunnel:
+    type: app-extension
     platform: iOS
     sources:
-      - Sources
-      - Resources
-      # The protocol files the app shares with the Mac's axe remote command.
-      - path: ../Sources/AXe/Mirror/Shared
+      - path: ../AXeVPNAgent/Tunnel
+      - path: ../AXeVPNAgent/Shared
+      - path: ../AXeVPNAgent/Relay
+      # What the Mac and the device say to each other about first-time pairing. The app has the
+      # same file in MirrorProtocol; the extension does not link MirrorKit.
+      - path: ../Sources/AXe/Mirror/Shared/DeveloperPairing.swift
     dependencies:
       - package: IrohFFI
         product: IrohLib
-      - sdk: SystemConfiguration.framework
-      - sdk: Network.framework
-    info:
-      path: Info.plist
-      properties:
-        CFBundleDisplayName: AXe Mirror
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        UILaunchScreen: {}
-        CADisableMinimumFrameDurationOnPhone: true
-        ITSAppUsesNonExemptEncryption: false
-        LSApplicationCategoryType: public.app-category.developer-tools
-        UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
-        UISupportedInterfaceOrientations:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
-        UISupportedInterfaceOrientations~ipad:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationPortraitUpsideDown
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
-        # The trust tutorial goes on playing in Picture in Picture while the person is in Settings.
-        UIBackgroundModes:
-          - audio
-        NSCameraUsageDescription: AXe Mirror uses the camera to scan the pairing code shown on your Mac.
-        NSLocalNetworkUsageDescription: AXe Mirror connects directly to your Mac when both are on the same network.
+      - sdk: NetworkExtension.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.cameroncooke.axemirror
-        PRODUCT_NAME: AXe Mirror
+        PRODUCT_BUNDLE_IDENTIFIER: $(AXE_APP_ID).tunnel
+        CODE_SIGN_ENTITLEMENTS: MirrorTunnel.entitlements
         DEVELOPMENT_TEAM: BR6WD3M6ZD
         CODE_SIGN_STYLE: Automatic
-        MARKETING_VERSION: "1.2.1"
-        CURRENT_PROJECT_VERSION: "63"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) AXE_MIRROR
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        ENABLE_USER_SCRIPT_SANDBOXING: YES
-        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: MirrorTunnel-Info.plist
+      properties:
+        CFBundleDisplayName: $(AXE_DISPLAY_NAME) VPN
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AXeKeychainGroup: $(AppIdentifierPrefix)$(AXE_APP_ID).vpn.shared
+        # For first-time Xcode pairing the extension lists the Mac on this device alone, under
+        # the service type Settings looks for, and reads this device's own record of the second
+        # type to send to the Mac. Both are named here, in the bundle that uses them.
+        NSBonjourServices:
+          - _remotepairing-pairable-host._tcp
+          - _remotepairing._tcp
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider

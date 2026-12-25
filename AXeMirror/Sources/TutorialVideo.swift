@@ -1,4 +1,5 @@
 import AVKit
+import MirrorUI
 import SwiftUI
 
 /// A short looping video that shows where to tap in Settings, which goes on playing in Picture in
@@ -15,7 +16,10 @@ import SwiftUI
 /// made a new video view each time would take the floating video down with the old one a moment
 /// after it appeared. So the layout only ever borrows this view (`TutorialVideo`).
 @MainActor
-final class TutorialPlayer: NSObject, ObservableObject, AVPictureInPictureControllerDelegate {
+final class TutorialPlayer: NSObject, ObservableObject, AVPictureInPictureControllerDelegate, MirrorTutorial {
+    /// The video at its own shape, for the shared setup screen to place.
+    var view: AnyView { AnyView(TutorialFrame(tutorial: self)) }
+
     final class Surface: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
@@ -85,6 +89,14 @@ final class TutorialPlayer: NSObject, ObservableObject, AVPictureInPictureContro
     nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
                                                 restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
         completionHandler(true)
+    }
+}
+
+/// The video at the shape it turns out to have, which is known a moment after it is opened.
+private struct TutorialFrame: View {
+    @ObservedObject var tutorial: TutorialPlayer
+    var body: some View {
+        TutorialVideo(tutorial: tutorial).aspectRatio(tutorial.aspect, contentMode: .fit)
     }
 }
 

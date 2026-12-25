@@ -2,7 +2,7 @@
 
 AXe Mirror is the iPhone and iPad app that shows an iOS Simulator running on your Mac. You see the simulator's screen live and touch it from the device in your hand.
 
-For development access from the Mac to a physical device, see [AXe Mirror Dev](DEVELOPER-VPN.md). It adds a separate, optional VPN to the same pairing screen. The standard app and simulator streaming work without it.
+The app also has a Developer VPN, in beta, which lets Xcode on a paired Mac reach this device when it is on another network (see [Developer VPN](DEVELOPER-VPN.md)). It is off until you turn it on for a Mac, and simulator streaming and installing builds work without it. A Mac on an AXe from before the VPN pairs and works as it always has; its Developer VPN section says Not set up, and says to update AXe on that Mac. A Mac paired before the app had the VPN is not paired again: the two set it up the next time the app connects.
 
 The app is the viewer for the `axe remote` command. The Mac runs the host:
 
@@ -37,7 +37,7 @@ AXe Mirror is free and open source, under the same licence as AXe: the GNU Gener
 
 ## Build it yourself for your iPhone or iPad
 
-You need a Mac with Xcode and an Apple ID. A free Apple ID is enough; with one, the app stops opening after seven days and has to be installed again, and the Macs you paired stay paired as long as the app is not deleted. A paid developer account lasts a year.
+You need a Mac with Xcode and an Apple ID. A free Apple ID is enough for everything but the Developer VPN: Apple lets only a paid developer account sign a packet tunnel, so with a free one build the app without it, from `project-novpn.yml` (below). With a free Apple ID the app stops opening after seven days and has to be installed again, and the Macs you paired stay paired as long as the app is not deleted. A paid developer account lasts a year.
 
 1. Install [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`), then generate and open the project:
 
@@ -48,7 +48,9 @@ You need a Mac with Xcode and an Apple ID. A free Apple ID is enough; with one, 
    open AXeMirror.xcodeproj
    ```
 
-2. In Xcode, select the AXeMirror target, open Signing & Capabilities, choose your own team, and change the bundle identifier to one of your own, for example `com.example.axemirror`. The identifier in `project.yml` belongs to the App Store copy and cannot be signed by anyone else.
+   With a free Apple ID, generate the app without the VPN instead: `xcodegen generate --spec project-novpn.yml`, then `open AXeMirrorNoVPN.xcodeproj`.
+
+2. The app's identifier is `AXE_APP_ID` in `project-novpn.yml`; the tunnel and the Keychain group the two share are named after it. It belongs to the App Store copy and cannot be signed by anyone else, so change it to one of your own before you generate the project, for example `com.example.axemirror`. In Xcode, open Signing & Capabilities and choose your own team for the AXeMirror target, and for AXeMirrorTunnel when the VPN is in.
 3. Connect the iPhone or iPad, choose it as the run destination and press Run. The first time, the device asks you to trust your developer certificate under Settings > General > VPN & Device Management.
 
 Or do steps 2 and 3 from the command line, with your own team ID and identifier:
@@ -56,7 +58,7 @@ Or do steps 2 and 3 from the command line, with your own team ID and identifier:
 ```bash
 xcodebuild -project AXeMirror.xcodeproj -scheme AXeMirror \
   -destination 'generic/platform=iOS' -allowProvisioningUpdates \
-  DEVELOPMENT_TEAM=<your team ID> PRODUCT_BUNDLE_IDENTIFIER=com.example.axemirror build
+  DEVELOPMENT_TEAM=<your team ID> AXE_APP_ID=com.example.axemirror build
 ```
 
 Then pair and connect as usual: `axe remote pair` on the Mac, scan the code in the app, and `axe remote`.
@@ -69,7 +71,7 @@ Then pair and connect as usual: `axe remote pair` on the Mac, scan the code in t
 
 ## Build for the simulator
 
-The Xcode project is generated from `project.yml` and is not checked in.
+The Xcode project is generated from `project.yml` and is not checked in. `project.yml` is the app as it ships; it adds the Developer VPN and its tunnel extension to `project-novpn.yml`, which is everything else and builds by itself. `project-dev.yml` is the app under another identifier (AXe Mirror Dev), to sit beside the App Store copy. The version and build number, for all of them, are in `version.yml`.
 
 ```bash
 cd AXeMirror
@@ -88,25 +90,22 @@ The project depends on the [iroh-ffi](https://github.com/n0-computer/iroh-ffi) S
 
 ## Source layout
 
-| Path | Contents |
+The app is a thin layer over the `MirrorKit` package at the top of the repository. Everything that is not iOS's own lives in the package, in modules that also build for macOS, so that the Mac app shows another Mac's simulators with the same code. A fix or a feature is written once. See [MirrorKit/README.md](../MirrorKit/README.md) for the modules and the rule for adding to them.
+
+What is left here is what only iOS has:
+
+| File | Contents |
 |---|---|
-| `Sources/HomeView.swift` | The app's entry point, the home screen with the paired Macs, and the About screen |
-| `Sources/PairView.swift` | Pairing: the QR scanner and the typed code |
-| `Sources/StreamView.swift` | The stream screen and its touch handling |
-| `Sources/SimulatorInfo.swift` | The Info sheet: what the simulator on screen is, and how the Mac is reached |
-| `Sources/MacHub.swift` | The menu a Mac opens on: Simulators, and the Mac's apps listed under Apps |
-| `Sources/Artwork.swift` | The drawn scenes on the home screen and on every screen that waits, fails or is empty |
-| `Sources/ScreenColumn.swift` | A list beside what is chosen from it where both fit (`SideBySide`), and a column centred on the screen where they do not |
-| `Sources/SimulatorChooser.swift` | The list of the Mac's simulators and the form for a new one |
-| `Sources/BuildsView.swift` | The Mac's builds: the menu's list of apps, the list, a build's own screen, the one-time setup, and the lines that say a new one is ready and that iOS has one |
+| `Sources/App.swift` | The app's entry point, and what iOS supplies to the shared modules (`IOSPlatform`) |
+| `Sources/HomeView.swift` | The home screen with the paired Macs, and the About screen |
+| `Sources/QRScanner.swift` | The camera that reads a pairing code |
+| `Sources/StreamSurfaceView.swift` | The view the picture is drawn in and touched through |
+| `Sources/DuoFoldView.swift` | The folding iPhone Duo, drawn in 3D and folded with a finger |
+| `Sources/Trackpad.swift` | The trackpad on an iPhone Duo stood on a table |
 | `Sources/TutorialVideo.swift` | The setup's video and its Picture in Picture |
-| `Sources/LocalInstall.swift` | The HTTPS server on this device that iOS downloads a fetched build from |
-| `Sources/Trackpad.swift` | The trackpad on an iPhone Duo stood on a table and the pointer it moves over the picture |
-| `Sources/MirrorClient.swift` | The connection to the Mac and the video decoder |
-| `Sources/AppModel.swift` | The app's state, this device's identity and its storage |
-| `Resources/` | The asset catalogue and the privacy manifest |
+| `VPN/` | The Developer VPN: its section of a Mac's screen, beside Simulators and Apps (`HubDoor`). The tunnel itself is in `../AXeVPNAgent` |
+| `Resources/` | The asset catalogue, the tutorial video and the privacy manifest |
 | `Tools/make_app_icon.swift` | Draws the app icon: `swift Tools/make_app_icon.swift <appiconset-dir>` |
-| `../Sources/AXe/Mirror/Shared/` | The protocol files shared with `axe remote` (pairing, relays, settings, protocol names, the simulator list, folding, where the controls go), compiled into both |
 
 ## Launch arguments for testing
 
@@ -124,7 +123,7 @@ For example, to try the app in a simulator against a demo host on the same Mac, 
 xcrun simctl launch <VIEWER_UDID> com.cameroncooke.axemirror -MirrorDemoHost <host ID>
 ```
 
-A simulator has no camera, so the pairing screen opens on "Type the code" there.
+The pairing screen opens on Nearby, the Macs on this network with AXe Server on; choosing one asks it to show its code, which is then typed. A simulator has no camera, so Scan is not offered there.
 
 `scripts/e2e-mirror-duo.py` checks an iPhone Duo host with the app on a second iPhone Duo simulator: taps on the screen that is lit, the 3D Duo taking no touches, folding it closed, part way and open flat by dragging, the return to the flat picture, and that folding the viewer itself does not fold the host.
 

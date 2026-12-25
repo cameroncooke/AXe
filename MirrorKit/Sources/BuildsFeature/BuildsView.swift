@@ -1,5 +1,8 @@
+import MirrorCore
+import MirrorProtocol
+import MirrorSession
+import MirrorUI
 import SwiftUI
-import UIKit
 
 /// The app builds the Mac offers to install on this device.
 ///
@@ -27,16 +30,16 @@ import UIKit
 /// screen is an app's builds with the chosen one beside them.
 
 /// The builds over the picture, for a Mac that shows one simulator and has no menu to go back to.
-struct BuildsSheet: View {
-    let session: StreamSession
-    let macName: String
+public struct BuildsSheet: View {
+    public let session: StreamSession
+    public let macName: String
     @Environment(\.dismiss) private var dismiss
 
-    var body: some View {
+    public var body: some View {
         NavigationStack {
             BuildsList(session: session, macName: macName)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .barTrailing) {
                         Button("Done") { dismiss() }.accessibilityIdentifier("builds.done")
                     }
                 }
@@ -44,13 +47,18 @@ struct BuildsSheet: View {
         .installNotes(session)
         .preferredColorScheme(.dark)
     }
+
+    public init(session: StreamSession, macName: String) {
+        self.session = session
+        self.macName = macName
+    }
 }
 
 /// The builds as a screen of their own, over a simulator's picture (`BuildsSheet`): the apps, or
 /// the builds of the only app. A row opens what it names (`BuildsPlace`).
-struct BuildsList: View {
-    let session: StreamSession
-    let macName: String
+public struct BuildsList: View {
+    public let session: StreamSession
+    public let macName: String
     /// The one-time setup, pushed when Install is tapped before it has been done.
     @State private var showsSetup = false
     @State private var appeared = false
@@ -62,13 +70,13 @@ struct BuildsList: View {
     /// The order of an app's groups, chosen from the menu over them and remembered.
     @AppStorage(MirrorBuildGroup.orderKey) private var groupOrder = MirrorBuildGroup.Order.latest
 
-    var body: some View {
+    public var body: some View {
         list(BuildApp.group(session.builds))
             .refreshable { await session.refresh() }
             .screenColumn()
             .background(Color.black)
             .navigationTitle("Builds")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .navigationDestination(item: $shown) { BuildsPlace(session: session, macName: macName, app: nil, build: $0.id) }
             .navigationDestination(item: $shownApp) { BuildsPlace(session: session, macName: macName, app: $0, build: nil) }
             .navigationDestination(item: $shownGroup) { BuildsPlace(session: session, macName: macName, app: $0.app, build: nil, only: $0) }
@@ -158,7 +166,7 @@ struct BuildsList: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .groupedList()
         .scrollContentBackground(.hidden)
         .background(Color.black)
     }
@@ -175,6 +183,11 @@ struct BuildsList: View {
         case "": return "Sent from \(macName) over the connection you are on."
         default: return "Sent from \(macName) through a relay, so a large build takes a little longer."
         }
+    }
+
+    public init(session: StreamSession, macName: String) {
+        self.session = session
+        self.macName = macName
     }
 }
 
@@ -311,7 +324,7 @@ private struct InstallQuestionAlert: ViewModifier {
 extension View {
     /// What installing says over this view: in passing, at its foot, that iOS has been handed a
     /// build, and beforehand the question that a large or tight install is asked.
-    func installNotes(_ session: StreamSession) -> some View {
+    public func installNotes(_ session: StreamSession) -> some View {
         overlay { InstallToast(session: session) }
             .modifier(InstallQuestionAlert(session: session))
     }
@@ -320,14 +333,14 @@ extension View {
 /// The Mac's apps on its menu, under the Apps door: what `BuildsList` lists, without a screen of
 /// its own to go to first. With builds of one app they are that app's builds; with builds of
 /// several, a row for each app. A row opens what it names, and held down it installs.
-struct HubApps: View {
-    let session: StreamSession
-    let macName: String
-    @Binding var path: [HubPlace]
+public struct HubApps: View {
+    public let session: StreamSession
+    public let macName: String
+    @Binding public var path: [HubPlace]
     /// The order of an app's groups, chosen from the menu over them and remembered.
     @AppStorage(MirrorBuildGroup.orderKey) private var groupOrder = MirrorBuildGroup.Order.latest
 
-    var body: some View {
+    public var body: some View {
         let apps = BuildApp.group(session.builds)
         VStack(spacing: 10) {
             // The menu says for itself when the Mac is out of reach.
@@ -406,6 +419,12 @@ struct HubApps: View {
         session.install(build)
         if session.pendingInstall != nil { path.append(.setup) }
     }
+
+    public init(session: StreamSession, macName: String, path: Binding<[HubPlace]>) {
+        self.session = session
+        self.macName = macName
+        self._path = path
+    }
 }
 
 /// What a row of apps or builds opens: an app's builds, or one build.
@@ -414,16 +433,16 @@ struct HubApps: View {
 /// its notes, and everything about the chosen one beside them: the build that was asked for, or
 /// the newest. Where it has not, it is the build alone, or the app's builds as a list that opens
 /// each (`AppBuilds`).
-struct BuildsPlace: View {
-    let session: StreamSession
-    let macName: String
+public struct BuildsPlace: View {
+    public let session: StreamSession
+    public let macName: String
     /// The app, by its bundle ID, when it is an app's builds that were asked for.
-    let app: String?
+    public let app: String?
     /// The build, by its ID, when it is one build.
-    let build: String?
+    public let build: String?
     /// One of the app's groups, when it is all of that group's builds that were asked for: the
     /// app's own list shows each group's newest few (`MirrorBuildGroup.listed`).
-    var only: MirrorBuildGroupPlace?
+    public var only: MirrorBuildGroupPlace?
     /// Beside the list: the build chosen from it.
     @State private var chosen: String?
     @State private var showsSetup = false
@@ -432,7 +451,7 @@ struct BuildsPlace: View {
     /// The order of an app's groups, chosen from the menu over them and remembered.
     @AppStorage(MirrorBuildGroup.orderKey) private var groupOrder = MirrorBuildGroup.Order.latest
 
-    var body: some View {
+    public var body: some View {
         let asked = build.flatMap { id in session.builds.first { $0.id == id } }
         let bundleID = app ?? asked?.bundleID
         let builds = only?.builds(in: session.builds) ?? session.builds.filter { $0.bundleID == bundleID }
@@ -484,12 +503,6 @@ struct BuildsPlace: View {
                     }
                 } main: {
                     BuildPane(build: current, session: session, macName: macName) { install(current) }
-                        // No wider than reads well, in the middle of the room it has.
-                        .frame(maxWidth: 640)
-                        .frame(maxWidth: .infinity)
-                        .padding(.leading, Self.gap / 2)
-                        .padding(.trailing, Self.edge)
-                        .padding(.vertical, Self.edge)
                 } narrow: {
                     if let asked {
                         BuildDetail(build: asked, session: session, macName: macName)
@@ -507,31 +520,39 @@ struct BuildsPlace: View {
         .background(Color.black)
         // No title of its own: side by side, the build says which app it is, and the narrow
         // screens bring their own.
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .navigationDestination(isPresented: $showsSetup) { LocalInstallSetup(session: session, macName: macName) }
         .navigationDestination(item: $shownGroup) { BuildsPlace(session: session, macName: macName, app: $0.app, build: nil, only: $0) }
     }
 
     /// Side by side: the room between the pair and the screen's edges, and between the two.
-    private static let edge: CGFloat = 16
-    private static let gap: CGFloat = 16
+    fileprivate static let edge: CGFloat = 16
+    fileprivate static let gap: CGFloat = 16
 
     private func install(_ build: MirrorBuild) {
         session.install(build)
         if session.pendingInstall != nil { showsSetup = true }
     }
+
+    public init(session: StreamSession, macName: String, app: String?, build: String?, only: MirrorBuildGroupPlace? = nil) {
+        self.session = session
+        self.macName = macName
+        self.app = app
+        self.build = build
+        self.only = only
+    }
 }
 
 /// An app the Mac has builds of, with them newest first.
-struct BuildApp: Identifiable, Equatable {
+public struct BuildApp: Identifiable, Equatable {
     /// The app's bundle ID.
-    let id: String
-    let builds: [MirrorBuild]
-    var newest: MirrorBuild { builds[0] }
+    public let id: String
+    public let builds: [MirrorBuild]
+    public var newest: MirrorBuild { builds[0] }
 
     /// The builds by app, each app's newest first, and the apps in the order of their newest build.
     /// `builds` comes newest first from the Mac.
-    static func group(_ builds: [MirrorBuild]) -> [BuildApp] {
+    public static func group(_ builds: [MirrorBuild]) -> [BuildApp] {
         var order: [String] = []
         var byApp: [String: [MirrorBuild]] = [:]
         for build in builds {
@@ -539,6 +560,11 @@ struct BuildApp: Identifiable, Equatable {
             byApp[build.bundleID, default: []].append(build)
         }
         return order.map { BuildApp(id: $0, builds: byApp[$0] ?? []) }
+    }
+
+    public init(id: String, builds: [MirrorBuild]) {
+        self.id = id
+        self.builds = builds
     }
 }
 
@@ -551,7 +577,7 @@ private struct AppHeader: View {
             BuildIcon(build: app.newest, size: 24)
             Text(app.newest.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
             Spacer(minLength: 4)
-            Text(app.builds.count == 1 ? "1 build" : "\(app.builds.count) builds").font(.footnote).foregroundStyle(.secondary)
+            Text(MirrorBuildOutline.number(of: app.builds)).font(.footnote).foregroundStyle(.secondary)
         }
         .textCase(nil)
         .padding(.bottom, 4)
@@ -572,9 +598,9 @@ private struct BuildGroupHeader: View {
                 if group.name != nil {
                     Image(systemName: "square.stack.3d.up.fill").font(.footnote).foregroundStyle(.tint)
                 }
-                Text(group.name ?? "Other builds").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                Text(group.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                 Spacer(minLength: 4)
-                Text(group.builds.count == 1 ? "1 build" : "\(group.builds.count) builds").font(.footnote).foregroundStyle(.secondary)
+                Text(group.countText).font(.footnote).foregroundStyle(.secondary)
             }
             if let description = group.description {
                 Text(description).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
@@ -657,18 +683,18 @@ private struct AppRow: View {
 
 /// One app's builds, newest first: behind the app's row on a narrow screen. With `only`, all the
 /// builds of one of its groups: behind the row under the group's newest few.
-struct AppBuilds: View {
-    let bundleID: String
-    var only: MirrorBuildGroupPlace?
-    let session: StreamSession
-    let macName: String
+public struct AppBuilds: View {
+    public let bundleID: String
+    public var only: MirrorBuildGroupPlace?
+    public let session: StreamSession
+    public let macName: String
     @State private var shown: MirrorBuild?
     @State private var showsSetup = false
     @State private var shownGroup: MirrorBuildGroupPlace?
     /// The order of an app's groups, chosen from the menu over them and remembered.
     @AppStorage(MirrorBuildGroup.orderKey) private var groupOrder = MirrorBuildGroup.Order.latest
 
-    var body: some View {
+    public var body: some View {
         let builds = only?.builds(in: session.builds) ?? session.builds.filter { $0.bundleID == bundleID }
         List {
             BuildStatus(session: session, macName: macName, build: nil, app: bundleID, inList: true)
@@ -701,16 +727,23 @@ struct AppBuilds: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .groupedList()
         .scrollContentBackground(.hidden)
         .background(Color.black)
         .screenColumn()
         .background(Color.black)
         .navigationTitle(builds.first?.name ?? "Builds")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .navigationDestination(item: $shown) { BuildDetail(build: $0, session: session, macName: macName) }
         .navigationDestination(item: $shownGroup) { AppBuilds(bundleID: $0.app, only: $0, session: session, macName: macName) }
         .navigationDestination(isPresented: $showsSetup) { LocalInstallSetup(session: session, macName: macName) }
+    }
+
+    public init(bundleID: String, only: MirrorBuildGroupPlace? = nil, session: StreamSession, macName: String) {
+        self.bundleID = bundleID
+        self.only = only
+        self.session = session
+        self.macName = macName
     }
 }
 
@@ -868,20 +901,10 @@ private struct BuildPane: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Details").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                        if let published = build.published {
-                            tile("Published", Date(timeIntervalSince1970: published).formatted(date: .abbreviated, time: .shortened))
-                        }
-                        if let group = build.group { tile("Group", group) }
-                        if let size = build.size { tile("Download size", MirrorInstallRoom.size(size)) }
-                        if let installed = build.installedSize { tile("Installed size", MirrorInstallRoom.size(installed)) }
-                        if let minimumOS = build.minimumOS { tile("Requires", "iOS \(minimumOS) or later") }
-                        if let expires = build.expires {
-                            tile("Installable until", Date(timeIntervalSince1970: expires).formatted(date: .abbreviated, time: .omitted))
-                        }
-                        if let devices = build.devices { tile("Signed for", devices == 1 ? "1 device" : "\(devices) devices") }
+                        ForEach(build.facts, id: \.name) { tile($0.name, $0.value) }
                         tile("Bundle ID", build.bundleID)
                         Button {
-                            UIPasteboard.general.string = build.id
+                            MirrorPlatform.current.copy(build.id)
                             copied = true
                         } label: {
                             tile(copied ? "Build ID copied" : "Build ID · tap to copy", build.id, monospaced: true)
@@ -892,8 +915,15 @@ private struct BuildPane: View {
             }
             .padding(26)
             .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            // A card no wider than reads well, in the middle of the room it has. The scroll view
+            // itself reaches the screen's edge, where its scroll bar belongs.
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+            .padding(.leading, BuildsPlace.gap / 2)
+            .padding(.trailing, BuildsPlace.edge)
+            .padding(.vertical, BuildsPlace.edge)
         }
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .onChange(of: build.id) { copied = false }
         .accessibilityIdentifier("builds.detail")
     }
@@ -971,14 +1001,14 @@ private struct InstallControl: View {
 
 /// Everything about one build: what it is, its notes in full, and the facts that tell one build
 /// from another, with Install at the top.
-struct BuildDetail: View {
-    let build: MirrorBuild
-    let session: StreamSession
-    let macName: String
+public struct BuildDetail: View {
+    public let build: MirrorBuild
+    public let session: StreamSession
+    public let macName: String
     @State private var showsSetup = false
     @State private var copied = false
 
-    var body: some View {
+    public var body: some View {
         List {
             Section {
                 VStack(spacing: 14) {
@@ -1013,23 +1043,13 @@ struct BuildDetail: View {
             Section("Details") {
                 fact("Version", build.version)
                 if !build.build.isEmpty { fact("Build", build.build) }
-                if let group = build.group { fact("Group", group) }
-                if let published = build.published {
-                    fact("Published", Date(timeIntervalSince1970: published).formatted(date: .abbreviated, time: .shortened))
-                }
-                if let size = build.size { fact("Download size", MirrorInstallRoom.size(size)) }
-                if let installed = build.installedSize { fact("Installed size", MirrorInstallRoom.size(installed)) }
-                if let minimumOS = build.minimumOS { fact("Requires", "iOS \(minimumOS) or later") }
-                if let expires = build.expires {
-                    fact("Installable until", Date(timeIntervalSince1970: expires).formatted(date: .abbreviated, time: .omitted))
-                }
-                if let devices = build.devices { fact("Signed for", devices == 1 ? "1 device" : "\(devices) devices") }
+                ForEach(build.facts, id: \.name) { fact($0.name, $0.value) }
                 fact("From", macName)
             }
             Section {
                 fact("Bundle ID", build.bundleID)
                 Button {
-                    UIPasteboard.general.string = build.id
+                    MirrorPlatform.current.copy(build.id)
                     copied = true
                 } label: {
                     LabeledContent(copied ? "Build ID copied" : "Build ID") {
@@ -1041,19 +1061,25 @@ struct BuildDetail: View {
                 Text("The build ID is what axe remote builds lists on the Mac. Tap it to copy.")
             }
         }
-        .listStyle(.insetGrouped)
+        .groupedList()
         .scrollContentBackground(.hidden)
         .background(Color.black)
         .screenColumn()
         .background(Color.black)
         .navigationTitle(build.name)
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .navigationDestination(isPresented: $showsSetup) { LocalInstallSetup(session: session, macName: macName) }
         .accessibilityIdentifier("builds.detail")
     }
 
     private func fact(_ name: String, _ value: String) -> some View {
         LabeledContent(name) { Text(value).multilineTextAlignment(.trailing).textSelection(.enabled) }
+    }
+
+    public init(build: MirrorBuild, session: StreamSession, macName: String) {
+        self.build = build
+        self.session = session
+        self.macName = macName
     }
 }
 
@@ -1072,6 +1098,22 @@ private struct BuildGroupName: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Group \(name)")
             .accessibilityIdentifier("builds.detail.group")
+    }
+}
+
+public extension MirrorBuild {
+    /// What there is to say about a build besides its name, its version and its notes, in the
+    /// order every screen lists it. A Mac that does not say one of them leaves it out.
+    var facts: [(name: String, value: String)] {
+        var facts: [(name: String, value: String)] = []
+        if let published { facts.append(("Published", Date(timeIntervalSince1970: published).formatted(date: .abbreviated, time: .shortened))) }
+        if let group, !group.isEmpty { facts.append(("Group", group)) }
+        if let size { facts.append(("Download size", MirrorInstallRoom.size(size))) }
+        if let installedSize { facts.append(("Installed size", MirrorInstallRoom.size(installedSize))) }
+        if let minimumOS { facts.append(("Requires", "iOS \(minimumOS) or later")) }
+        if let expires { facts.append(("Installable until", Date(timeIntervalSince1970: expires).formatted(date: .abbreviated, time: .omitted))) }
+        if let devices { facts.append(("Signed for", devices == 1 ? "1 device" : "\(devices) devices")) }
+        return facts
     }
 }
 
@@ -1109,13 +1151,18 @@ private struct BuildBadge: View {
 
 /// A tile standing for the app: its first letter on a colour of its own, the same for every build
 /// of the same app. The Mac does not send the app's icon.
-private struct BuildIcon: View {
-    let build: MirrorBuild
-    let size: CGFloat
+public struct BuildIcon: View {
+    public let build: MirrorBuild
+    public let size: CGFloat
+
+    public init(build: MirrorBuild, size: CGFloat) {
+        self.build = build
+        self.size = size
+    }
 
     private static let colours: [Color] = [.blue, .indigo, .purple, .pink, .orange, .teal, .green, .cyan]
 
-    var body: some View {
+    public var body: some View {
         let colour = Self.colours[build.bundleID.unicodeScalars.reduce(0) { ($0 &+ Int($1.value)) % 9973 } % Self.colours.count]
         Text(String(build.name.first ?? "?").uppercased())
             .font(.system(size: size * 0.48, weight: .bold, design: .rounded))
@@ -1127,12 +1174,12 @@ private struct BuildIcon: View {
 }
 
 /// One line over the picture or the list: a build is ready, with Install and a way to see them all.
-struct BuildNotice: View {
-    let build: MirrorBuild
-    let session: StreamSession
-    let showAll: () -> Void
+public struct BuildNotice: View {
+    public let build: MirrorBuild
+    public let session: StreamSession
+    public let showAll: () -> Void
 
-    var body: some View {
+    public var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.down.app.fill").foregroundStyle(.tint)
             Button(action: showAll) {
@@ -1167,52 +1214,58 @@ struct BuildNotice: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("builds.notice")
     }
+
+    public init(build: MirrorBuild, session: StreamSession, showAll: @escaping () -> Void) {
+        self.build = build
+        self.session = session
+        self.showAll = showAll
+    }
 }
 
 /// The one-time setup that lets iOS install builds from this device: installing the certificate
 /// the Mac made and switching it on. iOS gives no way to do either for the person, so this says
 /// exactly where to tap, and checks by itself each time they come back.
-struct LocalInstallSetup: View {
-    let session: StreamSession
-    let macName: String
+public struct LocalInstallSetup: View {
+    public let session: StreamSession
+    public let macName: String
     @Environment(\.dismiss) private var dismiss
     /// The steps as a video, which floats over Safari and Settings while the person follows them.
-    @StateObject private var tutorial = TutorialPlayer(resource: "trust-tutorial")
+    @State private var tutorial = MirrorPlatformViews.current.makeTutorial?()
+    private var hasVideo: Bool { tutorial?.available == true }
 
     private var ready: Bool {
         if case .ready = session.localInstall { return true }
         return false
     }
 
-    var body: some View {
+    public var body: some View {
         GeometryReader { proxy in
             if ScreenBalance(proxy).wide {
                 wide(proxy)
             } else {
                 narrow
                     .screenColumn()
-                    .background(Color(uiColor: .systemGroupedBackground))
+                    .background(Color.groupedBackground)
             }
         }
         .background(Color.black)
         .navigationTitle("Set Up Installs")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .onAppear {
             session.checkLocalInstall()
-            if !ready { tutorial.play() }
+            if !ready { tutorial?.play() }
         }
         .onDisappear {
-            tutorial.stop()
+            tutorial?.stop()
             session.pendingInstall = nil
         }
         .onChange(of: ready) { _, now in
-            if now { tutorial.stop() }
+            if now { tutorial?.stop() }
         }
     }
 
     private var video: some View {
-        TutorialVideo(tutorial: tutorial)
-            .aspectRatio(tutorial.aspect, contentMode: .fit)
+        (tutorial?.view ?? AnyView(EmptyView()))
             // An element of its own, whatever the player's view offers.
             .accessibilityElement()
             .accessibilityLabel("A video of the steps")
@@ -1220,7 +1273,7 @@ struct LocalInstallSetup: View {
     }
 
     private func open() {
-        tutorial.play()     // playing in view, so iOS floats it when this app is left
+        tutorial?.play()     // playing in view, so iOS floats it when this app is left
         session.installAuthority()
     }
 
@@ -1295,7 +1348,7 @@ struct LocalInstallSetup: View {
         return HStack(alignment: .center, spacing: 40) {
             if ready {
                 Artwork(scene: .ready, width: 280)
-            } else if tutorial.available {
+            } else if hasVideo {
                 video
                     // As tall as the screen allows, and no wider than leaves the steps their room.
                     .frame(maxWidth: max(180, proxy.size.width - 370 - 40 - 48), maxHeight: min(proxy.size.height - 36, 600))
@@ -1340,7 +1393,7 @@ struct LocalInstallSetup: View {
             if !ready {
                 // The video and the button that starts it all, both in view without scrolling.
                 Section {
-                    if tutorial.available {
+                    if hasVideo {
                         video
                             .frame(maxHeight: 360)
                             .frame(maxWidth: .infinity)
@@ -1355,7 +1408,7 @@ struct LocalInstallSetup: View {
                     .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
                     .accessibilityIdentifier("local.setup.open")
                 } footer: {
-                    Text(tutorial.available ? "The video follows you into Safari and Settings." : "")
+                    Text(hasVideo ? "The video follows you into Safari and Settings." : "")
                 }
             }
             Section {
@@ -1378,5 +1431,10 @@ struct LocalInstallSetup: View {
                     .listRowBackground(Color.clear)
             }
         }
+    }
+
+    public init(session: StreamSession, macName: String) {
+        self.session = session
+        self.macName = macName
     }
 }
