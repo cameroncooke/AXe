@@ -227,39 +227,95 @@ public struct FBSimulatorAXButtonLeafSelection: Sendable {
     case .identifier, .label, .identifierWithType, .labelWithType: break
     case .value, .valueWithType, .nativeObject: return nil
     }
+    guard let tree = BoundedTree(roots: roots) else { return nil }
+    let matches = tree.nodes.indices.filter { selector.matches(tree.nodes[$0]) }
+    return tree.resolve(matches: matches) { identifier in
+      tree.nodes.lazy.filter { $0.identifier == identifier }.count
+    }
+  }
+
+  /// Resolves repeated selectors against a single bounded, immutable tree read.
+  public struct Index: Sendable {
+    private let tree: BoundedTree?
+    private var identifiers: [String: [Int]] = [:]
+    private var labels: [String: [Int]] = [:]
+    private var identifierCounts: [String: Int] = [:]
+
+    public init(roots: [FBSimulatorAXNode]) {
+      tree = BoundedTree(roots: roots)
+      guard let tree else { return }
+      for (index, node) in tree.nodes.enumerated() {
+        if let identifier = node.identifier {
+          identifierCounts[identifier, default: 0] += 1
+          identifiers[identifier.trimmingCharacters(in: .whitespacesAndNewlines), default: []].append(index)
+        }
+        if let label = node.label {
+          labels[label.trimmingCharacters(in: .whitespacesAndNewlines), default: []].append(index)
+        }
+      }
+    }
+
+    public func resolve(_ selector: FBSimulatorAXSelector) -> FBSimulatorAXButtonLeafSelection? {
+      guard let tree else { return nil }
+      let candidates: [Int]?
+      switch selector {
+      case .identifier(let value), .identifierWithType(let value, _):
+        candidates = identifiers[value.trimmingCharacters(in: .whitespacesAndNewlines)]
+      case .label(let value), .labelWithType(let value, _):
+        candidates = labels[value.trimmingCharacters(in: .whitespacesAndNewlines)]
+      case .value, .valueWithType, .nativeObject: return nil
+      }
+      guard let candidates, candidates.count > 1 else { return nil }
+      let matches = candidates.filter { selector.matches(tree.nodes[$0]) }
+      return tree.resolve(matches: matches) { identifierCounts[$0, default: 0] }
+    }
+  }
+
+  private struct BoundedTree: Sendable {
     var nodes: [FBSimulatorAXNode] = []
-    var paths: [[Int]] = []
-    var complete = true
-    func walk(_ node: FBSimulatorAXNode, path: [Int]) {
-      guard path.count <= 65, nodes.count < 4096 else { complete = false; return }
-      nodes.append(node); paths.append(path)
-      for (index, child) in node.children.enumerated() { walk(child, path: path + [index]) }
+    var parents: [Int?] = []
+
+    init?(roots: [FBSimulatorAXNode]) {
+      for root in roots {
+        guard append(root, parent: nil, depth: 1) else { return nil }
+      }
     }
-    for (index, root) in roots.enumerated() { walk(root, path: [index]) }
-    guard complete else { return nil }
-    let matches = nodes.indices.filter { selector.matches(nodes[$0]) }
-    guard matches.count > 1, let first = matches.first, let last = matches.last else { return nil }
-    let original = nodes[first]
-    guard original.type == "Button", original.role == "AXButton", original.enabled == true,
-          original.hidden == false, let pid = original.pid, pid > 0,
-          let identifier = original.identifier, !identifier.isEmpty,
-          identifier == identifier.trimmingCharacters(in: .whitespacesAndNewlines),
-          let label = original.label, !label.isEmpty,
-          label == label.trimmingCharacters(in: .whitespacesAndNewlines),
-          let frame = original.frame,
-          [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite),
-          frame.width > 0, frame.height > 0,
-          nodes.filter({ $0.identifier == identifier }).count == matches.count else { return nil }
-    for (offset, index) in matches.enumerated() {
-      let node = nodes[index]
-      guard node.type == original.type, node.role == original.role, node.subrole == original.subrole,
-            node.identifier == identifier, node.label == label, node.value == original.value,
-            node.frame == frame, node.pid == pid, node.enabled == true, node.hidden == false else { return nil }
-      if offset + 1 < matches.count {
-        guard node.children.count == 1, paths[matches[offset + 1]] == paths[index] + [0] else { return nil }
-      } else if !node.children.isEmpty { return nil }
+
+    private mutating func append(_ node: FBSimulatorAXNode, parent: Int?, depth: Int) -> Bool {
+      let index = nodes.count
+      guard depth <= 65, index < 4096 else { return false }
+      nodes.append(node)
+      parents.append(parent)
+      for child in node.children {
+        guard append(child, parent: index, depth: depth + 1) else { return false }
+      }
+      return true
     }
-    return Self(node: nodes[last], matchingIndices: matches)
+
+    func resolve(matches: [Int], countIdentifier: (String) -> Int) -> FBSimulatorAXButtonLeafSelection? {
+      guard matches.count > 1, let first = matches.first, let last = matches.last else { return nil }
+      let original = nodes[first]
+      guard original.type == "Button", original.role == "AXButton", original.enabled == true,
+            original.hidden == false, let pid = original.pid, pid > 0,
+            let identifier = original.identifier, !identifier.isEmpty,
+            identifier == identifier.trimmingCharacters(in: .whitespacesAndNewlines),
+            let label = original.label, !label.isEmpty,
+            label == label.trimmingCharacters(in: .whitespacesAndNewlines),
+            let frame = original.frame,
+            [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite),
+            frame.width > 0, frame.height > 0,
+            countIdentifier(identifier) == matches.count else { return nil }
+      for (offset, index) in matches.enumerated() {
+        let node = nodes[index]
+        guard node.type == original.type, node.role == original.role, node.subrole == original.subrole,
+              node.identifier == identifier, node.label == label, node.value == original.value,
+              node.frame == frame, node.pid == pid, node.enabled == true, node.hidden == false else { return nil }
+        if offset + 1 < matches.count {
+          guard node.children.count == 1, parents[matches[offset + 1]] == index else { return nil }
+        } else if !node.children.isEmpty { return nil }
+      }
+      return FBSimulatorAXButtonLeafSelection(node: nodes[last], matchingIndices: matches)
+    }
   }
 }
 

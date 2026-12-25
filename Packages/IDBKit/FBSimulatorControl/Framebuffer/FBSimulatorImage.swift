@@ -62,32 +62,25 @@ public final class FBSimulatorImage: NSObject {
 
   @objc
   public func jpegImageData() throws -> Data {
-    try FBSimulatorImage.jpegImageData(from: image())
+    try Self.imageData(from: captureImage(), type: .jpeg)
   }
 
   @objc
   public func pngImageData() throws -> Data {
-    try FBSimulatorImage.pngImageData(from: image())
+    try Self.imageData(from: captureImage(), type: .png)
   }
 
-  // MARK: - Private
-
-  private class func jpegImageData(from image: CGImage?) throws -> Data {
-    try imageData(from: image, type: .jpeg)
-  }
-
-  private class func pngImageData(from image: CGImage?) throws -> Data {
-    try imageData(from: image, type: .png)
-  }
-
-  private class func imageData(from image: CGImage?, type: UTType) throws -> Data {
-    guard let image else {
+  func captureImage() throws -> CGImage {
+    guard let image = image() else {
       throw
         FBSimulatorError
         .describe("No Image available to encode")
         .build()
     }
+    return image
+  }
 
+  private class func imageData(from image: CGImage, type: UTType) throws -> Data {
     let data = NSMutableData()
     guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, type.identifier as CFString, 1, nil) else {
       throw
