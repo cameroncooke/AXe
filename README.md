@@ -287,7 +287,7 @@ The app has its own copy of `axe` inside, the one it was released with, and the 
 
 Pick an app in the sidebar for its builds, in a table. Builds published in groups are under their group, a row that opens: the group with the newest build starts open, and a group lists its eight newest builds with the older ones behind one row. An app whose builds are all in one group, or in none, is listed without group rows, and the group is described in the inspector. The inspector shows the build picked: what is new, its sizes, what it needs and its ID. A Mac cannot install an iOS build, so in place of Install there is Send to iPhone, which offers the build in AXe Mirror on every iPhone and iPad connected to that Mac at that moment, as a build published just now is offered (the host prints `buildPassedOn`, with `to`), and says which devices were offered it. It needs AXe Mirror 1.3 or later. When that Mac serves its builds as web pages at an HTTPS address (`--web-url`), Install Code shows the build's page as a code to scan with a phone's camera.
 
-Settings > Advanced can point the app at another `axe`, and can put the one inside on your `PATH`. It needs an Apple silicon Mac with macOS 14 or later. The source is in [AXeRemote/](AXeRemote/README.md).
+Settings > Advanced can point the app at another `axe`, and can put the one inside on your `PATH`. It needs an Apple silicon Mac with macOS 14.5 or later. The source is in [AXeRemote/](AXeRemote/README.md).
 
 ## Displays, hinge and rotation
 

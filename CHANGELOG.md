@@ -7,80 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### AXe for Mac 1.0: `axe remote` in your menu bar
+### AXe for Mac 1.0
 
-AXe for Mac is a new menu bar app that runs AXe's remote services for you, so the simulators and builds on your Mac are there when you pick up your iPhone or iPad, without a terminal left open. Download [AXe.dmg](https://github.com/cameroncooke/AXe/releases/latest/download/AXe.dmg), drag it to Applications and open it.
+AXe for Mac is a new menu bar app that keeps your Mac ready to work with from wherever you are. It runs AXe's remote services for you, so your simulators and builds are there when you pick up your iPhone or iPad, with no terminal left open and no commands to remember.
 
-- A switch for each service, with what it is doing now: who is connected, which simulator they are on, and what happened lately.
-- It looks after them. A service that stops is started again, one you started in Terminal is picked up and shown, and it can open when you log in.
-- Pair an iPhone or iPad from the menu, with a QR code.
-- It shows another Mac's simulators and builds too. Pair with a Mac that runs AXe Server, from the app or from `axe remote` on a Mac with no screen, and it opens in a window laid out like Xcode's Device Hub: simulators and apps in a sidebar, the one you pick in the middle, an inspector beside it. Click to tap, drag to swipe, hold Option for two fingers, scroll with the wheel or the trackpad, and type on your own keyboard. An iPhone Duo folds in 3D, as it does on iPhone and iPad.
-- Pop Out makes the window the simulator alone, the size of its picture, and Pop In brings the rest back.
-- Rotate Left and Rotate Right turn the device on screen, with the turn shown, whether or not the app in front turns with it, as Simulator does. Rotating from AXe Mirror does the same.
-- The window is in the Dock and the app switcher while it is open, and gone from both when you close it.
-- An app's builds are a table with a row for each group that opens to its builds. Send to iPhone offers a build on the iPhones and iPads connected to that Mac, and Install Code shows its web page as a code to scan.
-- A short welcome explains what each service does before anything is switched on.
-- The Wireless Bridge is inside, with a switch of its own, marked Beta.
-- It has its own copy of `axe` inside and updates itself. Every AXe release now ships a new app as well as the command line: use either, or both together.
+- **Turn it on and leave it.** It can open when you log in, keeps the services running, and shows who is connected and what they are doing.
+- **Pairing is built in.** Add an iPhone, an iPad or another Mac from the menu.
+- **Use another Mac's simulators from this one.** Open a Mac at home, in the office or in the cloud in a window like Xcode's Device Hub, and tap, swipe and type on its simulators with your own mouse and keyboard.
+- **Send a build to your phone.** Pick a build on that Mac and it is offered on your iPhone or iPad, ready to install.
+- **Nothing else to install.** It has `axe` inside and updates itself.
 
-It needs an Apple silicon Mac with macOS 14 or later. See [AXe for Mac](README.md#axe-for-mac).
+Download [AXe.dmg](https://github.com/cameroncooke/AXe/releases/latest/download/AXe.dmg). It needs an Apple silicon Mac with macOS 14.5 or later. The same services run from the command line, for a Mac with no screen. See [AXe for Mac](README.md#axe-for-mac).
 
-### Pairing finds the Macs near you
+### Developer VPN: build, run and debug on a device that is somewhere else (beta)
 
-A Mac that runs AXe Server now says so on your network, and the place you pair lists the Macs it finds. Choose one and that Mac shows its code; type the code and you are paired. Nothing pairs by being found: the code is still what does it.
+Xcode can now work with an iPhone or iPad that is nowhere near the Mac. Turn on Developer VPN in AXe Mirror and Xcode on your Mac has the device as if it were on the desk beside it. Build, run and debug from the Mac at home while you are out with your phone.
 
-- AXe for Mac lists nearby Macs under Connect to Another Mac, and opens its pairing window by itself when a device asks.
-- A Mac that runs `axe` alone is listed too. It has nowhere to show a code, so the device says to run `axe remote pair` there.
-- AXe Mirror for iPhone and iPad lists them from version 1.3.
-- `axe remote --no-nearby`, or the switch in the app's Devices settings, keeps a Mac off the list.
+**Made for cloud agents.** A coding agent on a cloud Mac can now build your app and run it on the phone in your hand. A cloud Mac starts from an image, with nobody at it, and has never met your device. Until now that ruled it out, because Xcode would only pair with a device in the same room or on the same network. AXe carries that pairing over the VPN: you pair once, from the device, and the agent takes it from there.
 
-### AXe Mirror 1.3 for iPhone and iPad
+Ask the agent to install AXe and run:
 
-Version 1.3 of the app comes out with this release. It is the same app as before with the changes that go with AXe for Mac:
+```bash
+axe remote service start server   # share the Mac
+axe remote pair                   # pair AXe Mirror on your device
+axe remote service start bridge   # let Xcode reach it
+```
 
-- The pairing screen lists the Macs near you. Choose one, type the code it shows, and you are paired. Scanning a code and typing one work as before.
-- A build sent with Send to iPhone from AXe for Mac shows as Build ready, with Install, on every iPhone and iPad connected to that Mac.
-- Each Mac on the first screen is one card with Connect. Everything that Mac offers is on the screen that opens: Simulators, Apps and Developer VPN.
-- Developer VPN, in beta. A Mac's screen has a Developer VPN section beside Simulators and Apps: turned on, it lets Xcode on that Mac reach this device from another network, through the Wireless Bridge. It is off until you turn it on, and Mirror and installing builds never need it.
+- **Set up once.** After the first pairing, turning the VPN on is all there is to do.
+- **Go anywhere.** Xcode connects by itself while the device is on any Wi-Fi network, a phone's hotspot included, and stays connected when it moves to mobile data.
+- **In the app and the command line.** It comes with AXe for Mac and with `axe`, and needs Xcode 27 or later and AXe Mirror 1.3.
 
-Version 1.3.1 follows it with one fix: the code for pairing with Xcode now shows as a notification while AXe Mirror itself is on screen, beside Settings in split view for one. Before, it showed only on the Developer VPN screen.
-
-Nearby pairing, Send to iPhone and the Developer VPN need version 1.3 and this AXe. Version 1.3 works with a Mac on an older AXe as the app always has: that Mac is not in the nearby list and its Developer VPN says it is not set up. Older versions of the app keep working with this AXe.
-
-### The Mac and the app say what each needs
-
-`axe`, AXe Mirror and AXe for Mac now tell each other their version and what they can do, when they pair and each time they connect. When one side is missing something, you are told what it runs and to update it, instead of "may be too old":
-
-- The app's Developer VPN screen names the Mac's AXe and what would fix it: update AXe, or install AXe for Mac.
-- A Mac you paired before does not need pairing again for the Developer VPN. The app and the Mac set it up between them the next time you connect.
-- The Wireless Bridge's check-list names the AXe Mirror an iPhone runs and says when it needs updating.
-- The Mac works out which of Xcode's devices a paired iPhone is from its model, so with one iPhone and one iPad there is nothing to choose.
-- The app's Developer VPN screen says when the Mac's Wireless Bridge is off, and when a Mac did not answer, in place of going back to off with no word.
-- Once the VPN is connected the app says what the Wireless Bridge still waits for, step by step, as AXe on the Mac does: the steps are done on the device, so that is where they are said.
-- Connect VPN works the first time after the app is updated. iOS refuses that first start, and the app now tries once more by itself.
-- `axe remote devices --json` gives each device's `app`: the product, version and features its app said it has.
-- AXe Mirror can be updated from Apps while its Developer VPN is on. iOS will not replace an app whose VPN is running, so the app turns the VPN off once iOS has the update and the new copy turns it on again.
-- The Wireless Bridge connects on a Mac that is on Wi-Fi and Ethernet at once. Xcode could pick either to reach the bridge and one of them never answered, which left the phone at "Keep Wi-Fi off".
-- The Wireless Bridge no longer stops at "Turn Wi-Fi back on". It looked for the device where it was first seen, which a device changes over time; it now follows the device.
-- The Developer VPN screen lists the steps to connect Xcode from the tap on Connect, ticks them off, and says what each one waits for, why, and for how long it has waited. The list stays, all ticked, once Xcode is connected, and ends by saying the device can then go anywhere. A Mac's own screen says the step in hand too, where it used to say only "Connected".
-- Connecting the Developer VPN at home is quicker. The Wi-Fi off-and-on takes well under a minute, where it used to wait for Xcode to give the device up first. When the Mac's Wireless Bridge already carries Xcode's connection to the device there are no Wi-Fi steps at all, and Xcode moves onto the VPN by itself.
-- The Developer VPN connects Xcode by itself on any Wi-Fi network, a phone's hotspot included, with nothing to do on the device. A step is listed only when it is known to be needed: joining a Wi-Fi network on mobile data alone, or turning Wi-Fi off (or unplugging) when Xcode still holds on to the device at home. It no longer asks for the Mac's own network, and no longer asks for Wi-Fi the moment the VPN connects.
-- "Xcode connected" stays steady. It used to drop to waiting for a moment every forty seconds or so, and the connection was moved each time.
-- The Wireless Bridge keeps Xcode connected to one device at a time, and says so: a second device's Developer VPN screen names the device the Mac's bridge is set up for, AXe's Settings say when a running bridge is still for the device chosen before, and `axe remote service start bridge` for another device no longer reports the running one as a start.
-- Choosing another device for the Wireless Bridge no longer keeps the previous device as the one in Xcode.
-- A Wireless Bridge that is on and has stopped says that it needs attention on the device, where it used to say it was off.
-- The log of a service's previous run is kept beside the current one, so a start that stopped at once can still be read.
-- The Wireless Bridge follows the Mac from Ethernet to Wi-Fi and back, and waits while the Mac is on neither. It used to stay on the connection it was started on and report that it had stopped when that went away.
-- The Developer VPN steps stay on screen when turning Wi-Fi off drops AXe Mirror's own link to the Mac, where a full-screen "Reconnecting" notice used to take their place part of the way through.
-- The Wireless Bridge's log keeps each step it reached, so a bridge that stops part of the way can be read afterwards.
-- AXe for Mac leaves a service running that was started with `axe remote service start`, and turns its switch on to match.
-- AXe for Mac's Settings shows which app each paired device runs.
-
-An `axe` or an app from before this release says nothing, and works as it did.
+See [Developer VPN for a remote device](README.md#developer-vpn-for-a-remote-device) and [A Mac with nobody at it](README.md#a-mac-with-nobody-at-it).
 
 ### Run the host in the background
 
-`axe remote` no longer needs a terminal of its own.
+`axe remote` no longer needs a terminal of its own, so a Mac you reach over SSH, or one an agent drives, can share its simulators and builds and stay that way.
 
 ```bash
 axe remote service start server   # share simulators and builds, in the background
@@ -88,33 +49,40 @@ axe remote status                 # what is running, and who is connected
 axe remote service stop server
 ```
 
-`axe remote status --json` gives a script the same, and `--watch` follows it as it changes. `axe remote pair --json` and `axe remote devices --json` now say enough for another tool to pair and list devices, which is how the app does it.
+A service that stops is started again, and `axe remote status --json` gives a script the same picture. See [Mirror](README.md#mirror-a-simulator-on-your-iphone-or-ipad).
 
-### Build, run and debug on a device that is somewhere else (beta)
+### Pairing finds the Macs near you
 
-The Wireless Bridge lets Xcode on your Mac build, run and debug on an iPhone or iPad that is on another network, through the Developer VPN in AXe Mirror 1.3. The Mac can be the one on your desk while you are out, or a cloud Mac with nobody at it.
+Pairing is easier to start. AXe Mirror and AXe for Mac list the Macs near you that run AXe: choose one and type the code it shows. Scanning a code works as before. `axe remote --no-nearby` keeps a Mac off the list.
 
-- **The device need never have been near the Mac.** It is found over the VPN, so there is nothing to set up on the Mac's network first.
-- **Pair with Xcode from the device.** If Xcode on that Mac has not met your device, AXe Mirror says so and you pair from the device's own Settings, as you would with a Mac in the same room. The code to type appears in AXe Mirror and in a notification. It happens once.
-- **It comes with `axe`.** The bridge is now part of every install, not only AXe for Mac, so a Mac you reach over SSH needs nothing else: `axe remote service start server`, `axe remote pair`, `axe remote service start bridge`. `axe remote status` shows what each is doing, and the pairing code when there is one.
-- **It needs Xcode 27 or later.** With an older Xcode selected, the bridge says which is selected and does not start, on the command line and in AXe for Mac.
-- **It keeps running.** A service started from the command line is started again if it stops by itself. AXe for Mac does the same from its menu. See [Developer VPN for a remote device](README.md#developer-vpn-for-a-remote-device).
+### AXe Mirror 1.3 for iPhone and iPad
+
+Version 1.3 of the app is on the App Store and goes with this release:
+
+- Developer VPN, in beta, as above.
+- Pair with a Mac near you by choosing it from a list.
+- A build sent from AXe for Mac arrives ready to install.
+- Everything a Mac offers is on one screen: Simulators, Apps and Developer VPN.
+
+A Mac you paired before does not need pairing again. Version 1.3 works with an older AXe, and older versions of the app work with this AXe, without the new features.
 
 ### Changed
 
-- `stream-video` (`mjpeg`, `raw` and `ffmpeg`) and `record-video` of an ordinary simulator are faster: a frame goes from the simulator's screen straight to the encoder. Full-size `mjpeg` went from about 20 to about 25 frames a second here. Agent mode reads a screen with many buttons of the same name faster too ([#112](https://github.com/cameroncooke/AXe/pull/112) by [@dsfaccini](https://github.com/dsfaccini)).
+- When `axe`, AXe Mirror or AXe for Mac is too old for something, you are now told which one to update.
+- `stream-video` and `record-video` of an ordinary simulator are faster, full-size `mjpeg` by about a quarter here, and agent mode reads a screen with many buttons of the same name faster too ([#112](https://github.com/cameroncooke/AXe/pull/112) by [@dsfaccini](https://github.com/dsfaccini)).
 
 ### Fixed
 
-- `gesture swipe-from-left-edge` and `swipe-from-right-edge` on a simulator now start a screen-edge gesture, so an app's edge-swipe recogniser fires and a navigation stack's swipe back starts, as they did on a physical device already. The touches went out as ordinary ones. It holds through the plain command, `--input-mode selected`, `batch` and `serve` ([#111](https://github.com/cameroncooke/AXe/pull/111) by [@shgew](https://github.com/shgew)).
-- `stream-video --format mjpeg` could use more and more memory the longer it ran. Each frame is now encoded and released on its own ([#72](https://github.com/cameroncooke/AXe/issues/72), [#117](https://github.com/cameroncooke/AXe/pull/117) by [@bilalbayram](https://github.com/bilalbayram)).
+- `gesture swipe-from-left-edge` and `swipe-from-right-edge` on a simulator now start a screen-edge gesture, so a navigation stack's swipe back and an app's own edge swipes work, as they did on a physical device already ([#111](https://github.com/cameroncooke/AXe/pull/111) by [@shgew](https://github.com/shgew)).
+- `stream-video --format mjpeg` no longer uses more and more memory the longer it runs ([#72](https://github.com/cameroncooke/AXe/issues/72), [#117](https://github.com/cameroncooke/AXe/pull/117) by [@bilalbayram](https://github.com/bilalbayram)).
 - `describe-ui --agent --web` now reads a web page on a simulator held in landscape, and `tap` and `type` by `w` ref work there. It answered `unsupportedRotation` before. A page in an iPad app's floating window is still not read ([#99](https://github.com/cameroncooke/AXe/issues/99)).
-- A button on a system sheet that SpringBoard shows, such as “Sign in to Apple Account”, can be tapped by ref or label on an iPhone Duo simulator held in landscape. It was refused as covered ([#113](https://github.com/cameroncooke/AXe/issues/113), reported by @SenuraMalaka).
-- `tap -x -y` on a simulator often did nothing on a switch and still reported success: the touch was lifted in the same moment it went down. A plain tap now rests on the screen for 0.03 s, and a switch flips every time. Each tap takes about 0.03 s longer for it ([#67](https://github.com/cameroncooke/AXe/pull/67), reported by [@BariBariGood](https://github.com/BariBariGood)).
-- On an iPhone 12 mini or 13 mini simulator, taps, swipes and touches landed about 4% too far right and too low, by up to 30 points near the bottom of the screen, and `axe displays` gave the screen as 360×780 points in place of 375×812. On iOS 27 every tap failed with "The simulator reported an inconsistent screen layout". ([#110](https://github.com/cameroncooke/AXe/issues/110))
-- When a simulator's accessibility connection drops, AXe restarts `testmanagerd` there, which ends any other XCUITest runner's session on that simulator (Maestro, WebDriverAgent). It now says so on stderr when it does, and `AXE_NO_TESTMANAGERD_RESTART=1` turns the restart off, so the read fails with its own error and the runner keeps its session ([#76](https://github.com/cameroncooke/AXe/issues/76)).
-- When `xcode-select` points at an Xcode that an update has replaced, or at the Command Line Tools, AXe now says plainly that no valid Xcode is selected and to select one with `xcode-select`, in place of "could not find an active Xcode installation". AXe for Mac says the same in its menu and welcome, with a button that opens Terminal. `axe remote status --json` has `xcodeSelected: false`.
-- A background server that cannot start now gives its own reason in `axe remote status` and in AXe for Mac, in place of "Check the host key and the builds folder".
+- A button on a system sheet, such as “Sign in to Apple Account”, can be tapped by ref or label on an iPhone Duo simulator held in landscape. It was refused as covered ([#113](https://github.com/cameroncooke/AXe/issues/113), reported by [@SenuraMalaka](https://github.com/SenuraMalaka)).
+- `tap -x -y` on a simulator often did nothing on a switch and still reported success. A plain tap now rests on the screen for 0.03 s, so a switch flips every time ([#67](https://github.com/cameroncooke/AXe/pull/67), reported by [@BariBariGood](https://github.com/BariBariGood)).
+- On an iPhone 12 mini or 13 mini simulator, taps, swipes and touches landed a little too far right and too low, and on iOS 27 every tap failed. `axe displays` now gives the screen's real size ([#110](https://github.com/cameroncooke/AXe/issues/110)).
+- When a simulator's accessibility connection drops, AXe restarts `testmanagerd` there, which ends the session of any other XCUITest runner on that simulator (Maestro, WebDriverAgent). It now says so when it does, and `AXE_NO_TESTMANAGERD_RESTART=1` turns the restart off ([#76](https://github.com/cameroncooke/AXe/issues/76)). See [Reading the UI](README.md#reading-the-ui).
+- When `xcode-select` points at an Xcode that an update has replaced, or at the Command Line Tools, AXe now says plainly that no valid Xcode is selected and to select one with `xcode-select`.
+
+Various other internal improvements to stability, performance, and code quality.
 
 ## [v2.3.0] - 2026-12-13
 
