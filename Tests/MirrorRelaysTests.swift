@@ -142,15 +142,22 @@ struct MirrorRelaysTests {
             var all: [Int] { lock.withLock { values } }
         }
         let late = Late()
-        let start = ProcessInfo.processInfo.systemUptime
+        // Gates in place of sleeps, so a busy Mac cannot reorder the dials: the slow relay answers only
+        // once the test opens `slow`, and the relay the Mac is not on gives up only after that.
+        let slow = AsyncStream<Void>.makeStream()
+        let closed = AsyncStream<Void>.makeStream()
+        let never = AsyncStream<Void>.makeStream()
         let first = await MirrorTimeout.first(of: [
-            { try? await Task.sleep(nanoseconds: 2_000_000_000); return nil },      // a relay the Mac is not on: times out
-            { try? await Task.sleep(nanoseconds: 100_000_000); return 2 },          // the Mac's relay
-            { try? await Task.sleep(nanoseconds: 400_000_000); return 3 },
-        ] as [@Sendable () async -> Int?]) { late.add($0) }
-        #expect(first == 2 && ProcessInfo.processInfo.systemUptime - start < 1)
-        try? await Task.sleep(nanoseconds: 600_000_000)
+            { for await _ in never.stream { break }; return nil },                  // a relay the Mac is not on
+            { 2 },                                                                   // the Mac's relay
+            { for await _ in slow.stream { break }; return 3 },
+        ] as [@Sendable () async -> Int?]) { late.add($0); closed.continuation.yield() }
+        // The answer came while the other two dials were still out.
+        #expect(first == 2 && late.all.isEmpty)
+        slow.continuation.yield()
+        for await _ in closed.stream { break }
         #expect(late.all == [3])
+        never.continuation.yield()
         // Nobody anywhere: the answer is nil, once every dial has given up.
         #expect(await MirrorTimeout.first(of: [{ nil }, { nil }] as [@Sendable () async -> Int?]) == nil)
     }
