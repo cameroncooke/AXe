@@ -252,18 +252,7 @@ enum PhysicalAgentTree {
         let owner = target.pid ?? application.pid ?? 0
         guard hit.pid == owner else { return .otherProcess(hit.pid) }
         guard let targetIdentity = target.nativeIdentity else { return .clear }
-        // Every chain from the application down to an element that has the looked-up element's size and
-        // identifier and contains the point.
-        var matches: [[FBSimulatorAXNode]] = []
-        func visit(_ node: FBSimulatorAXNode, chain: [FBSimulatorAXNode]) {
-            let chain = chain + [node]
-            if let frame = node.frame, frame.contains(point), same(frame.size, hit.frame.size),
-               (node.identifier ?? "") == (hit.identifier ?? "") {
-                matches.append(chain)
-            }
-            for child in node.children { visit(child, chain: chain) }
-        }
-        visit(application, chain: [])
+        let matches = chains(to: hit, at: point, in: application)
         guard !matches.isEmpty else { return .otherElement }
         func related(_ chain: [FBSimulatorAXNode]) -> Bool {
             // The target is on the chain (the element is the target or inside it), or the element is on
@@ -279,6 +268,42 @@ enum PhysicalAgentTree {
             return label == text || label.contains(text)
         }
         return matches.allSatisfy(related) ? .clear : .otherElement
+    }
+
+    /// Every chain from the application down to an element that has the looked-up element's size and
+    /// identifier and contains the point.
+    private static func chains(to hit: PhysicalAgentHit, at point: CGPoint,
+                               in application: FBSimulatorAXNode) -> [[FBSimulatorAXNode]] {
+        var matches: [[FBSimulatorAXNode]] = []
+        func visit(_ node: FBSimulatorAXNode, chain: [FBSimulatorAXNode]) {
+            let chain = chain + [node]
+            if let frame = node.frame, frame.contains(point), same(frame.size, hit.frame.size),
+               (node.identifier ?? "") == (hit.identifier ?? "") {
+                matches.append(chain)
+            }
+            for child in node.children { visit(child, chain: chain) }
+        }
+        visit(application, chain: [])
+        return matches
+    }
+
+    /// One `AXE_DEVICE_TRACE` line for a judged lookup: what the device found at the point, the target
+    /// the tree put there, and which elements of the tree the found one could be. A refusal that looks
+    /// wrong on screen is read from this line (#114).
+    static func coverTrace(of target: FBSimulatorAXNode, at point: CGPoint, hit: PhysicalAgentHit?,
+                           in application: FBSimulatorAXNode, result: Cover) -> String {
+        func frame(_ rect: CGRect?) -> String {
+            guard let rect else { return "none" }
+            return String(format: "(%.1f, %.1f, %.1f, %.1f)", rect.minX, rect.minY, rect.width, rect.height)
+        }
+        func name(_ node: FBSimulatorAXNode) -> String {
+            "\(node.type ?? "?") id \(node.identifier ?? "none") frame \(frame(node.frame))"
+        }
+        var line = String(format: "%@ at (%.1f, %.1f); target %@", "\(result)", point.x, point.y, name(target))
+        guard let hit else { return line + "; the device found nothing" }
+        line += "; the device found pid \(hit.pid) id \(hit.identifier ?? "none") frame \(frame(hit.frame))"
+        let found = chains(to: hit, at: point, in: application).compactMap(\.last).map(name)
+        return line + "; in the tree that is " + (found.isEmpty ? "no element" : found.joined(separator: " | "))
     }
 
     private static func contains(_ node: FBSimulatorAXNode, _ identity: FBSimulatorAXNativeIdentity) -> Bool {

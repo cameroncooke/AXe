@@ -236,7 +236,12 @@ final class PhysicalAgentOwner: AgentModeInputOwner {
         let hit = try await PhaseTimer.measure("device.hit") {
             try await device.agentHit(at: point, on: screen.display, detail: .none)
         }
-        switch PhysicalAgentTree.cover(of: node, at: point, hit: hit, in: screen.application) {
+        let cover = PhysicalAgentTree.cover(of: node, at: point, hit: hit, in: screen.application)
+        if PhysicalDeviceTrace.isOn {
+            PhysicalDeviceTrace.note("agent.cover", PhysicalAgentTree.coverTrace(of: node, at: point, hit: hit,
+                in: screen.application, result: cover))
+        }
+        switch cover {
         case .clear:
             return
         case .otherProcess, .otherElement:

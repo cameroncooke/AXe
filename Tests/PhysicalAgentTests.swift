@@ -258,6 +258,11 @@ struct PhysicalAgentTreeTests {
         let other = try flat(#"{"type":"StaticText","AXLabel":"Delete","pid":9,"frame":{"x":120,"y":120,"width":80,"height":20},"children":[]}"#)
         #expect(PhysicalAgentTree.cover(of: other.children[0], at: middle,
             hit: PhysicalAgentHit(pid: 9, identifier: nil, frame: CGRect(x: 0, y: 0, width: 80, height: 20)), in: other) == .otherElement)
+        // The trace line of that refusal names what the device found and that the tree has no such element.
+        let line = PhysicalAgentTree.coverTrace(of: other.children[0], at: middle,
+            hit: PhysicalAgentHit(pid: 9, identifier: "glass", frame: CGRect(x: 0, y: 0, width: 90, height: 20)), in: other, result: .otherElement)
+        #expect(line == "otherElement at (170.0, 130.0); target Button id none frame (20.0, 100.0, 300.0, 60.0); "
+            + "the device found pid 9 id glass frame (0.0, 0.0, 90.0, 20.0); in the tree that is no element")
         // Two buttons of one size at one place cannot be told apart: refused.
         let stacked = try flat(#"{"type":"Button","AXLabel":"Other","pid":9,"frame":{"x":20,"y":100,"width":300,"height":60},"children":[]}"#)
         #expect(PhysicalAgentTree.cover(of: stacked.children[0], at: middle,
