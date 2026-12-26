@@ -66,7 +66,9 @@ struct VPNHost {
             defer { stops.forEach { $0.cancel() } }
             if flags.contains(controlFlag) {
                 FileHandle.standardInput.eachLine({ line in
-                    // Xcode on this Mac trusts the device the bridge is for.
+                    // Xcode on this Mac trusts the device the bridge is for: "known" from a
+                    // bridge started for that device, "settled" for the VPN session under way.
+                    if line == "known" { Task { await offer?.settle(forGood: true) } }
                     if line == "settled" { Task { await offer?.settle() } }
                 }, then: end)
             }

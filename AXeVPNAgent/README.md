@@ -105,7 +105,10 @@ the Mac.
 What happens, once the device's VPN is connected:
 
 1. The Mac's VPN host waits a few seconds to learn whether Xcode already trusts the device (the
-   bridge tells it on its input, `settled`). If it does, nothing more happens.
+   bridge tells it on its input, `settled`). If it does, nothing more happens. The answer holds
+   for that VPN session and is asked for again at the next: a pairing can be removed while the
+   device is away, and the Mac must then be offered again. A bridge started for a device Xcode
+   already knew says `known` once instead, and stops by itself if Xcode forgets the device.
 2. Otherwise the host starts `axe-pair-listen`, which holds one of Apple's
    `DeviceInitiatedPairingBeaconingSession`s: the Mac's own pairing service starts listening
    and advertises itself, as it does while Xcode's Pair Nearby Device is open. The host reads

@@ -6,8 +6,8 @@
 # but Apple's own pairing, which takes a real device and a person to type the code: the Mac
 # offers itself only to a device it does not know, the device lists it, a tap reaches the far
 # Mac's pairing service, a try that ends is followed by another, a pairing helper that dies is
-# replaced, the Mac stops being pairable when the device goes, and a device Xcode trusts is
-# offered nothing.
+# replaced, the Mac stops being pairable when the device goes, a device Xcode trusts is
+# offered nothing, and one whose pairing was removed while it was away is offered the Mac again.
 #
 # Usage: check-pairing.sh SSH_HOST     after build-host.sh. SSH_HOST needs Xcode 27 or later.
 # It makes a folder under /tmp on both Macs and removes it, and for about two minutes the far
@@ -15,6 +15,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 remote=${1:?Usage: check-pairing.sh SSH_HOST}
+# This Mac plays the device, and the stand-in taps the first pairable Mac it finds listed here.
+# While this Mac's own bridge is offering a pairing, that is this Mac, and the tap never
+# reaches the far one.
+if pgrep -x axe-pair-listen >/dev/null; then
+    echo "check-pairing.sh: this Mac's own Wireless Bridge is offering a pairing now. Stop it first (axe remote service stop bridge), or finish that pairing." >&2
+    exit 1
+fi
 bin="$PWD/.build/Build/Products/Release"
 xcodegen generate --quiet
 xcodebuild -project AXeVPNAgent.xcodeproj -scheme AXeVPNDeviceStandIn -configuration Release \
@@ -116,7 +123,26 @@ step "Once Xcode trusts the device the offer is withdrawn, and the device is tol
 stop_device
 farther '^disconnected' 20 2
 start_device
+ssh "$remote" "echo settled > '$far/control'"
 near "$log" '^pair-relay not-needed' 20
 [[ $(helpers) == 0 ]] || failed "the far Mac offered itself to a device Xcode trusts"
-step "A device Xcode trusts is offered nothing"
+step "A device Xcode still trusts when its VPN connects again is offered nothing"
+
+# The pairing is removed while the device is away: the bridge has nothing to say this time.
+stop_device
+farther '^disconnected' 20 3
+start_device
+near "$log" '^pair-relay listed' 30
+[[ $(helpers) == 1 ]] || failed "the far Mac was not pairable for a device whose pairing had been removed"
+step "A device whose pairing was removed while its VPN was off is offered the Mac again"
+
+# A bridge started for a device Xcode knew says so once, and stops by itself if that changes.
+ssh "$remote" "echo known > '$far/control'"
+farther '^pair-settled' 10 3
+stop_device
+farther '^disconnected' 20 4
+start_device
+near "$log" '^pair-relay not-needed' 20
+[[ $(helpers) == 0 ]] || failed "the far Mac offered itself to a device its bridge was started for"
+step "A device the bridge was started for is offered nothing, without being asked about again"
 echo "First-time pairing: all checks passed, between this Mac and $remote."

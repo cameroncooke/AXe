@@ -32,8 +32,11 @@ actor PairingOffer {
     private var current: Offer?
     private var starting: Task<Offer, Error>?
     private var code: String?
-    /// Xcode on this Mac trusts the device: there is nothing left to offer.
+    /// Xcode on this Mac trusts the device: there is nothing left to offer. True for one VPN
+    /// session at a time, unless `known`: a pairing can be removed while the device is away.
     private var settled = false
+    /// The bridge was started for a device Xcode knew, and stops by itself if Xcode forgets it.
+    private var known = false
     private var recordSeen: ContinuousClock.Instant?
     private var users = 0
     /// Counts every time what is on offer is taken away, so that an asking that was waiting
@@ -60,8 +63,10 @@ actor PairingOffer {
         if recordSeen == nil { recordSeen = .now }
     }
 
-    /// Xcode knows the device. Whatever was on offer is withdrawn.
-    func settle() {
+    /// Xcode knows the device. Whatever was on offer is withdrawn. `forGood` is the bridge
+    /// that only ever runs for a device Xcode knows; otherwise it holds until the VPN goes.
+    func settle(forGood: Bool = false) {
+        if forGood { known = true }
         guard !settled else { return }
         settled = true
         epoch += 1
@@ -78,8 +83,11 @@ actor PairingOffer {
     }
 
     /// The device's VPN has gone, and with it anyone who could pair. Whether Xcode trusts the
-    /// device is kept: it is the same device when its VPN connects again.
+    /// device is asked again when its VPN connects again: it is the same device, but its
+    /// pairing may have been removed since, and a Mac that went on saying "nothing to pair"
+    /// could then never be paired with again until its bridge was started anew.
     func withdraw() {
+        if !known { settled = false }
         recordSeen = nil
         offeredSince = nil
         let wasAnnounced = announced

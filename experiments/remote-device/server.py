@@ -311,13 +311,16 @@ async def main():
         host = await stack.enter_async_context(child(HOST, "serve", args.device_id, "--control",
                                                      stdin=asyncio.subprocess.PIPE))
 
-        def settle():
+        def settle(word=b"settled"):
+            # "settled" holds for the VPN session under way: the host asks again at the next
+            # one, since a pairing can be removed in between.
             if host.returncode is None:
-                host.stdin.write(b"settled\n")
+                host.stdin.write(word + b"\n")
 
         if args.udid:
-            # Xcode knows this device already: there is nothing to pair.
-            settle()
+            # Xcode knows this device already: there is nothing to pair, for as long as this
+            # runs. It stops by itself if Xcode forgets the device.
+            settle(b"known")
         tasks = []
         if args.mirror:
             mirror = await stack.enter_async_context(child(args.mirror.resolve(), "remote", stdout=None))
