@@ -104,6 +104,13 @@ class VersionTests(unittest.TestCase):
             self.assertEqual(remote_app("build", axe).stdout.strip(), build)
         self.assertNotEqual(remote_app("build", "two").returncode, 0)
 
+    def test_the_axe_inside_names_the_release_and_a_staging_build_names_its_commit(self):
+        for said, version, right in (("v2.4.0", "2.4.0", True), ("v2.4.0-beta.1", "2.4.0-beta.1", True),
+                                     ("v2.3.0-39-g2399469", "2.4.0", False),
+                                     ("v2.3.0-39-g2399469", "0.0.0-staging.209", True),
+                                     ("", "0.0.0-staging.209", False)):
+            self.assertEqual(remote_app("axe-is-version", said, version).returncode == 0, right, (said, version))
+
     def test_the_version_people_see_is_the_apps_own_and_not_the_version_of_axe(self):
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "version.yml"

@@ -51,6 +51,14 @@ app_build() {
   if [[ "$1" == *-* ]]; then echo "${BASH_REMATCH[1]}.0"; else echo "${BASH_REMATCH[1]}.1"; fi
 }
 
+# axe takes its version from git: the tag at a release, the commit anywhere else. A staging build
+# has no tag, so its axe names the commit and cannot be held to the staging version.
+# $1: what `axe --version` printed; $2: the version being released.
+axe_is_version() {
+  [[ -n "$1" ]] || return 1
+  [[ "$2" == 0.0.0-staging.* || "$1" == *"$2"* ]]
+}
+
 public_key() {
   [[ -s "$PUBLIC_KEY_FILE" ]] || fail "The AXe app's update key is not set up: ${PUBLIC_KEY_FILE#"$ROOT_DIR"/} is missing.
 An app released without it could never be updated. AXeRemote/README.md, \"The update key\", has the steps."
@@ -191,7 +199,7 @@ smoke_test() {
 
   local axe="$app/Contents/Resources/axe/axe" inside
   inside=$("$axe" --version) || fail "The axe inside the app does not run."
-  [[ "$inside" == *"$version"* ]] || fail "The axe inside the app is $inside, not $version."
+  axe_is_version "$inside" "$version" || fail "The axe inside the app is $inside, not $version."
   "$axe" init --print | grep -q "name: axe" || fail "The axe inside the app cannot find its resources."
   local runtime="${axe%/*}/AXeVPN" part
   for part in axe-vpn-host axe-vpn-stack axe-pair-listen; do
@@ -208,7 +216,7 @@ smoke_test() {
     "$app/Contents/MacOS/$VOLUME_NAME" >/dev/null 2>"$work/app.err" &
   pid=$!
   local waited=0
-  until [[ "$(jq -r '.axe // empty' "$work/home/app.json" 2>/dev/null)" == *"$version"* ]]; do
+  until axe_is_version "$(jq -r '.axe // empty' "$work/home/app.json" 2>/dev/null)" "$version"; do
     kill -0 "$pid" 2>/dev/null || { tail -5 "$work/app.err" >&2; fail "The app stopped as it started."; }
     [[ $waited -lt 120 ]] || fail "The app did not find its axe within 60 s: $(cat "$work/home/app.json" 2>/dev/null)"
     sleep 0.5
@@ -259,6 +267,7 @@ case "$command" in
   check-update-key) check_update_key "$@" ;;
   package) package "$@" ;;
   smoke-test) smoke_test "$@" ;;
+  axe-is-version) axe_is_version "$@" ;;
   appcast) appcast "$@" ;;
   version) app_version ;;
   build) app_build "${1:-}" ;;
