@@ -126,6 +126,17 @@ public enum PairingEvent: Equatable, Sendable {
         (4...12).contains(text.utf8.count) && text.utf8.allSatisfy { (48...57).contains($0) } ? text : nil
     }
 
+    /// The notification that carries the code. One identifier, so a new code replaces the last.
+    public static let noticeIdentifier = "axe.pairing-code"
+
+    /// Whether the app, while it is on screen, has iOS show a notification as a banner. iOS shows
+    /// none for an app that is in front unless the app says so, and the app is in front when it
+    /// sits beside Settings in split view or was opened again to look for the code. A code that
+    /// is already on the app's screen needs no banner over it.
+    public static func bannerInFront(identifier: String, codeOnScreen: Bool) -> Bool {
+        identifier == noticeIdentifier && !codeOnScreen
+    }
+
     /// "123 456": six digits are read and typed in two halves.
     public static func spaced(_ code: String) -> String {
         code.count == 6 ? code.prefix(3) + " " + code.suffix(3) : code

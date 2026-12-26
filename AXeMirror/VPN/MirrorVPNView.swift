@@ -383,6 +383,8 @@ private struct BridgeSteps: View {
                             .font(.system(.largeTitle, design: .monospaced).weight(.semibold))
                             .textSelection(.enabled)
                             .accessibilityIdentifier("vpn.pairingCode")
+                            .onAppear { PairingCodeBanner.codeOnScreen = true }
+                            .onDisappear { PairingCodeBanner.codeOnScreen = false }
                     }
                     Text(progress.text(mac: mac)).foregroundStyle(.secondary)
                     if mark == .wait {

@@ -74,6 +74,13 @@ struct DeveloperPairingTests {
         #expect(PairingEvent.spaced("12345678") == "12345678")
     }
 
+    @Test("The app in front has iOS show the code's banner, unless the code is on its own screen")
+    func bannerInFront() {
+        #expect(PairingEvent.bannerInFront(identifier: PairingEvent.noticeIdentifier, codeOnScreen: false))
+        #expect(!PairingEvent.bannerInFront(identifier: PairingEvent.noticeIdentifier, codeOnScreen: true))
+        #expect(!PairingEvent.bannerInFront(identifier: "something-else", codeOnScreen: false))
+    }
+
     @Test("What the Mac answers a device that asks has three values, and no other byte is one")
     func replies() {
         #expect(PairingOfferReply(rawValue: 0) == .notNeeded)

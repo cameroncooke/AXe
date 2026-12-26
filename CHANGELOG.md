@@ -43,6 +43,8 @@ Version 1.3 of the app comes out with this release. It is the same app as before
 - Each Mac on the first screen is one card with Connect. Everything that Mac offers is on the screen that opens: Simulators, Apps and Developer VPN.
 - Developer VPN, in beta. A Mac's screen has a Developer VPN section beside Simulators and Apps: turned on, it lets Xcode on that Mac reach this device from another network, through the Wireless Bridge. It is off until you turn it on, and Mirror and installing builds never need it.
 
+Version 1.3.1 follows it with one fix: the code for pairing with Xcode now shows as a notification while AXe Mirror itself is on screen, beside Settings in split view for one. Before, it showed only on the Developer VPN screen.
+
 Nearby pairing, Send to iPhone and the Developer VPN need version 1.3 and this AXe. Version 1.3 works with a Mac on an older AXe as the app always has: that Mac is not in the nearby list and its Developer VPN says it is not set up. Older versions of the app keep working with this AXe.
 
 ### The Mac and the app say what each needs
