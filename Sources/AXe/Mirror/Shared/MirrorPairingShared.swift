@@ -347,7 +347,6 @@ public enum MirrorTimeout {
         }
     }
 }
-#endif
 
 /// A Developer VPN identity is an endpoint ID of its own, never the one Mirror connects with.
 public enum MirrorVPNIdentity {
@@ -355,3 +354,4 @@ public enum MirrorVPNIdentity {
         id != mirrorID && (try? EndpointId.fromString(s: id).description) == id
     }
 }
+#endif

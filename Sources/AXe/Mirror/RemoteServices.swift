@@ -573,9 +573,12 @@ enum RemoteServices {
 
     /// A host that a service started says why it is stopping, when it stops with an error of its
     /// own before it ever ran. Whoever watches the service then shows that reason and not a guess.
+    /// A build without Mirror has no host to start, so nothing to say.
     static func tellParent(why error: Error) {
+        #if AXE_MIRROR
         guard ProcessInfo.processInfo.environment["AXE_REMOTE_PARENT"] != nil, !CLIErrorMapping.isArgumentParserError(error) else { return }
         MirrorHost.emit(["event": "error", "message": CLIErrorMapping.failure(for: error).message])
+        #endif
     }
 
     /// Runs the host once, to its end. `cameUp`: it got as far as saying it was up.
