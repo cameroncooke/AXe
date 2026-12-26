@@ -56,6 +56,7 @@ Nearby pairing, Send to iPhone and the Developer VPN need version 1.3 and this A
 - The app's Developer VPN screen says when the Mac's Wireless Bridge is off, and when a Mac did not answer, in place of going back to off with no word.
 - Once the VPN is connected the app says what the Wireless Bridge still waits for, step by step, as AXe on the Mac does: the steps are done on the device, so that is where they are said.
 - Connect VPN works the first time after the app is updated. iOS refuses that first start, and the app now tries once more by itself.
+- `axe remote devices --json` gives each device's `app`: the product, version and features its app said it has.
 - AXe Mirror can be updated from Apps while its Developer VPN is on. iOS will not replace an app whose VPN is running, so the app turns the VPN off once iOS has the update and the new copy turns it on again.
 - The Wireless Bridge connects on a Mac that is on Wi-Fi and Ethernet at once. Xcode could pick either to reach the bridge and one of them never answered, which left the phone at "Keep Wi-Fi off".
 - The Wireless Bridge no longer stops at "Turn Wi-Fi back on". It looked for the device where it was first seen, which a device changes over time; it now follows the device.
@@ -182,7 +183,6 @@ A `batch` on a simulator is several times faster: five taps that took three seco
 - On a physical device, `displays` shows the screen in use, and gesture presets can be kept inside a named element with `--inside-id` or `--inside-label`.
 - `tap --semantic-press` no longer needs `--input-mode selected` on a simulator.
 - `axe remote builds --json` gives each build's group, its size once installed and its web page.
-- `axe remote devices --json` gives each device's `app`: the product, version and features its app said it has.
 
 ### Changed
 
