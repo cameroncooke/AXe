@@ -176,6 +176,18 @@ enum FBAXNativeFrameProcesses {
     return .mixed
   }
 
+  /// Whether a hit's frame is in the panel's own orientation, told from the hit alone: a hit's
+  /// frame holds the point that found it. It is native when it holds the panel-native point the
+  /// hit test took and not the same point as the interface has it. For a process with windows of
+  /// both kinds: on a Duo in landscape SpringBoard's "Sign in to Apple Account" sheet is in a
+  /// native-oriented window beside oriented ones, and its buttons came back unturned. A frame that
+  /// holds both points, or neither, is left as it is.
+  static func hitIsNative(rawFrame: CGRect, nativePoint: CGPoint, transform: FBAXPanelFrameTransform) -> Bool {
+    guard [rawFrame.minX, rawFrame.minY, rawFrame.width, rawFrame.height].allSatisfy(\.isFinite),
+          rawFrame.width > 0, rawFrame.height > 0 else { return false }
+    return rawFrame.contains(nativePoint) && !rawFrame.contains(transform.logicalPoint(nativePoint))
+  }
+
   static func record(_ space: Space, for key: ProcessKey) {
     lock.lock()
     defer { lock.unlock() }

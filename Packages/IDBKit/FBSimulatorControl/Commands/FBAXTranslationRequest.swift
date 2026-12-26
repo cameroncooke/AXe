@@ -200,18 +200,32 @@ final class FBAXTranslationRequest {
 
   /// A point hit has no window ancestry. Its frames are oriented as its process's windows were
   /// in the last tree read on this display and rotation; without one, the frontmost
-  /// application's windows are classified once when it is the hit's process.
+  /// application's windows are classified once when it is the hit's process. A process with
+  /// windows of both kinds, or one that was never classified, is judged by the hit itself (see
+  /// `FBAXNativeFrameProcesses.hitIsNative`).
   func pointFrameTransform(for element: FBAXPlatformElement) -> FBAXPanelFrameTransform? {
     guard pointDisplayID != 0, let transform = displayContext.flatMap(FBAXPanelFrameTransform.init(context:)),
           let key = processKey(transform)?.process(element.axTranslationPid), key.pid > 0 else {
       return nil
     }
-    if let space = FBAXNativeFrameProcesses.space(for: key) { return space == .native ? transform : nil }
+    func judgedByHit() -> FBAXPanelFrameTransform? {
+      guard case .point(let native) = kind else { return nil }
+      element.axSetBridgeDelegateToken(token)
+      return FBAXNativeFrameProcesses.hitIsNative(rawFrame: element.axReportedFrame(), nativePoint: native,
+        transform: transform) ? transform : nil
+    }
+    if let space = FBAXNativeFrameProcesses.space(for: key) {
+      switch space {
+      case .native: return transform
+      case .oriented: return nil
+      case .mixed: return judgedByHit()
+      }
+    }
     guard let translator,
           let root = translator.frontmostApplication(withDisplayId: pointDisplayID, bridgeDelegateToken: token),
           root.pid == key.pid,
           let application = translator.macPlatformElement(fromTranslation: root) as? FBAXPlatformElement else {
-      return nil
+      return judgedByHit()
     }
     root.bridgeDelegateToken = token
     application.axSetBridgeDelegateToken(token)
@@ -223,7 +237,11 @@ final class FBAXTranslationRequest {
     guard !frames.isEmpty else { return nil }
     let space = FBAXNativeFrameProcesses.classify(frames, transform: transform)
     FBAXNativeFrameProcesses.record(space, for: key)
-    return space == .native ? transform : nil
+    switch space {
+    case .native: return transform
+    case .oriented: return nil
+    case .mixed: return judgedByHit()
+    }
   }
 
   // The keys to serialize, or an empty set when none were requested.

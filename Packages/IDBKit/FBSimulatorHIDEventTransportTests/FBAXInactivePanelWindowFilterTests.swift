@@ -130,6 +130,28 @@ struct FBAXInactivePanelWindowFilterTests {
     #expect(FBAXNativeFrameProcesses.classify([outer], transform: transform) == .mixed)
   }
 
+  /// Measured on an iPhone Duo simulator in landscape (iOS 27.3) with SpringBoard's "Sign in to
+  /// Apple Account" sheet up: the tree read gave Cancel (331.67, 257.67, 140, 48), and a hit test at
+  /// its middle gave the same button with the frame its native-oriented window reported.
+  @Test func aHitInAProcessWithBothKindsOfWindowIsJudgedByItsOwnFrame() throws {
+    let transform = try #require(FBAXPanelFrameTransform(context: try innerContext()))
+    let cancel = CGRect(x: 257.667, y: 479.333, width: 48, height: 140)
+    // The middle of Cancel as drawn, (401.67, 281.67), is this point of the panel.
+    let native = CGPoint(x: 281.667, y: 549.333)
+    #expect(FBAXNativeFrameProcesses.hitIsNative(rawFrame: cancel, nativePoint: native, transform: transform))
+    let turned = transform.logicalFrame(cancel)
+    #expect(abs(turned.minX - 331.667) < 0.01 && abs(turned.minY - 257.667) < 0.01
+      && turned.size == CGSize(width: 140, height: 48))
+    // The same button reported as it is drawn is left alone, and so is a frame that holds both
+    // points or neither: a whole window, or an element beside the point.
+    #expect(!FBAXNativeFrameProcesses.hitIsNative(rawFrame: turned, nativePoint: native, transform: transform))
+    #expect(!FBAXNativeFrameProcesses.hitIsNative(rawFrame: CGRect(x: 0, y: 0, width: 669, height: 669),
+      nativePoint: native, transform: transform))
+    #expect(!FBAXNativeFrameProcesses.hitIsNative(rawFrame: CGRect(x: 600, y: 900, width: 20, height: 20),
+      nativePoint: native, transform: transform))
+    #expect(!FBAXNativeFrameProcesses.hitIsNative(rawFrame: .zero, nativePoint: native, transform: transform))
+  }
+
   @Test func treeReadRecordsNoSpaceForAnEmptyWindowList() throws {
     let transform = try #require(FBAXPanelFrameTransform(context: try innerContext()))
     let rules = try #require(FBAXPanelWindowRules(filter: nil, transform: transform))
