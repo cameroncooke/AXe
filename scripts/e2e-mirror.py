@@ -233,6 +233,22 @@ class Simulator:
         node = self.find(identifier=identifier)
         return None if node is None else node.get("AXValue")
 
+    def launch_fresh(self, bundle):
+        """Starts a newly installed viewer and answers its first question. The app asks for
+        notifications as it opens, and until iOS's prompt is answered it covers the whole first
+        screen. Don't Allow: nothing here is sent by push."""
+        run(["xcrun", "simctl", "launch", "--terminate-running-process", self.udid, bundle])
+        def answered():
+            refuse = self.find(label="Don\u2019t Allow")
+            if refuse and refuse.get("frame"):
+                frame = refuse["frame"]
+                self.axe_run("tap", "-x", str(round(frame["x"] + frame["width"] / 2)),
+                             "-y", str(round(frame["y"] + frame["height"] / 2)))
+                time.sleep(1.0)
+                return False
+            return self.find(identifier="home.pair")
+        wait_for("the viewer's first screen", answered, 30)
+
     def tap_id(self, identifier, seconds=20):
         wait_for(f"the control {identifier}", lambda: self.find(identifier=identifier), seconds)
         self.axe_run("tap", "--id", identifier)
@@ -347,7 +363,7 @@ def main():
     run(["xcrun", "simctl", "uninstall", viewer_udid, VIEWER_BUNDLE], check=False)
     run(["xcrun", "simctl", "install", viewer_udid, viewer_app])
     run(["xcrun", "simctl", "launch", "--terminate-running-process", host_udid, PLAYGROUND_BUNDLE, "--launch-arg", "screen=tap-test"])
-    run(["xcrun", "simctl", "launch", "--terminate-running-process", viewer_udid, VIEWER_BUNDLE])
+    viewer.launch_fresh(VIEWER_BUNDLE)
 
     key, viewers = os.path.join(work, "host.key"), os.path.join(work, "viewers.json")
     identity = ["--key-file", key, "--viewers-file", viewers]
@@ -673,7 +689,7 @@ def main():
         second = Simulator(axe, second_udid)
         run(["xcrun", "simctl", "uninstall", second_udid, VIEWER_BUNDLE], check=False)
         run(["xcrun", "simctl", "install", second_udid, viewer_app])
-        run(["xcrun", "simctl", "launch", "--terminate-running-process", second_udid, VIEWER_BUNDLE])
+        second.launch_fresh(VIEWER_BUNDLE)
         pair2_log = os.path.join(work, "pair2.log")
         pairing2 = start([axe, "remote", "pair", "--json", "--name", MAC_NAME, *identity], pair2_log, os.path.join(work, "pair2.err"))
         code2 = wait_for("the second pairing code", lambda: event(pair2_log, "code"), 40)["code"]
