@@ -99,8 +99,6 @@ enum SelectedAXOperation {
                             try await FBSimulatorAXSnapshot.webControls(for: simulator, expectedPID: pid,
                                 observation: initial, freshnessProvider: reader)
                         }
-                    } catch FBSimulatorAXWebError.unsupportedRotation {
-                        result.webFailure = "unsupportedRotation"
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {

@@ -9,7 +9,7 @@ struct AgentWebControls: Sendable {
     static let referencePrefix: Character = "w"
     let nodes: [FBSimulatorAXNode]
     let elements: [RuntimeSnapshotElement]
-    /// Why the web read returned no list, such as `unsupportedRotation`.
+    /// Why the web read returned no list: `readFailed`.
     let failure: String?
     /// Keys found where a keyboard sits, in any process but a page's.
     let keyboardKeyCount: Int

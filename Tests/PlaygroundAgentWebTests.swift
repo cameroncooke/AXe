@@ -66,6 +66,30 @@ struct PlaygroundAgentWebTests {
         try await app.waitForValue("web-sign-in.status", equals: "Signed out")
     }
 
+    /// A phone held sideways shows the top of the form: the fields and the checkbox. An iPad passes
+    /// without a check: in landscape iPadOS may give the app a floating window, and a page in one is
+    /// not read.
+    @Test("Web refs work on a screen held in landscape")
+    func webViewInLandscape() async throws {
+        guard !isPadPlaygroundE2EEnabled else { return }
+        let check = try PlaygroundWebCheck(name: "web-view-landscape")
+        let app = check.app
+        _ = try await app.run(["rotate", "left"])
+        do {
+            let pid = try await app.open("web-sign-in", readyID: "web-sign-in.status")
+            try await app.waitForValue("web-sign-in.status", equals: "Ready")
+            var current = try await check.capture("landscape", pid: pid)
+            try #require(current.capture.webContent?.failure == nil)
+            _ = try current.row(label: "Email", role: "text-field", action: "typeText")
+            current = try await check.tap("Remember me", role: "switch", from: current, pid: pid)
+            try #require(try current.row(label: "Remember me", role: "switch", action: "tap").value == "1")
+        } catch {
+            _ = try? await app.run(["rotate", "right"])
+            throw error
+        }
+        _ = try await app.run(["rotate", "right"])
+    }
+
     @Test("Sign in on a local site in Safari with web refs")
     func safariSignIn() async throws {
         let check = try PlaygroundWebCheck(name: "safari-sign-in")

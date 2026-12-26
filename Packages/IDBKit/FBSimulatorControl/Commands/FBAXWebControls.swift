@@ -4,8 +4,6 @@ import FBControlCore
 import Foundation
 
 public enum FBSimulatorAXWebError: Error, Sendable {
-  /// Web controls are read in the display's portrait orientation only.
-  case unsupportedRotation
   /// The element at the point is not in a hosted web page.
   case notWebContent
 }
@@ -539,7 +537,6 @@ extension FBSimulatorAXWorker {
     observation: FBSimulatorHIDSessionObservation, provider: any FBSimulatorHIDFreshnessProvider,
     budget: FBAXAcquisitionBudget) async throws -> [FBSimulatorAXNode] {
     try Task.checkCancellation(); try budget.check()
-    guard observation.displayContext.rotation == .rot0 else { throw FBSimulatorAXWebError.unsupportedRotation }
     try await validateSelection(simulator, observation: observation, provider: provider)
     let commands = FBSimulatorAccessibilityCommands(simulator: simulator)
     let request = FBAXTranslationRequest(kind: .frontmostApplication,
@@ -568,7 +565,6 @@ extension FBSimulatorAXWorker {
     observation: FBSimulatorHIDSessionObservation, provider: any FBSimulatorHIDFreshnessProvider,
     budget: FBAXAcquisitionBudget, pageOnly: Bool = false) async throws -> FBSimulatorAXNode {
     try Task.checkCancellation(); try budget.check()
-    guard observation.displayContext.rotation == .rot0 else { throw FBSimulatorAXWebError.unsupportedRotation }
     let native = try FBAXPointReadRules.nativePoint(point, observation: observation)
     try await validateSelection(simulator, observation: observation, provider: provider)
     let commands = FBSimulatorAccessibilityCommands(simulator: simulator)
