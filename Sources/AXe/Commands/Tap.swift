@@ -64,7 +64,7 @@ struct Tap: PhysicalDeviceCommand {
     @Option(name: .customLong("touches"), help: "Fingers, 1 or 2; 2 is a two-finger tap, 40 points apart around the point.")
     var touches: Int = 1
 
-    @Option(name: .customLong("tap-style"), help: "Event style: automatic touches switches and sends a simulator tap otherwise; physical always touches; simulator always sends a simulator tap. Default automatic, or physical with selected input or --agent.")
+    @Option(name: .customLong("tap-style"), help: "Event style: physical holds the touch for 0.1 s; simulator sends a short tap; automatic holds on a switch found by a selector and sends a short tap otherwise. Default automatic, or physical with selected input or --agent.")
     var tapStyle: TapStyle?
 
     @Option(name: .customLong("wait-timeout"), help: "Seconds to wait for an --id, --label or --value match to appear; at most 30 with selected input.")

@@ -127,6 +127,10 @@ struct PlaygroundOrdinaryInputTests {
         let center = app.core.point(in: frame, x: 0.5, y: 0.5)
         try await app.run(["tap", "-x", String(center.x), "-y", String(center.y), "--tap-style", "physical"])
         try await app.core.waitForValue("uikit-weather-alerts-state", equals: "Off")
+        // A plain coordinate tap flips it too: it rests on the screen for a moment. Lifted in the
+        // frame it went down in, the switch ignored it about five times in six.
+        try await app.run(["tap", "-x", String(center.x), "-y", String(center.y)])
+        try await app.core.waitForValue("uikit-weather-alerts-state", equals: "On")
     }
 
     @Test("A discovered button is tapped by identifier; a slider found by its label reaches both ends and two interior values")

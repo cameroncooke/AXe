@@ -24,20 +24,23 @@ struct SelectedTapSimulatorTests {
     }
 
     @Test(arguments: [false, true])
-    func simulatorCoordinatesUseFactoryWithoutHold(withDelays: Bool) throws {
+    func simulatorCoordinatesUseTheShortTap(withDelays: Bool) throws {
         var arguments = ["-x", "12.5", "-y", "20.25", "--tap-style", "simulator"]
         if withDelays { arguments += ["--pre-delay", "0.2", "--post-delay", "0.3"] }
         let request = try parse(arguments).selectedRequest()
         try request.validate()
         #expect(request.version == SelectedHIDRequest.version && request.ax == nil && request.token == nil)
         #expect(request.operation == .complete && request.screenID == 3 && request.screenUUID == UUID(uuidString: screen))
-        let touch: [FBSimulatorHIDEvent] = [.touch(direction: .down, x: 12.5, y: 20.25),
+        // A plain tap rests on the screen for a moment: lifted at once, a switch often ignored it.
+        let rest = FBSimulatorHIDEvent.tapRest
+        let touch: [FBSimulatorHIDEvent] = [.touch(direction: .down, x: 12.5, y: 20.25), .delay(rest),
                                           .touch(direction: .up, x: 12.5, y: 20.25)]
+        #expect(rest >= 0.02 && rest < TapTiming.defaultHoldDuration)
         #expect(FBSimulatorHIDEvent.tapAt(x: 12.5, y: 20.25) == .composite(touch))
         let expected = withDelays ? [.delay(0.2)] + touch + [.delay(0.3)] : touch
         #expect(request.event == .composite(expected))
         let plan = try FBSimulatorHIDSession.preflight(request.event, observation: observation())
-        #expect(plan.primitiveCount == 2 && plan.requestedDelaySeconds == (withDelays ? 0.5 : 0))
+        #expect(plan.primitiveCount == 2 && abs(plan.requestedDelaySeconds - ((withDelays ? 0.5 : 0) + rest)) < 1e-9)
     }
 
     @Test(arguments: [false, true])
@@ -79,7 +82,7 @@ struct SelectedTapSimulatorTests {
         let event = try ax.tapEvent(at: CGPoint(x: 12.5, y: 20.25))
         #expect(event == .tapAt(x: 12.5, y: 20.25))
         let plan = try FBSimulatorHIDSession.preflight(event, observation: observation())
-        #expect(plan.primitiveCount == 2 && plan.requestedDelaySeconds == 0)
+        #expect(plan.primitiveCount == 2 && plan.requestedDelaySeconds == FBSimulatorHIDEvent.tapRest)
     }
 
     @Test(arguments: [[], ["--tap-style", "physical"]])

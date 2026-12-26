@@ -169,11 +169,13 @@ public extension FBSimulatorHIDEvent {
     return .touch(direction: direction, x: x, y: y)
   }
 
+  /// How long a plain tap rests on the screen. A touch lifted in the frame it went down in is not
+  /// always taken as a tap: with no rest a switch flipped about one time in six, with 0.015 s 18 in
+  /// 20, and from 0.02 s every time (UIKit and SwiftUI switches, iOS 26.5 and 27.3 simulators).
+  static let tapRest = 0.03
+
   static func tapAt(x: Double, y: Double) -> FBSimulatorHIDEvent {
-    .composite([
-      .touch(direction: .down, x: x, y: y),
-      .touch(direction: .up, x: x, y: y),
-    ])
+    tapAt(x: x, y: y, duration: tapRest)
   }
 
   static func tapAt(x: Double, y: Double, duration: Double) -> FBSimulatorHIDEvent {

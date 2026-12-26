@@ -86,20 +86,21 @@ struct SelectedTapAutomaticTests {
     }
 
     @Test(arguments: [false, true])
-    func coordinateAutomaticUsesActualNoHoldFactoryAndBatch(withDelays: Bool) throws {
+    func coordinateAutomaticUsesTheShortTapAndBatch(withDelays: Bool) throws {
         var arguments = ["-x", "12.5", "-y", "20.25", "--tap-style", "automatic"]
         if withDelays { arguments += ["--pre-delay", "0.2", "--post-delay", "0.3"] }
         let direct = try parse(arguments).selectedRequest()
         let batch = try SelectedBatchStep.request(["tap"] + arguments,
             input: SelectedInputOptions.parse(selection), simulatorUDID: udid)
-        let contacts: [FBSimulatorHIDEvent] = [.touch(direction: .down, x: 12.5, y: 20.25),
+        let rest = FBSimulatorHIDEvent.tapRest
+        let contacts: [FBSimulatorHIDEvent] = [.touch(direction: .down, x: 12.5, y: 20.25), .delay(rest),
                                              .touch(direction: .up, x: 12.5, y: 20.25)]
         #expect(FBSimulatorHIDEvent.tapAt(x: 12.5, y: 20.25) == .composite(contacts))
         let expected = withDelays ? [.delay(0.2)] + contacts + [.delay(0.3)] : contacts
         #expect(direct.event == .composite(expected) && batch.event == direct.event)
         #expect(direct.ax == nil && batch.ax == nil && direct.version == SelectedHIDRequest.version)
         let checked = try FBSimulatorHIDSession.preflight(direct.event, observation: observation())
-        #expect(checked.primitiveCount == 2 && checked.requestedDelaySeconds == (withDelays ? 0.5 : 0))
+        #expect(checked.primitiveCount == 2 && abs(checked.requestedDelaySeconds - ((withDelays ? 0.5 : 0) + rest)) < 1e-9)
     }
 
     @Test(arguments: [
