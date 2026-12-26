@@ -149,9 +149,10 @@ final class FBAXPanelRead {
 /// Which application processes draw native-oriented windows on a quarter-turned display. A point
 /// read has no window ancestry, so it converts a hit's frames only for a process whose panel-sized
 /// windows were all native-oriented when its tree was last read (SpringBoard on the Duo's inner
-/// panel); app processes draw oriented windows. A process with both, or none, is left unchanged.
+/// panel); app processes draw oriented windows. A process with both is judged hit by hit. One with
+/// neither (an app in half of split view, or in an iPad window) is left unchanged.
 enum FBAXNativeFrameProcesses {
-  enum Space: Equatable { case native, oriented, mixed }
+  enum Space: Equatable { case native, oriented, both, neither }
 
   struct DisplayKey: Hashable {
     let device: String
@@ -171,15 +172,15 @@ enum FBAXNativeFrameProcesses {
   static func classify(_ windowFrames: [CGRect], transform: FBAXPanelFrameTransform) -> Space {
     let native = windowFrames.contains(where: transform.isNativeWindow)
     let oriented = windowFrames.contains(where: transform.isOrientedWindow)
-    if native && !oriented { return .native }
-    if oriented && !native { return .oriented }
-    return .mixed
+    if native && oriented { return .both }
+    if native { return .native }
+    return oriented ? .oriented : .neither
   }
 
   /// Whether a hit's frame is in the panel's own orientation, told from the hit alone: a hit's
   /// frame holds the point that found it. It is native when it holds the panel-native point the
-  /// hit test took and not the same point as the interface has it. For a process with windows of
-  /// both kinds: on a Duo in landscape SpringBoard's "Sign in to Apple Account" sheet is in a
+  /// hit test took and not the same point as the interface has it. Only for a process with panel
+  /// windows of both kinds, whose frames are all the display's: on a Duo in landscape SpringBoard's "Sign in to Apple Account" sheet is in a
   /// native-oriented window beside oriented ones, and its buttons came back unturned. A frame that
   /// holds both points, or neither, is left as it is.
   static func hitIsNative(rawFrame: CGRect, nativePoint: CGPoint, transform: FBAXPanelFrameTransform) -> Bool {

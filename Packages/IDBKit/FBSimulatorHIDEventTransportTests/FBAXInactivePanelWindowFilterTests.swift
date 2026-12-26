@@ -126,8 +126,10 @@ struct FBAXInactivePanelWindowFilterTests {
     let outer = CGRect(x: 0, y: 0, width: 466, height: 678)
     #expect(FBAXNativeFrameProcesses.classify([native, outer], transform: transform) == .native)
     #expect(FBAXNativeFrameProcesses.classify([oriented], transform: transform) == .oriented)
-    #expect(FBAXNativeFrameProcesses.classify([native, oriented], transform: transform) == .mixed)
-    #expect(FBAXNativeFrameProcesses.classify([outer], transform: transform) == .mixed)
+    #expect(FBAXNativeFrameProcesses.classify([native, oriented], transform: transform) == .both)
+    // An app in half of split view: its window is neither, and its frames are its pane's own.
+    #expect(FBAXNativeFrameProcesses.classify([outer], transform: transform) == .neither)
+    #expect(FBAXNativeFrameProcesses.classify([CGRect(x: 0, y: 0, width: 475, height: 669)], transform: transform) == .neither)
   }
 
   /// Measured on an iPhone Duo simulator in landscape (iOS 27.3) with SpringBoard's "Sign in to
