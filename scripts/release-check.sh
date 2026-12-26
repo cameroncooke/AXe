@@ -59,6 +59,18 @@ licence_copies() {
     return "$status"
 }
 
+# A release's Intel half is built without Mirror (scripts/build.sh), and nothing else here compiles
+# the code that way, so Mirror-only code that strays outside its guard shows up only in a release
+# build. SwiftPM drops the iroh pin from Package.resolved for this build; the file is put back.
+intel_build() {
+    local resolved status=0
+    resolved="$(mktemp "$LOGS/Package.resolved.XXXXXX")"
+    cp Package.resolved "$resolved"
+    AXE_WITHOUT_MIRROR=1 swift build --arch x86_64 --scratch-path .build/release-check-intel || status=1
+    cp "$resolved" Package.resolved
+    return "$status"
+}
+
 echo "Release checks at $(git rev-parse --short HEAD) on $(git rev-parse --abbrev-ref HEAD)"
 if [[ -n "$(git status --porcelain)" ]]; then
     echo "  NOTE  the working tree has uncommitted changes; the checks cover them too"
@@ -72,6 +84,7 @@ check "skill lint" skill_lint
 check "readiness log" python3 -I scripts/check-release-readiness.py
 check "packaging" scripts/release-dry-run.sh
 check "unit tests" make test
+check "intel build" intel_build
 
 echo
 echo "$passed passed, ${#failed[@]} failed, ${#skipped[@]} skipped."

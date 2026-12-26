@@ -4,7 +4,7 @@ help:
 	@echo "Common AXe commands"
 	@echo "  make build        Build AXe (rebuilds IDBKit frameworks only when they changed)"
 	@echo "  make test         Run default tests (non-E2E)"
-	@echo "  make release-check  Quick release checks in one run: changelog, scripts, skill, readiness log, packaging, unit tests"
+	@echo "  make release-check  Quick release checks in one run: changelog, scripts, skill, readiness log, packaging, unit tests, Intel build"
 	@echo "  make smoke        Fast regression check (about 8 min): every command, plain and --agent, on the"
 	@echo "                   iPhone, iPad and Duo simulators and through AXe Mirror; DEVICE=<udid> adds a device"
 	@echo "  make e2e          Everything in smoke, then the checks in depth and the Swift suites, on the simulators"
