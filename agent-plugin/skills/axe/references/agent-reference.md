@@ -50,7 +50,7 @@ axe describe-ui --agent --view full --udid <UDID>
 
 Choosing a view:
 
-- `--view` works on `describe-ui`, `tap`, `type`, `swipe` and `batch`.
+- `--view` works on `describe-ui`, `tap`, `type`, `swipe`, `wait` and `batch`.
 - Before input, choose the view for the next task step: `navigation` when the next decision needs controls or their values; `--view reading` on the action itself when it reveals text you must verify, then check its returned capture.
 - For more controls, page or scroll in navigation. Switch to reading for text navigation omits.
 
@@ -132,6 +132,7 @@ Branch on `error.code`. A refusal that sent no input (`enqueuedEventCount` 0, no
 | `observationFailed` | AXe could not read the app's accessibility tree. | Run `describe-ui --agent` again; the app may still be launching. |
 | `displayChanged` | The display or screen changed as the input began. | Act from the capture. |
 | `waitTimedOut`, `waitCancelled` | The control did not become ready, or the wait was cancelled. | Check the capture for the control, then act again. |
+| `timeout` | `wait --agent` ran out of time before its element appeared, or before it went. It sends no input, and this reply has no capture. | Run `describe-ui --agent` to see the screen. |
 | `unsupportedReference`, `targetMissing`, `targetAmbiguous` | The ref or selector names no single current control offering the action. | Choose again from the capture. |
 | `fieldNotTypeable` | The ref given to `type` is not a text field, or AXe cannot tell the field from another one. Nothing was sent. In a batch the message names the step and no step ran. | Choose a text-field row from the capture. |
 | `fieldNotFocused` | `type --focus` sent its tap, but the field did not take focus, so no key was sent. Some fields take focus only where their text is (a Reminders note that already has text). | Tap that point with `-x` and `-y`, then type once the row advertises `typeText`. |
@@ -149,7 +150,7 @@ Gesture and path guards have their own typed codes (for example `swipeHitChanged
 
 ## Agent mode workflow
 
-`--agent` works on `describe-ui`, `tap`, `type`, `swipe`, `drag`, `key`, `key-combo`, `key-sequence`, `slider`, `gesture double-tap`, `gesture pinch`, complete reference `touch` and `batch`, and returns stateful RS/1-style JSON. Use it for every app read and input. It is not the autonomous `axe agent <goal>` command and needs no model key. Commands without `--agent` are listed under References in [SKILL.md](../SKILL.md#references).
+`--agent` works on `describe-ui`, `wait`, `tap`, `type`, `swipe`, `drag`, `key`, `key-combo`, `key-sequence`, `slider`, `gesture double-tap`, `gesture pinch`, complete reference `touch` and `batch`, and returns stateful RS/1-style JSON. `wait --agent` takes a selector (`--id`, `--label` or `--value`), sends no input and returns the capture `describe-ui --agent` would, once its element is there or gone. That capture is a read of its own, taken after the read that ended the wait, so an element that was there only briefly can be missing from it. Use it for every app read and input. It is not the autonomous `axe agent <goal>` command and needs no model key. Commands without `--agent` are listed under References in [SKILL.md](../SKILL.md#references).
 
 1. Capture: `axe describe-ui --agent --udid <UDID>`. Capture finds the frontmost app (or SpringBoard) and active display from one native observation, or takes the explicit selected screen pair. No raw hierarchy read or PID lookup is needed first.
 2. Read the snapshot ID and rows for the view.

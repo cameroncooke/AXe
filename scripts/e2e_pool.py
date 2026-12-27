@@ -184,6 +184,40 @@ def clipboard(t):
     expect(pasted == text, f'the clipboard holds {pasted[:40]!r}')
 
 
+@check('wait sees a delayed button appear, and one that is gone', 'wait', NEWEST + DEVICE, 'commands')
+def wait(t):
+    def shows_target():
+        # A device's tree keeps hidden views and marks them; the Playground has a hidden button of the same ID.
+        def shown(nodes):
+            for node in nodes:
+                if node.get('hidden') is not True:
+                    yield node
+                    yield from shown(node.get('children') or [])
+        return any(node.get('AXUniqueId') == 'wait.target' for node in shown(t.tree()))
+
+    try:
+        t.ok('tap', '--id', 'feature.showWaits')
+        t.ok('tap', '--id', 'wait.hide', '--wait-timeout', '10')
+        gone = t.result('wait', '--id', 'wait.target', '--state', 'absent', '--timeout', '5')
+        expect(gone['state'] == 'absent' and not shows_target(), f'the hidden button: {json.dumps(gone)}')
+        _, code, reply = t.json('wait', '--id', 'wait.target', '--timeout', '0')
+        expect(code == 'timeout', f'a single read of the hidden button answered {json.dumps(reply)[:240]}')
+        # The Playground shows the button three seconds after the tap. A device's tap and first read
+        # can take that long, so only a simulator must have read more than once.
+        t.ok('tap', '--id', 'wait.start3')
+        found = t.result('wait', '--id', 'wait.target', '--element-type', 'Button', '--timeout', '15', timeout=60)
+        expect(found['state'] == 'present' and shows_target(), f'the delayed button: {json.dumps(found)}')
+        expect(t.device or found['reads'] >= 2, f'the button was there on the first read: {json.dumps(found)}')
+        if t.device:
+            return   # the capture --agent adds is describe-ui --agent's, which the agent sweep covers
+        t.ok('tap', '--id', 'wait.start3')
+        _, code, reply = t.json('wait', '--agent', '--label', 'Delayed target', '--timeout', '15', timeout=60)
+        expect(code is None and 'Delayed target' in json.dumps(reply.get('data')),
+               f'wait --agent returned no capture with the button: {json.dumps(reply)[:300]}')
+    finally:
+        t.launch()
+
+
 @check('serve runs ping, describe-ui and a tap', 'serve', NEWEST, 'commands')
 def serve(t):
     before = t.taps()

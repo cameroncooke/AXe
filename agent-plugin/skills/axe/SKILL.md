@@ -29,7 +29,7 @@ axe describe-ui --agent --view navigation --udid <UDID>
 - Use only the actions a row advertises: `tap`, `typeText`, `swipe`, `sliderEndpoint`, `pinchWithin`.
 - Refs belong to one snapshot and expire after 60 seconds. After Home or an app switch, capture again; refs never carry over to another app. An agent action that itself opens an app (an app icon, a system alert's button) already returns that app's capture.
 - `--view navigation`: controls and values, for operating the app. `--view reading` (default): adds visible text, for reading or verifying. `--view full`: complete schema with IDs; large, rarely needed.
-- `--view` works on `describe-ui`, `tap`, `type`, `swipe` and `batch`. Put `--view reading` on the action whose result you will check instead of reading again.
+- `--view` works on `describe-ui`, `tap`, `type`, `swipe`, `wait` and `batch`. Put `--view reading` on the action whose result you will check instead of reading again.
 
 ## Step 3: Act and use the returned screen
 
@@ -103,6 +103,7 @@ A refusal sent nothing: the reply has no `action`, or `action.outcome` is `faile
 Also:
 
 - After Save, Done, Back or opening an item, the capture can show the screen mid-transition. If it is not what you expected, run `describe-ui` before tapping.
+- When you know which element marks the screen you expect, wait for it instead of reading again and again: `axe wait --agent --view navigation --id <ID> --udid <UDID>` (or `--label`, `--value`, narrowed with `--element-type`). `--state absent` waits for a spinner or sheet to go. It sends no input and returns the settled capture; after `--timeout` seconds (10 by default, 30 at most) it fails with `timeout`. The capture is read just after the wait ends, so check that the element is in its rows before acting on it: one that was there only briefly can be gone.
 - Never repeat input whose outcome is uncertain or that delivered events: `failedNoReplay`, a lost reply, or a batch that stopped after completed steps. Read the screen and decide from what happened.
 
 ## Step 9: Verify

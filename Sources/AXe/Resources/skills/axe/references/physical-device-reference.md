@@ -26,6 +26,7 @@ axe describe-ui --udid "$DEVICE_UDID"
 axe describe-ui --udid "$DEVICE_UDID" --point 160,240
 axe tap --udid "$DEVICE_UDID" --id "$ELEMENT_ID"
 axe tap --udid "$DEVICE_UDID" --id "$ELEMENT_ID" --wait-timeout 15 --poll-interval 0.25
+axe wait --udid "$DEVICE_UDID" --id "$ELEMENT_ID" --timeout 15
 axe tap --udid "$DEVICE_UDID" --semantic-press --id "$CHECKBOX_ID"
 ```
 

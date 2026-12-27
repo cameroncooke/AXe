@@ -70,6 +70,7 @@ struct OutputPayloadSchemaTests {
             ("shutdown", [try encode(ShutdownOutput(udid: Self.udid, initialState: "Booted", outcome: "shutDown"))]),
             ("clipboard copy", [try encode(ClipboardCopyOutput(udid: Self.udid, bytes: 10,
                 sha256: String(repeating: "ab", count: 32)))]),
+            ("wait", [try encode(WaitOutput(udid: Self.udid, state: .absent, outcome: .init(reads: 5, elapsed: 1.25)))]),
             ("init", [try encode(InitOutput(installed: [InitOutput.Entry(client: "Codex", path: "/tmp/axe/SKILL.md")])),
                       try encode(InitOutput(removed: [])), try encode(InitOutput(content: "# AXe"))]),
             ("tap", [completed, try encode(selected),
