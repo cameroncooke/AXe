@@ -68,7 +68,7 @@ A Mac you paired before does not need pairing again. Version 1.3 works with an o
 
 ### Added
 
-- `axe wait` waits until an accessibility element appears or disappears, and sends no input: `axe wait --id LoadingSpinner --state absent --timeout 10 --udid <UDID>`. It takes the selectors of `tap` (`--id`, `--label` or `--value`, with `--element-type`), works on simulators and physical devices, fails with `timeout` when the time runs out, and with `--agent` returns the settled screen as a capture ([#116](https://github.com/cameroncooke/AXe/issues/116) by [@AndrewDongminYoo](https://github.com/AndrewDongminYoo)). See [Reading the UI](README.md#reading-the-ui).
+- `axe wait` waits until an accessibility element appears or disappears, and sends no input: `axe wait --id LoadingSpinner --state absent --timeout 10 --udid <UDID>`. It takes the selectors of `tap` (`--id`, `--label` or `--value`, with `--element-type`), works on simulators and physical devices, fails with `timeout` when the time runs out, and with `--agent` returns the settled screen as a capture ([#119](https://github.com/cameroncooke/AXe/pull/119) by [@AndrewDongminYoo](https://github.com/AndrewDongminYoo)). See [Reading the UI](README.md#reading-the-ui).
 
 ### Changed
 
