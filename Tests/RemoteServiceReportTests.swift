@@ -534,6 +534,16 @@ struct RemoteBridgeSetupTests {
         #expect(report.entry.xcodeState == "notPaired")
         #expect(report.exited(3) == RemoteServices.Entry("failed", "Xcode on this Mac no longer knows iPhone Duo, which has to be paired with it again."))
 
+        // What was saved about it no longer leads to it, though Xcode still lists it as paired.
+        var stale = RemoteServiceReport(service: .bridge, pid: 7, label: "iPhone Duo", target: "aa11")
+        stale.consume(Data(#"{"event":"pairing","state":"settled"}"#.utf8))
+        stale.consume(Data(#"{"event":"rediscovering"}"#.utf8))
+        #expect(stale.entry.xcodeState == nil)
+        #expect(stale.exited(4) == RemoteServices.Entry("failed", "iPhone Duo has changed since Xcode last connected to it. Looking for it again."))
+        // Without that record the same choice finds it over its VPN, where it is paired if it has to be.
+        let unsaved = resolve(.init(udid: xcodeDuo.udid), paired: [newDuo], xcode: [xcodeDuo], canPair: true, seen: false)
+        #expect(RemoteBridge.arguments(for: unsaved, lan: nil, script: "server.py") == ["-B", "server.py", "bb22", "--viewer", "aa11"])
+
         // Worked out afresh, the same choice now finds the device over its VPN: no device is
         // named, and the bridge offers the pairing. Another device Xcode knows is not taken for it.
         let forgotten = resolve(.init(udid: xcodeDuo.udid), paired: [newDuo], xcode: [xcodeIPad], canPair: true, seen: true)

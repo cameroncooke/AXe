@@ -12,13 +12,16 @@ import signal
 import sys
 import time
 
-from discovery import NOT_PAIRED, NotPaired, child, connection_state, device_record, event, home, profile_path
+from discovery import NOT_PAIRED, RECORD_STALE, NotPaired, RecordStale, child, connection_state, device_record, event, home, profile_path
 
 HERE = Path(__file__).resolve().parent
 HOST = (HERE / "axe-vpn-host" if HERE.name == "AXeVPN" else
         HERE.parents[1] / "AXeVPNAgent/.build/Build/Products/Release/axe-vpn-host")
 PHONE = "10.78.69.2"
 VIEWERS = home() / "mirror/viewers.json"
+# How long, in seconds, a device on Wi-Fi may leave its pairing service unnamed once its VPN is up.
+# One that trusts a Mac names it within a second.
+UNLISTED_AFTER = 15
 
 
 def authorized(args, viewers=None):
@@ -34,6 +37,39 @@ def authorized(args, viewers=None):
             for item in saved["viewers"])
     except (ValueError, KeyError, OSError, TypeError, AttributeError):
         return False
+
+
+def rediscovers(args, viewers=None):
+    """Whether a device this was started for can be found over its VPN instead, once what was
+    saved about it no longer holds."""
+    return bool(args.udid and args.viewer) and authorized(
+        argparse.Namespace(**dict(vars(args), discover=True)), viewers)
+
+
+class Listing:
+    """Whether a device whose VPN is up has named its pairing service, which it does over the VPN
+    as long as it trusts a Mac. Only heard from on Wi-Fi: that is where it was measured."""
+
+    def __init__(self, now=time.monotonic):
+        self.now, self.since = now, None
+
+    def connected(self):
+        self.since = self.now()
+
+    def ended(self):
+        self.since = None
+
+    def missing(self, path):
+        """True, once a connection, when it has been on Wi-Fi without one for too long."""
+        if self.since is None:
+            return False
+        if "online=true" not in path or "wifi=true" not in path:
+            self.since = self.now()
+            return False
+        if self.now() - self.since < UNLISTED_AFTER:
+            return False
+        self.since = None
+        return True
 
 
 def pairing_event(kind, detail):
@@ -180,6 +216,7 @@ class Fronting:
         while True:
             async with child(sys.executable, "-B", HERE / "bridge.py", "front", self.args.udid,
                              *(("--lan", self.args.lan) if self.args.lan else ()),
+                             *(("--rediscover",) if rediscovers(self.args) else ()),
                              stdin=asyncio.subprocess.PIPE, stdout=None) as self.proc:
                 self.use(self.route)
                 if self.path:
@@ -187,6 +224,11 @@ class Fronting:
                 code = await self.proc.wait()
             if code == NOT_PAIRED:
                 raise NotPaired("Xcode on this Mac no longer has this device as paired.")
+            if code == RECORD_STALE:
+                # Without the record, what starts this again finds the device over its VPN, and
+                # has it paired from its Settings if it has to be.
+                profile_path(self.args.udid).unlink(missing_ok=True)
+                raise RecordStale("The device is no longer the one that was saved.")
             event("front-stopped", code=code, action="Starting again.")
             # At once when it stopped to change network; after a pause when it failed.
             await asyncio.sleep(5 if code else 0.5)
@@ -206,6 +248,7 @@ async def sessions(host, args, fronting):
     # The device's last report of its network that was written down. It says it again every
     # few seconds in case one was lost, and only the first on a connection and news are kept.
     reported = None
+    listing = Listing()
     try:
         while True:
             line = asyncio.create_task(host.stdout.readline())
@@ -228,6 +271,7 @@ async def sessions(host, args, fronting):
             if kind == "disconnected" and fronting:
                 fronting.use("lan")
             if kind == "device-record":
+                listing.ended()
                 # A bridge started for a device Xcode already knows keeps to the record it saved.
                 if args.discover and fronting and authorized(args):
                     try:
@@ -247,6 +291,10 @@ async def sessions(host, args, fronting):
             path = kind == "developer-service" and detail.startswith("path ")
             if kind in ("connected", "resumed", "disconnected"):
                 reported = None
+            if kind == "connected" and args.udid:
+                listing.connected()
+            elif kind in ("resumed", "disconnected"):
+                listing.ended()
             if not path or detail != reported:
                 event("vpn-" + kind, detail=detail)
             if path:
@@ -255,6 +303,8 @@ async def sessions(host, args, fronting):
                 fronting.use("vpn " + detail)
             elif path and fronting:
                 fronting.on(detail)
+                if listing.missing(detail) and rediscovers(args):
+                    fronting.say("unlisted")
             elif kind == "resumed" and fronting:
                 # Proof from before the gap says nothing about now.
                 fronting.say("check")
@@ -351,6 +401,9 @@ if __name__ == "__main__":
         # VPN, and has it paired with Xcode from the device's own Settings.
         event("not-paired")
         sys.exit(NOT_PAIRED)
+    except RecordStale:
+        event("rediscovering")
+        sys.exit(RECORD_STALE)
     except (ValueError, OSError, RuntimeError, asyncio.TimeoutError) as error:
         event("error", reason=str(error) or "operation timed out")
         sys.exit(1)

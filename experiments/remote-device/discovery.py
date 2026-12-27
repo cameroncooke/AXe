@@ -70,6 +70,15 @@ class NotPaired(ValueError):
     forgotten it."""
 
 
+# What they exit with when the record saved for the device no longer leads to it.
+RECORD_STALE = 4
+
+
+class RecordStale(RuntimeError):
+    """What was saved about the device is no longer it, though Xcode may still list it as paired:
+    it was paired again since, or this Mac was removed on the device."""
+
+
 async def paired(udid):
     record = await info(udid)
     props = record["properties"]
@@ -187,6 +196,12 @@ def device_record(text):
 def resolved_device(message, instance):
     prefix = f"Resolved bonjour advert {instance} to identity associated with udid "
     return message[len(prefix):] if message.startswith(prefix) else None
+
+
+def unresolved(message, instance):
+    """Apple's daemon matched this advert to no device it trusts. Two daemons run on a Mac and one
+    of them says this of every device, so by itself it is not evidence: no match has to follow."""
+    return message == f"Resolved bonjour advert {instance} to identity nil, udid nil"
 
 
 def resolved_instance(message, udid):

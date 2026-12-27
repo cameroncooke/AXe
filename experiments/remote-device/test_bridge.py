@@ -166,6 +166,129 @@ class NetworkReports(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(front.nudge.is_set())
 
 
+class Stale(unittest.IsolatedAsyncioTestCase):
+    """Xcode still lists a device as paired, and what was saved about it no longer leads to it."""
+
+    OWN = "CDD6A753-0D6C-481B-854C-CB4732E2ADC6"
+    UDID = "00008160-0123456789ABCDEF"
+    WIFI = "path online=true wifi=true cellular=false mobile=true"
+    CELLULAR = "path online=true wifi=false cellular=true mobile=true"
+
+    async def heard(self, relay, *messages):
+        class Stream:
+            pass
+
+        async def lines():
+            for message in messages:
+                yield json.dumps({"processImagePath": "/Library/Apple/x/remotepairingd", "eventMessage": message}).encode()
+        stream = Stream()
+        stream.stdout = lines()
+        with self.assertRaises(RuntimeError):
+            await bridge.watch(stream, self.UDID, relay, self.OWN)
+
+    def front(self, renewed):
+        front = bridge.Front.__new__(bridge.Front)
+        front.relay = bridge.Relay("127.0.0.1", None)
+
+        class Advert:
+            async def renew(_, relay):
+                await self.heard(relay, *renewed)
+        front.advert = Advert()
+        return front
+
+    REFUSED = f"Resolved bonjour advert {OWN} to identity nil, udid nil"
+    MATCHED = f"Resolved bonjour advert {OWN} to identity associated with udid {UDID}"
+
+    async def test_a_record_refused_twice_and_never_matched_is_stale(self):
+        front = self.front([self.REFUSED])
+        await self.heard(front.relay, self.REFUSED)
+        with self.assertRaises(discovery.RecordStale):
+            await asyncio.wait_for(front.recognising(patience=0.05), 2)
+
+    async def test_the_daemon_that_knows_no_device_does_not_make_a_good_record_stale(self):
+        # Measured with a good record: one daemon says nil, the other matches it 20 ms later.
+        front = self.front([])
+        await self.heard(front.relay, self.REFUSED, self.MATCHED)
+        # It neither stops the relay nor ends, which would stop it too.
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(front.recognising(patience=0.05), 0.4)
+        # Matched only the second time.
+        front = self.front([self.REFUSED, self.MATCHED])
+        await self.heard(front.relay, self.REFUSED)
+        # It neither stops the relay nor ends, which would stop it too.
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(front.recognising(patience=0.05), 0.4)
+
+    async def test_a_daemon_that_says_nothing_is_not_evidence(self):
+        front = self.front([])
+        await self.heard(front.relay, "Resolved bonjour advert 00000000-0000-0000-0000-000000000000 to identity nil, udid nil")
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(front.recognising(patience=0.01), 0.2)
+
+    def test_only_a_device_on_wifi_that_names_no_pairing_service_in_time_is_missing_one(self):
+        clock = [0]
+        listing = server.Listing(now=lambda: clock[0])
+        self.assertFalse(listing.missing(self.WIFI))
+        listing.connected()
+        clock[0] = 14
+        self.assertFalse(listing.missing(self.WIFI))
+        clock[0] = 15
+        self.assertTrue(listing.missing(self.WIFI))
+        clock[0] = 60
+        self.assertFalse(listing.missing(self.WIFI), "said once a connection")
+        # It named one.
+        listing.connected()
+        listing.ended()
+        clock[0] = 120
+        self.assertFalse(listing.missing(self.WIFI))
+        # On mobile data nothing is concluded, and Wi-Fi is given its time from when it is joined.
+        listing.connected()
+        clock[0] = 200
+        self.assertFalse(listing.missing(self.CELLULAR))
+        clock[0] = 205
+        self.assertFalse(listing.missing(self.WIFI))
+        clock[0] = 215
+        self.assertTrue(listing.missing(self.WIFI))
+
+    async def test_a_device_with_no_pairing_stops_the_relay_unless_xcode_has_a_tunnel(self):
+        for tunnels, stops in ([], True), ([dict(kind="tunnel", route=None)], False):
+            front = bridge.Front.__new__(bridge.Front)
+            front.relay = bridge.Relay("127.0.0.1", None)
+            front.relay.live = tunnels
+            lines = asyncio.Queue()
+            lines.put_nowait("unlisted")
+            lines.put_nowait("")
+            with self.assertRaises(RuntimeError) as raised:
+                await front.commands(lines)
+            self.assertEqual(isinstance(raised.exception, discovery.RecordStale), stops)
+
+    def test_only_an_app_that_can_be_found_over_its_vpn_is_looked_for_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "viewers.json"
+            for features, able in (["developerVPN", "deviceDiscovery"], True), (["developerVPN"], False):
+                file.write_text(json.dumps(dict(version=1, viewers=[
+                    dict(id=VIEWER, vpnDeviceID=DEVICE, hello=dict(features=features))])))
+                args = argparse.Namespace(viewer=VIEWER, device_id=DEVICE, udid=self.UDID, discover=False)
+                self.assertEqual(server.rediscovers(args, file), able)
+                args.udid = None
+                self.assertFalse(server.rediscovers(args, file))
+
+    async def test_the_bridge_forgets_the_record_and_stops(self):
+        with tempfile.TemporaryDirectory() as folder:
+            relay, record = Path(folder) / "relay", Path(folder) / "record.json"
+            relay.write_text(f"#!/bin/sh\nexit {discovery.RECORD_STALE}\n")
+            relay.chmod(0o755)
+            record.write_text("{}")
+            for owner, name, value in ((server.sys, "executable", str(relay)),
+                                       (server, "profile_path", lambda udid: record)):
+                self.addCleanup(setattr, owner, name, getattr(owner, name))
+                setattr(owner, name, value)
+            args = argparse.Namespace(udid=self.UDID, lan=None, discover=False, viewer=None)
+            with self.assertRaises(discovery.RecordStale):
+                await asyncio.wait_for(server.Fronting(args).run(), 10)
+            self.assertFalse(record.exists())
+
+
 class Forgotten(unittest.IsolatedAsyncioTestCase):
     """A bridge started for a device Xcode knew stops when Xcode has forgotten it: only on a
     list that was read and does not have it."""
@@ -230,7 +353,7 @@ class Forgotten(unittest.IsolatedAsyncioTestCase):
             original = server.sys.executable
             server.sys.executable = str(relay)
             self.addCleanup(setattr, server.sys, "executable", original)
-            fronting = server.Fronting(argparse.Namespace(udid=self.UDID, lan=None, discover=False))
+            fronting = server.Fronting(argparse.Namespace(udid=self.UDID, lan=None, discover=False, viewer=None))
             with self.assertRaises(NotPaired):
                 await asyncio.wait_for(fronting.run(), 10)
 

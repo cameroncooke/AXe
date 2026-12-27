@@ -326,6 +326,13 @@ struct RemoteServiceReport {
             xcodeState = "notPaired"
             tunnelUp = false
             set("failed", nil, failure ?? "")
+        case "rediscovering":
+            // What was saved about the device no longer leads to it, though Xcode may list it as
+            // paired. Started again, the bridge finds it over its VPN, and pairs it if it has to.
+            failure = "\(phone) has changed since Xcode last connected to it. Looking for it again."
+            xcodeState = nil
+            tunnelUp = false
+            set("failed", nil, failure ?? "")
         case "error":
             failure = "The bridge to \(phone) stopped."
             tunnelUp = false

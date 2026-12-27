@@ -15,10 +15,10 @@ from contextlib import AsyncExitStack, closing
 from pathlib import Path
 from uuid import uuid4
 
-from discovery import (CTL, DNS, LOG_FILTER, NOT_PAIRED, SERVICE, NotPaired, address, capture, child,
-                       connection_state, forgotten, info, log_message, look, lookup, output,
-                       paired, private_ip, profile_path, remote_record, resolved_device,
-                       resolved_instance, save, validate)
+from discovery import (CTL, DNS, LOG_FILTER, NOT_PAIRED, RECORD_STALE, SERVICE, NotPaired, RecordStale,
+                       address, capture, child, connection_state, forgotten, info, log_message, look,
+                       lookup, output, paired, private_ip, profile_path, remote_record,
+                       resolved_device, resolved_instance, save, unresolved, validate)
 from discovery import event as say
 
 
@@ -34,6 +34,8 @@ RECORD_REMOVED = "Removing record for peer"
 TUNNEL_LOG = ('eventMessage CONTAINS "Sending tunnel establish request"'
               ' OR eventMessage CONTAINS "Got tunnel endpoint"'
               ' OR eventMessage CONTAINS "to identity associated with udid"')
+# Its line for an advert that is no device it trusts.
+UNRESOLVED_LOG = ' OR eventMessage CONTAINS "to identity nil"'
 # Events that are not for the log as they stand. A relay that stays in front checks the device
 # often, and says itself when an answer is news.
 muted = set()
@@ -206,6 +208,10 @@ class Relay:
         self.live = []
         # The advert Apple's daemon matched to the device last. It dials that one next.
         self.newest = None
+        # Whether it has matched the relay's own advert to the device since this started, and
+        # whether it has said of that advert that it is no device it trusts.
+        self.recognised = asyncio.Event()
+        self.refused = asyncio.Event()
 
     async def listen(self, local, remote, kind):
         def accept(reader, writer):
@@ -427,6 +433,10 @@ async def watch(proc, udid, relay, own, identity=None, removed=None):
         live = resolved_instance(msg, udid)
         if live:
             relay.newest = live
+        if live and live == own:
+            relay.recognised.set()
+        elif unresolved(msg, own):
+            relay.refused.set()
         if identity is None and live and live != own and live not in relay.adverts:
             relay.adverts.add(live)
             task = asyncio.create_task(relay.learn(live))
@@ -1031,6 +1041,10 @@ class Front:
                     self.nudge.set()
             elif word == "check":
                 await self.recheck()
+            elif word == "unlisted" and not self.relay.held("tunnel"):
+                # The device is on Wi-Fi with its VPN up and has no pairing service to name: it
+                # trusts no Mac, whatever Xcode's list says.
+                raise RecordStale("The device no longer has a pairing with this Mac.")
 
     async def watching(self, logs):
         """First what Apple's daemon said before this started: the device's live adverts, and
@@ -1081,6 +1095,26 @@ class Front:
                     break
             else:
                 raise NotPaired("Xcode on this Mac no longer has this device as paired.")
+
+    async def recognising(self, patience=5):
+        """Stops this relay when Apple's daemon does not know the device by the record saved for
+        it, which happens when the device was paired again since. Xcode's list still has the
+        device as paired then, and Xcode would never come to the relay. It has to refuse two
+        adverts, each with no match after it: a daemon that says nothing is not evidence."""
+        relay = self.relay
+        for again in (True, False):
+            await relay.refused.wait()
+            try:
+                await asyncio.wait_for(relay.recognised.wait(), patience)
+            except asyncio.TimeoutError:
+                pass
+            else:
+                # Known. The relay runs until one of its jobs ends, so this one does not.
+                await asyncio.Event().wait()
+            if again:
+                relay.refused.clear()
+                await self.advert.renew(relay)
+        raise RecordStale("Apple's daemon does not know the device by its saved record.")
 
     async def guard(self, lan):
         while True:
@@ -1141,7 +1175,7 @@ async def front(args, records=None, commands=None, viewer=None):
         stack.push_async_callback(relay.close)
         # Keep the control listener below the dynamic range used by Apple tunnels.
         relay.control = await relay.listen(args.port, profile["port"], "control")
-        predicate = LOG_FILTER + " AND (" + TUNNEL_LOG + ' OR eventMessage CONTAINS "' + RECORD_REMOVED + '")'
+        predicate = LOG_FILTER + " AND (" + TUNNEL_LOG + UNRESOLVED_LOG + ' OR eventMessage CONTAINS "' + RECORD_REMOVED + '")'
         logs = await stack.enter_async_context(child(
             "/usr/bin/log", "stream", "--style", "ndjson", "--predicate", predicate))
         advert = Advert(profile, host, relay.control)
@@ -1167,6 +1201,8 @@ async def front(args, records=None, commands=None, viewer=None):
                 tasks.append(asyncio.create_task(state.updating()))
             else:
                 tasks.append(asyncio.create_task(state.parting()))
+                if args.rediscover:
+                    tasks.append(asyncio.create_task(state.recognising()))
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
@@ -1201,6 +1237,9 @@ async def main():
                                     "the internet through, followed as that changes")
     stay.add_argument("--port", type=int, default=49151,
                       help="Where Xcode finds the relay; one for each device in front of which a relay stays")
+    stay.add_argument("--rediscover", action="store_true",
+                      help=f"Exit with {RECORD_STALE} when the saved record no longer leads to the device, "
+                           "for a device that can be found over its VPN instead")
     for command in (check, run):
         command.add_argument("--agent-socket", type=Path,
                              help=f"Local VPN agent socket for peer {AGENT_V4} or {AGENT_V6}")
@@ -1245,6 +1284,9 @@ if __name__ == "__main__":
     except NotPaired:
         # Said by whoever runs this, which stops for it too.
         sys.exit(NOT_PAIRED)
+    except RecordStale as error:
+        event("record-stale", reason=str(error))
+        sys.exit(RECORD_STALE)
     except (ValueError, KeyError, OSError, RuntimeError, asyncio.TimeoutError) as error:
         event("error", reason=str(error) or "operation timed out")
         sys.exit(1)
