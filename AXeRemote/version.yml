@@ -4,4 +4,4 @@
 # inside (scripts/remote-app.sh).
 settings:
   base:
-    MARKETING_VERSION: "1.0"
+    MARKETING_VERSION: "1.0.1"
