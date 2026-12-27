@@ -3,9 +3,10 @@ import RemoteCore
 import SwiftUI
 
 /// The first thing a new person sees: what the app is, what each service does, and only then the switches.
-/// Nothing is turned on until Done.
+/// Nothing is turned on until Done, but for the server when it comes to pairing: a device connects as soon as
+/// it is paired, and with no server to answer it would say that it could not.
 struct WelcomeView: View {
-    enum Page: Int { case welcome, server, bridge, pair, bridgeSetup, done, otherMacs }
+    enum Page: Int { case welcome, server, bridge, pair, bridgeSetup, done, otherMacs, getMirror }
 
     @Environment(AppModel.self) private var model
     let finish: () -> Void
@@ -28,7 +29,7 @@ struct WelcomeView: View {
     private var bridge: Bool { bridgeOn ?? model.settings.startBridgeOnOpen }
 
     private var pages: [Page] {
-        [.welcome, .server, .bridge, .pair] + (bridge ? [.bridgeSetup] : []) + [.otherMacs, .done]
+        [.welcome, .server, .bridge, .getMirror, .pair] + (bridge ? [.bridgeSetup] : []) + [.otherMacs, .done]
     }
 
     private var hasDevice: Bool { paired || model.controller.devices?.isEmpty == false }
@@ -54,6 +55,7 @@ struct WelcomeView: View {
         case .welcome: welcome
         case .server: serverPage
         case .bridge: bridgePage
+        case .getMirror: getMirrorPage
         case .pair: pairPage
         case .bridgeSetup: bridgeSetupPage
         case .done: donePage
@@ -107,13 +109,38 @@ struct WelcomeView: View {
         }
     }
 
+    private var getMirrorPage: some View {
+        plain {
+            title("Get AXe Mirror", top: 0)
+            lead("AXe Mirror is the app for your iPhone and iPad that connects to this Mac. Scan this code with the Camera to get it from the App Store.")
+            QRCode(text: Self.appStore.absoluteString, label: "AXe Mirror in the App Store, to scan with the Camera")
+                .padding(.top, 16)
+            Link("Open in the App Store", destination: Self.appStore)
+                .font(.system(size: 13))
+                .padding(.top, 14)
+            Text("Already have it? Choose Continue to pair.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.top, 10)
+        }
+    }
+
+    private static let appStore = URL(string: "https://apps.apple.com/app/id6836545597")!
+
     private var pairPage: some View {
         plain {
             title("Pair your iPhone", top: 0)
             lead(hasDevice && !paired ? "\(Presenter.pairedNames(model.controller.devices ?? [])) already paired. Scan this code in AXe Mirror to add another device."
-                                      : "Open AXe Mirror on your iPhone and scan this code, or type it in.")
+                                      : "In AXe Mirror on your iPhone or iPad, scan this code or type it in.")
             PairingPanel { _ in paired = true }
                 .padding(.top, 16)
+        }
+        .task {
+            // The first status settles what is wanted from Settings, and would undo this.
+            while model.controller.status == nil {
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            }
+            if model.controller.plans[.server]?.wanted != true { model.controller.set(.server, on: true) }
         }
     }
 
@@ -309,7 +336,12 @@ struct WelcomeView: View {
         settings.startServerOnOpen = server
         settings.startBridgeOnOpen = bridge
         settings.welcomed = true
-        if model.controller.plans[.server]?.wanted != server { model.controller.set(.server, on: server) }
+        let controller = model.controller
+        Task {
+            // The server may still be starting for the pairing, and is not told anything until it has.
+            while controller.pending[.server] != nil { try? await Task.sleep(for: .milliseconds(200)) }
+            if controller.plans[.server]?.wanted != server { controller.set(.server, on: server) }
+        }
         // A bridge that still needs setting up waits in the menu, where it says what it needs.
         if bridge, model.controller.setup?.problem == nil, model.controller.setup != nil, model.controller.plans[.bridge]?.wanted != true {
             model.controller.set(.bridge, on: true)

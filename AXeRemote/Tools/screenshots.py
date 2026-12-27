@@ -100,6 +100,7 @@ SHOTS = {
     'welcome-1': ('welcome:0', {}, {}, NOT_PAIRED, [], {}),
     'welcome-2-server': ('welcome:1', {}, {}, NOT_PAIRED, [], {}),
     'welcome-3-bridge': ('welcome:2', {}, {}, NOT_PAIRED, [], {}),
+    'welcome-4-get-mirror': ('welcome:7', {}, {}, NOT_PAIRED, [], {}),
     'welcome-4-pair': ('welcome:3', {}, {}, NOT_PAIRED, [], {}),
     'welcome-5-bridge-setup': ('welcome:4', {}, {}, NOT_SEEN, [DUO], {'startBridgeOnOpen': True}),
     'welcome-6-done': ('welcome:5', {}, {}, NOT_PAIRED, [], {}),

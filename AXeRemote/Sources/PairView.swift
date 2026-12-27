@@ -180,6 +180,27 @@ struct PairingPanel: View {
     }
 }
 
+/// A code to scan, on the white it needs in Dark Mode too.
+struct QRCode: View {
+    let text: String
+    let label: String
+
+    var body: some View {
+        Group {
+            if let image = PairingPanel.qr(text) {
+                Image(nsImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .padding(12)
+                    .accessibilityLabel(label)
+            }
+        }
+        .frame(width: 176, height: 176)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+    }
+}
+
 /// Pair a Device, from the menu or Settings.
 struct PairWindowView: View {
     @Environment(AppModel.self) private var model
