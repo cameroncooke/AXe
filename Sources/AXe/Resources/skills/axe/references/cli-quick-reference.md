@@ -69,7 +69,7 @@ axe wait --label 'Saved' --element-type StaticText --timeout 5 --udid <UDID>
 - A read without the screen's content (an app still starting, or one of two apps side by side that came back empty) is not proof of absence: `--state absent` keeps waiting, and ends with `treeUnavailable` when the last read was still empty.
 - A physical device reports a tree it cannot read as `treeUnavailable`. The wait reads again, and when that is still the answer at the end, the error is `treeUnavailable` with the device's own message, for `present` and `absent` alike. `timeout` means the reads worked and the state did not come.
 - In split view on an iPhone Duo an app whose tree could not be read is left out of that read altogether, so an element in it counts as gone, and `--state absent` can succeed too early. A later `describe-ui` shows the screen at that later moment; it does not show that the wait's own read was whole.
-- Prints `--id 'LoadingSpinner' is absent after 1.2 s (5 reads)`; JSON `{udid, state, elapsedSeconds, reads}`. Out of time: `timeout`, nonzero exit.
+- Prints `--id 'LoadingSpinner' is absent after 1.2 s (5 reads)`; JSON `{udid, state, elapsedSeconds, reads}`. Out of time with the screen readable: `timeout`, nonzero exit. Out of time with the last read unreadable: `treeUnavailable` (below).
 - `axe wait --agent --id <ID> --udid <UDID>` replies with the settled capture, as `describe-ui --agent` does (SKILL.md, Step 8).
 - Simulators and physical devices. Not a `batch` step or a `serve` line.
 
