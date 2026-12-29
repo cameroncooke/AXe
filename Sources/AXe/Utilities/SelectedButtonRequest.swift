@@ -58,6 +58,10 @@ struct SelectedButtonRequest: Codable, Sendable {
 
     func event(observation: FBSimulatorHIDSessionObservation) throws -> FBSimulatorHIDEvent {
         try validate(observation: observation)
+        return hidEvent
+    }
+
+    var hidEvent: FBSimulatorHIDEvent {
         let button: FBSimulatorHIDButton
         switch kind {
         case .home: button = .homeButton
