@@ -187,7 +187,23 @@ enum OrdinaryBrokerInput {
         }
     }
 
-    /// A plain key or hardware button through the broker, which binds the active screen itself. A
+    /// Apple TV has no integrated digitizer to bind. Only plain device input can
+    /// run without a display. A selected button still needs its boot check.
+    static func appleTVEvent(for payload: SelectedHIDRequest.Payload,
+                             family: FBControlCoreProductFamily) throws -> FBSimulatorHIDEvent? {
+        guard family == .familyAppleTV else { return nil }
+        switch payload {
+        case .ordinaryKeyboard(let keyboard):
+            return .composite(try keyboard.primitives().map(\.event))
+        case .button(let button) where button.expectedBoot == nil:
+            try button.validate()
+            return button.hidEvent
+        default:
+            return nil
+        }
+    }
+
+    /// A plain key or hardware button. On touch devices the broker binds the active screen. A
     /// command that opened and drained its own DTUHID connection took about 0.27 s for a key and 0.75 s
     /// for Home on iOS 27.3, against about 0.08 s through the broker.
     @MainActor
@@ -199,6 +215,15 @@ enum OrdinaryBrokerInput {
     ) async throws {
         if try await send(payload, binding: .runningBroker, simulatorUDID: simulatorUDID, verbose: verbose) { return }
         let simulator = try await DeviceState.bootedSimulator(udid: simulatorUDID, logger: logger)
+        if let event = try appleTVEvent(for: payload, family: simulator.productFamily) {
+            let lease = try HIDInputLease.acquire(simulatorUDID: simulator.udid)
+            defer { withExtendedLifetime(lease) {} }
+            let hid = try await FBSimulatorHID.ready(for: simulator)
+            defer { hid.disconnect() }
+            try await event.sendAsync(on: hid)
+            try await hid.waitBeforeDisconnect()
+            return
+        }
         await startDTUHIDIfNeeded(for: simulator, logger: logger)
         try requirePlainInput(on: simulator)
         try await send(payload, binding: .activeScreen, simulatorUDID: simulatorUDID, verbose: verbose)
