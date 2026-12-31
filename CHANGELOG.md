@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `axe wait` waits until an accessibility element appears or disappears, and sends no input: `axe wait --id LoadingSpinner --state absent --timeout 10 --udid <UDID>`. It takes the selectors of `tap` (`--id`, `--label` or `--value`, with `--element-type`), works on simulators and physical devices, fails with `timeout` when the time runs out, and with `--agent` returns the settled screen as a capture ([#119](https://github.com/cameroncooke/AXe/pull/119) by [@AndrewDongminYoo](https://github.com/AndrewDongminYoo)). See [Reading the UI](README.md#reading-the-ui).
+
 ### Fixed
 
 - Keys now work with Full Keyboard Access on Xcode 27 simulators: Tab, the arrows, Space and chords such as Shift+Tab move the focus ring and activate controls again. After you turn the setting on, allow about 15 seconds before the first key, because the simulator saves the setting late ([#121](https://github.com/cameroncooke/AXe/issues/121)).
+- Keys and remote buttons reach Apple TV simulators again. `axe key` and `axe button` had stopped working there in v2.3.0 ([#120](https://github.com/cameroncooke/AXe/pull/120) by [@NachoSoto](https://github.com/NachoSoto)).
 
 ## [v2.4.0] - 2026-12-27
 
@@ -71,10 +76,6 @@ Version 1.3 of the app is on the App Store and goes with this release:
 - Everything a Mac offers is on one screen: Simulators, Apps and Developer VPN.
 
 A Mac you paired before does not need pairing again. Version 1.3 works with an older AXe, and older versions of the app work with this AXe, without the new features.
-
-### Added
-
-- `axe wait` waits until an accessibility element appears or disappears, and sends no input: `axe wait --id LoadingSpinner --state absent --timeout 10 --udid <UDID>`. It takes the selectors of `tap` (`--id`, `--label` or `--value`, with `--element-type`), works on simulators and physical devices, fails with `timeout` when the time runs out, and with `--agent` returns the settled screen as a capture ([#119](https://github.com/cameroncooke/AXe/pull/119) by [@AndrewDongminYoo](https://github.com/AndrewDongminYoo)). See [Reading the UI](README.md#reading-the-ui).
 
 ### Changed
 
