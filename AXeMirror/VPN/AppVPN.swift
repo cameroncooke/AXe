@@ -42,6 +42,6 @@ final class AppVPN: MirrorVPN {
         guard at > 0 else { return }
         UserDefaults.standard.removeObject(forKey: Self.pausedKey)
         guard Date().timeIntervalSince1970 - at < Self.resumeWithin, manager.status == .disconnected else { return }
-        await manager.connect()
+        await manager.reconnect()
     }
 }

@@ -106,6 +106,17 @@ final class VPNManager {
                       deviceDiscoveryHostID: deviceDiscovery ? normalizedID : nil)
     }
 
+    /// Connects as the saved profile last did: the same Mac, and the same asked of it. For a
+    /// connection picked up again moments after it was put down, as around an update of this
+    /// app, when the Mac is the one that was just answering. A start that leaves these out
+    /// gets a tunnel that never tells the Mac where this device is, and Xcode never connects.
+    func reconnect() async {
+        let saved = (profile?.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration
+        let sameMac = saved?["hostID"] as? String == normalizedID
+        await connect(pairingRelay: sameMac && saved?["pairAdvertise"] as? String == "1",
+                      deviceDiscovery: sameMac && saved?["deviceDiscovery"] as? String == "1")
+    }
+
     private func connect(again: Bool, pairingRelayHostID: String?, deviceDiscoveryHostID: String?) async {
         guard preferencesLoaded, canEdit, !deviceID.isEmpty, validationProblem == nil else { return }
         busy = true
