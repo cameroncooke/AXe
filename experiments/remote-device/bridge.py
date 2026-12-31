@@ -1052,7 +1052,7 @@ class Front:
         relay, own = self.relay, self.advert.own
         if self.bootstrap:
             # The same stream keeps learning tunnel ports while the advert changes.
-            await watch(logs, self.udid, relay, own, identity=self.identify)
+            await watch(logs, self.udid, relay, own, identity=self.identify, removed=self.removed.set)
             return
         predicate = LOG_FILTER + " AND (" + TUNNEL_LOG + ")"
         try:
@@ -1095,6 +1095,33 @@ class Front:
                     break
             else:
                 raise NotPaired("Xcode on this Mac no longer has this device as paired.")
+
+    async def losing(self, patience=5):
+        """Stops this relay when a device found over its VPN stops being one Xcode trusts while
+        that VPN is up. Seen when AXe Mirror was deleted and installed again: the device refused
+        the pairing this Mac had, and Apple's daemon removed its own half at once. The session
+        had been settled as paired a moment before, so the device was offered no pairing and
+        Xcode never came. Apple's daemon says when it removes a record, not whose, so the
+        device's advert is put up again: a daemon that still trusts the device matches it within
+        a moment, and one that says nothing is not evidence."""
+        relay = self.relay
+        while True:
+            await self.removed.wait()
+            self.removed.clear()
+            if self.udid is None:
+                # Not matched in this session, so nothing is settled and pairing is on offer.
+                continue
+            relay.refused.clear()
+            relay.recognised.clear()
+            await self.advert.renew(relay)
+            try:
+                await asyncio.wait_for(relay.refused.wait(), patience)
+            except asyncio.TimeoutError:
+                continue
+            try:
+                await asyncio.wait_for(relay.recognised.wait(), patience)
+            except asyncio.TimeoutError:
+                raise RecordStale("The device no longer has a pairing with this Mac.")
 
     async def recognising(self, patience=5):
         """Stops this relay when Apple's daemon does not know the device by the record saved for
@@ -1199,6 +1226,7 @@ async def front(args, records=None, commands=None, viewer=None):
                 state.guard(lan), meter(relay))]
             if records is not None:
                 tasks.append(asyncio.create_task(state.updating()))
+                tasks.append(asyncio.create_task(state.losing()))
             else:
                 tasks.append(asyncio.create_task(state.parting()))
                 if args.rediscover:

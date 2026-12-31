@@ -219,6 +219,52 @@ class Stale(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.TimeoutError):
             await asyncio.wait_for(front.recognising(patience=0.05), 0.4)
 
+    def found(self, renewed):
+        """A device found over its VPN and matched, as it is once its session is settled."""
+        front = self.front(renewed)
+        front.udid, front.removed = self.UDID, asyncio.Event()
+        front.removed.set()
+        return front
+
+    async def test_a_pairing_removed_while_the_vpn_is_up_ends_a_settled_session(self):
+        # 30 December 2026: the device refused the pairing, the daemon removed its record, and
+        # every advert after that matched nothing.
+        with self.assertRaises(discovery.RecordStale):
+            await asyncio.wait_for(self.found([self.REFUSED]).losing(patience=0.05), 2)
+
+    async def test_another_devices_removed_record_leaves_a_settled_session_alone(self):
+        # Still trusted: one daemon says nil, the other matches. Or the daemon says nothing.
+        for renewed in ([self.REFUSED, self.MATCHED], []):
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(self.found(renewed).losing(patience=0.05), 0.4)
+        # Before the device is matched nothing is settled: pairing is already on offer.
+        front = self.found([self.REFUSED])
+        front.udid = None
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(front.losing(patience=0.05), 0.4)
+
+    async def test_a_session_whose_pairing_went_ends_the_worker_so_the_next_offers_it(self):
+        fronting = server.Fronting(argparse.Namespace(udid=None, lan=None, discover=True, viewer=None, port=49151))
+        fronting.route = "vpn /tmp/agent.sock"
+        fronting.discover({"instance": self.OWN, "port": 49152})
+        real = bridge.front
+
+        async def front(args, records, commands, viewer):
+            raise discovery.RecordStale("The device no longer has a pairing with this Mac.")
+
+        async def other(args, records, commands, viewer):
+            raise RuntimeError("Apple tunnel log stream stopped.")
+
+        self.addCleanup(setattr, bridge, "front", real)
+        bridge.front = front
+        with self.assertRaises(discovery.RecordStale):
+            await asyncio.wait_for(fronting.run(), 2)
+        # Any other end of the relay leaves the worker running, waiting for the device.
+        bridge.front = other
+        fronting.discover({"instance": self.OWN, "port": 49152})
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(fronting.run(), 0.4)
+
     async def test_a_daemon_that_says_nothing_is_not_evidence(self):
         front = self.front([])
         await self.heard(front.relay, "Resolved bonjour advert 00000000-0000-0000-0000-000000000000 to identity nil, udid nil")

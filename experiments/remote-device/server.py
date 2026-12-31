@@ -176,6 +176,11 @@ class Fronting:
                     ending = self.record
                     running.cancel()
                     outcome = (await asyncio.gather(running, return_exceptions=True))[0]
+                    if isinstance(outcome, RecordStale):
+                        # The pairing went while the device's VPN was up, after this session was
+                        # settled as paired. Only a new session has the device ask again, so
+                        # this ends: started again, it offers the pairing.
+                        raise outcome
                     if finished and not isinstance(outcome, asyncio.CancelledError):
                         event("front-stopped", reason=str(outcome) if isinstance(outcome, BaseException) else "Network changed.")
                         if self.record == ending:
