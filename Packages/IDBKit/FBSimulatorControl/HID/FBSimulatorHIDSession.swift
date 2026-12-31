@@ -421,6 +421,7 @@ public actor FBSimulatorHIDSession {
     state = .executing
     do {
       try await checkFreshness(authoritative: mode != .legacyBatch || firstLegacyBatchPart)
+      await transport.willSend(typingText: FBSimulatorKeyboardReport.typesText(events))
       for item in events {
         try Task.checkCancellation()
         if case let .delay(seconds) = item {

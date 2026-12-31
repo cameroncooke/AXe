@@ -44,11 +44,14 @@ public protocol FBSimulatorHIDTransport: Sendable {
   /// Throws when the transport knows the simulator would ignore a touch sent now, so a caller can
   /// find out before it records the touch as begun. Defaults to never throwing.
   func requireUsableTouchscreen() async throws
+  /// Says before a request's first event whether its keys type text. Defaults to nothing.
+  func willSend(typingText: Bool) async
 }
 
 public extension FBSimulatorHIDTransport {
   func waitBeforeDisconnect() async throws { try await flush() }
   func requireUsableTouchscreen() async throws {}
+  func willSend(typingText: Bool) async {}
 }
 
 /// A transport that can mark one touch as coming from a screen edge.

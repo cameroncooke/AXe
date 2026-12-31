@@ -46,6 +46,8 @@ public enum FBSimulatorHIDError: Error, LocalizedError {
   /// The simulator's log says it attached this connection's touchscreen unusable, so iOS would
   /// ignore the touch. Thrown before the touch is sent.
   case dtuhidTouchscreenUnusable
+  /// `dtuhidd` did not attach the hardware keyboard that Full Keyboard Access takes its commands from.
+  case dtuhidKeyboardNotAttached(detail: String)
 
   public var errorDescription: String? {
     switch self {
@@ -81,6 +83,8 @@ public enum FBSimulatorHIDError: Error, LocalizedError {
       return "Could not create the dtuhidd host XPC connection"
     case .dtuhidTouchscreenUnusable:
       return "The simulator did not set up this input connection's touchscreen, so it would ignore the touch. No touch was sent. Run the command again"
+    case let .dtuhidKeyboardNotAttached(detail):
+      return "Full Keyboard Access is on, but the simulator did not attach the hardware keyboard it needs: \(detail). No key was sent"
     }
   }
 }

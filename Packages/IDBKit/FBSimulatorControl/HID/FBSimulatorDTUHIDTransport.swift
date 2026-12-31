@@ -80,6 +80,9 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDEdgeTou
   private let mainScreenScale: Float
   private let displayContext: FBSimulatorHIDDisplayContext?
   private let nativeEdge: FBSimulatorHIDNativeEdge
+  /// Takes the keys that are not text while Full Keyboard Access is on.
+  private let hardwareKeyboard: FBSimulatorHardwareKeyboard?
+  private var isTypingText = false
   private var contact = DigitizerContactTracker()
   private var twoFingerContact = DigitizerContactTracker()
   private let setUp: FBSimulatorDTUHIDSetUpWatch?
@@ -115,32 +118,9 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDEdgeTou
   /// `awaitSetUpBeforeFirstInput` and `requireUsableTouchscreen`. `holdsEveryFirstInput` holds a
   /// first touch or button the same way, for a caller that reads the screen straight after it.
   static func dtuhid(for simulator: FBSimulator, displayContext: FBSimulatorHIDDisplayContext? = nil, nativeEdge: FBSimulatorHIDNativeEdge = .none, ownedCleanup: Bool = false, setUpLog: FBSimulatorDTUHIDSetUpLog? = nil, holdsEveryFirstInput: Bool = false) throws -> FBSimulatorDTUHIDTransport {
-    guard let handle = dlopen(nil, RTLD_NOW) else {
-      throw FBSimulatorHIDError.dtuhidXPCSymbolsUnavailable
+    let connection = try connect(to: digitizerServiceName, of: simulator) {
+      .dtuhidDigitizerServiceUnavailable(underlying: $0)
     }
-    guard
-      let endpointFromPort = symbol(handle, "xpc_endpoint_create_mach_port_4sim", as: EndpointFromMachPortFn.self),
-      let connectionFromEndpoint = symbol(handle, "xpc_connection_create_from_endpoint", as: ConnectionFromEndpointFn.self),
-      let enableSim2Host = symbol(handle, "xpc_connection_enable_sim2host_4sim", as: EnableSim2HostFn.self)
-    else {
-      throw FBSimulatorHIDError.dtuhidXPCSymbolsUnavailable
-    }
-
-    var lookupError: NSError?
-    let servicePort = simulator.device.lookup(digitizerServiceName, error: &lookupError)
-    if servicePort == 0 {
-      throw FBSimulatorHIDError.dtuhidDigitizerServiceUnavailable(underlying: lookupError)
-    }
-
-    guard
-      let endpoint = endpointFromPort(servicePort, 0, 0),
-      let connection = connectionFromEndpoint(endpoint)
-    else {
-      throw FBSimulatorHIDError.dtuhidConnectionFailed
-    }
-
-    // The load-bearing step: without this the daemon observes the peer but never the payload.
-    enableSim2Host(connection)
 
     // `dtuhidd` sees the connection once its first message arrives, in `prepareConnection`, so
     // every connection the log has reported up to here is an earlier one.
@@ -149,6 +129,7 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDEdgeTou
       mainScreenSize: simulator.device.deviceType.mainScreenSize,
       mainScreenScale: simulator.device.deviceType.mainScreenScale,
       displayContext: displayContext, nativeEdge: nativeEdge, ownedCleanup: ownedCleanup,
+      hardwareKeyboard: hardwareKeyboard(for: simulator),
       setUp: setUpLog.flatMap { log in
         // Without the simulator's two processes its lines cannot be told from another simulator's.
         guard let processes = simulator.dtuhidSetUpProcesses else { log.stop(); return nil }
@@ -159,7 +140,7 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDEdgeTou
 
   /// `hold` says which first input waits; without it a connection with a `setUp` watch holds its
   /// first key. A hold needs no watch: it then runs on the clock alone.
-  init(connection: xpc_connection_t, mainScreenSize: CGSize, mainScreenScale: Float, displayContext: FBSimulatorHIDDisplayContext? = nil, nativeEdge: FBSimulatorHIDNativeEdge = .none, ownedCleanup: Bool = false, setUp: FBSimulatorDTUHIDSetUpWatch? = nil, hold: FBSimulatorDTUHIDFirstInputHold? = nil, setUpTimeout: TimeInterval = FBSimulatorDTUHIDTransport.setUpTimeout) {
+  init(connection: xpc_connection_t, mainScreenSize: CGSize, mainScreenScale: Float, displayContext: FBSimulatorHIDDisplayContext? = nil, nativeEdge: FBSimulatorHIDNativeEdge = .none, ownedCleanup: Bool = false, hardwareKeyboard: FBSimulatorHardwareKeyboard? = nil, setUp: FBSimulatorDTUHIDSetUpWatch? = nil, hold: FBSimulatorDTUHIDFirstInputHold? = nil, setUpTimeout: TimeInterval = FBSimulatorDTUHIDTransport.setUpTimeout) {
     self.setUp = setUp
     self.hold = hold ?? (setUp != nil ? .key : .none)
     self.setUpTimeout = setUpTimeout
@@ -173,6 +154,50 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDEdgeTou
     self.mainScreenScale = mainScreenScale
     self.displayContext = displayContext
     self.nativeEdge = nativeEdge
+    self.hardwareKeyboard = hardwareKeyboard
+  }
+
+  private static func hardwareKeyboard(for simulator: FBSimulator) -> FBSimulatorHardwareKeyboard {
+    let dataDirectory = simulator.dataDirectory
+    return FBSimulatorHardwareKeyboard(
+      isWanted: { FBSimulatorHardwareKeyboard.isFullKeyboardAccessOn(dataDirectory: dataDirectory) },
+      connect: { [simulator] in
+        try connect(to: FBSimulatorHardwareKeyboard.serviceName, of: simulator) {
+          .dtuhidKeyboardNotAttached(detail: $0.map { "\($0)" } ?? "the service is not there")
+        }
+      })
+  }
+
+  /// A host connection to one of `dtuhidd`'s services in the simulator, not yet resumed.
+  private static func connect(to serviceName: String, of simulator: FBSimulator,
+                              unavailable: (NSError?) -> FBSimulatorHIDError) throws -> xpc_connection_t {
+    guard let handle = dlopen(nil, RTLD_NOW) else {
+      throw FBSimulatorHIDError.dtuhidXPCSymbolsUnavailable
+    }
+    guard
+      let endpointFromPort = symbol(handle, "xpc_endpoint_create_mach_port_4sim", as: EndpointFromMachPortFn.self),
+      let connectionFromEndpoint = symbol(handle, "xpc_connection_create_from_endpoint", as: ConnectionFromEndpointFn.self),
+      let enableSim2Host = symbol(handle, "xpc_connection_enable_sim2host_4sim", as: EnableSim2HostFn.self)
+    else {
+      throw FBSimulatorHIDError.dtuhidXPCSymbolsUnavailable
+    }
+
+    var lookupError: NSError?
+    let servicePort = simulator.device.lookup(serviceName, error: &lookupError)
+    if servicePort == 0 {
+      throw unavailable(lookupError)
+    }
+
+    guard
+      let endpoint = endpointFromPort(servicePort, 0, 0),
+      let connection = connectionFromEndpoint(endpoint)
+    else {
+      throw FBSimulatorHIDError.dtuhidConnectionFailed
+    }
+
+    // The load-bearing step: without this the daemon observes the peer but never the payload.
+    enableSim2Host(connection)
+    return connection
   }
 
   private static func symbol<T>(_ handle: UnsafeMutableRawPointer, _ name: String, as type: T.Type) -> T? {
@@ -185,6 +210,7 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDEdgeTou
   // MARK: FBSimulatorHIDTransport
 
   nonisolated func disconnect() {
+    hardwareKeyboard?.disconnect()
     enqueueGate.disconnect()
   }
 
@@ -261,6 +287,7 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDEdgeTou
 
   func sendKeyboard(direction: FBSimulatorHIDDirection, keyCode: UInt32) async throws {
     await awaitSetUpBeforeFirstInput()
+    if try await hardwareKeyboard?.send(direction: direction, keyCode: keyCode, isText: isTypingText) == true { return }
     try await send(CoreDeviceHIDMessage.key(UInt64(keyCode), down: direction == .down))
   }
 
@@ -307,6 +334,8 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDEdgeTou
   /// while the devices open are held by `dtuhidd` and delivered, and only keys disturb set-up.
   func requireUsableTouchscreen() async throws { try refuseIgnoredTouch() }
 
+  func willSend(typingText: Bool) async { isTypingText = typingText }
+
   private func refuseIgnoredTouch() throws {
     guard let setUp, !touchscreenKnownUsable else { return }
     guard let usable = setUp.log.snapshot.setUp(at: setUp.index, of: setUp.processes)?.touchscreenUsable else { return }
@@ -323,6 +352,7 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDEdgeTou
     case let .pair(first, second):
       try await send(touch(first, second) { twoFingerContact.eventType(for: .up) }, ownedRelease: true)
     case let .key(code):
+      if try await hardwareKeyboard?.send(direction: .up, keyCode: code, ownedRelease: true) == true { return }
       try await send(CoreDeviceHIDMessage.key(UInt64(code), down: false), ownedRelease: true)
     case let .button(button):
       guard let usage = button.dtuhidUsage else {
@@ -371,7 +401,7 @@ actor FBSimulatorDTUHIDTransport: FBSimulatorHIDTransport, FBSimulatorHIDEdgeTou
   /// was sent. A caller that keeps one connection for several events needs the keepalive only
   /// before the connection goes away, not after each event.
   func waitBeforeDisconnect() async throws {
-    let remaining = enqueueGate.remainingDisconnectDrain
+    let remaining = max(enqueueGate.remainingDisconnectDrain, hardwareKeyboard?.remainingDisconnectDrain ?? 0)
     guard remaining > 0 else { return }
     try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
   }
@@ -407,7 +437,7 @@ struct FBSimulatorDTUHIDSetUpWatch: Sendable {
 }
 
 /// XPC permits send and cancellation from different threads. The handle never changes.
-private final class FBSimulatorDTUHIDConnection: @unchecked Sendable {
+final class FBSimulatorDTUHIDConnection: @unchecked Sendable {
   private let value: xpc_connection_t
   init(_ value: xpc_connection_t) { self.value = value }
   deinit { xpc_connection_cancel(value) }
@@ -422,9 +452,12 @@ private final class FBSimulatorDTUHIDConnection: @unchecked Sendable {
     xpc_connection_send_barrier(value, completion)
   }
   func sendGuestBarrier(completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
-    let request = FBSimulatorDTUHIDGuestBarrier.request()
-    xpc_connection_send_message_with_reply(value, request, DispatchQueue.global(qos: .userInitiated)) { reply in
-      completion(Result { try FBSimulatorDTUHIDGuestBarrier.validate(reply: reply) })
+    request(FBSimulatorDTUHIDGuestBarrier.request(), validate: FBSimulatorDTUHIDGuestBarrier.validate(reply:), completion: completion)
+  }
+  func request(_ object: xpc_object_t, validate: @escaping @Sendable (xpc_object_t) throws -> Void,
+               completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+    xpc_connection_send_message_with_reply(value, object, DispatchQueue.global(qos: .userInitiated)) { reply in
+      completion(Result { try validate(reply) })
     }
   }
   func disconnect() { xpc_connection_cancel(value) }

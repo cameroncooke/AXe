@@ -5,6 +5,12 @@ All notable changes to the AXe iOS testing framework will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Keys now work with Full Keyboard Access on Xcode 27 simulators: Tab, the arrows, Space and chords such as Shift+Tab move the focus ring and activate controls again. After you turn the setting on, allow about 15 seconds before the first key, because the simulator saves the setting late ([#121](https://github.com/cameroncooke/AXe/issues/121)).
+
 ## [v2.4.0] - 2026-12-27
 
 ### AXe for Mac 1.0
