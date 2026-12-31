@@ -282,6 +282,35 @@
         }
       }
     },
+    "wait": {
+      "type": "object",
+      "required": [
+        "udid",
+        "state",
+        "elapsedSeconds",
+        "reads"
+      ],
+      "properties": {
+        "udid": {
+          "type": "string"
+        },
+        "state": {
+          "description": "The state the wait was for, which the last read found.",
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "elapsedSeconds": {
+          "description": "Seconds from the start of the wait to the end of the read that found the state.",
+          "type": "number"
+        },
+        "reads": {
+          "description": "Accessibility reads taken, at least 1.",
+          "type": "integer"
+        }
+      }
+    },
     "init": {
       "oneOf": [
         {

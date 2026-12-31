@@ -24,6 +24,7 @@ struct Axe: AsyncParsableCommand {
         version: VERSION,
         subcommands: [
             DescribeUI.self,
+            Wait.self,
             ListSimulators.self,
             Displays.self,
             Settings.self,

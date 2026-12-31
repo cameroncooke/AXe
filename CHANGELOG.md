@@ -72,6 +72,10 @@ Version 1.3 of the app is on the App Store and goes with this release:
 
 A Mac you paired before does not need pairing again. Version 1.3 works with an older AXe, and older versions of the app work with this AXe, without the new features.
 
+### Added
+
+- `axe wait` waits until an accessibility element appears or disappears, and sends no input: `axe wait --id LoadingSpinner --state absent --timeout 10 --udid <UDID>`. It takes the selectors of `tap` (`--id`, `--label` or `--value`, with `--element-type`), works on simulators and physical devices, fails with `timeout` when the time runs out, and with `--agent` returns the settled screen as a capture ([#119](https://github.com/cameroncooke/AXe/pull/119) by [@AndrewDongminYoo](https://github.com/AndrewDongminYoo)). See [Reading the UI](README.md#reading-the-ui).
+
 ### Changed
 
 - When `axe`, AXe Mirror or AXe for Mac is too old for something, you are now told which one to update.

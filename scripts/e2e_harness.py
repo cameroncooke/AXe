@@ -20,7 +20,7 @@ TYPES = dict(iphone=['com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro', 'com
              ipad=['com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M4'],
              duo=['com.apple.CoreSimulator.SimDeviceType.iPhone-Duo'])
 NAMES = dict(iphone='AXe E2E iPhone', ipad='AXe E2E iPad', duo='AXe E2E Duo')
-COMMANDS = ['describe-ui', 'list-simulators', 'displays', 'settings', 'list-devices', 'doctor', 'device-port',
+COMMANDS = ['describe-ui', 'wait', 'list-simulators', 'displays', 'settings', 'list-devices', 'doctor', 'device-port',
             'shutdown', 'clipboard', 'init', 'agent', 'tap', 'slider', 'hinge', 'rotate', 'split-view', 'type',
             'swipe', 'drag', 'draw', 'button', 'key', 'key-sequence', 'key-combo', 'touch', 'gesture',
             'stream-video', 'record-video', 'screenshot', 'batch', 'serve', 'remote']

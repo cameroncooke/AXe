@@ -91,6 +91,19 @@ class ReportTests(unittest.TestCase):
         self.assertIn('Not exercised: ', summary)
         self.assertIn('record-video', summary)
 
+    def test_wait_counts_as_a_command_only_when_a_wait_check_ran(self):
+        def not_exercised(summary):
+            line = next(line for line in summary.splitlines() if line.startswith('Not exercised: '))
+            return line[len('Not exercised: '):].split(', ')
+
+        _, without = self.report([])
+        self.assertIn('wait', not_exercised(without))
+        results = smoke.Results(Path(tempfile.mkdtemp()))
+        with mock.patch('builtins.print'):
+            results.add('iphone', 'commands', 'wait sees a delayed button appear, and one that is gone', 'wait', True)
+            smoke.report(results, {}, 1)
+        self.assertNotIn('wait', not_exercised((results.out / 'summary.md').read_text()))
+
     def test_a_stopped_run_writes_what_had_finished_and_exits_130(self):
         results = smoke.Results(Path(tempfile.mkdtemp()))
         with mock.patch('builtins.print'):
