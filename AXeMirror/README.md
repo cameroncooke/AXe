@@ -4,6 +4,8 @@ AXe Mirror is the iPhone and iPad app that shows an iOS Simulator running on you
 
 The app also has a Developer VPN, in beta, which lets Xcode on a paired Mac reach this device when it is on another network (see [Developer VPN](DEVELOPER-VPN.md)). It is off until you turn it on for a Mac, and simulator streaming and installing builds work without it. A Mac on an AXe from before the VPN pairs and works as it always has; its Developer VPN section says Not set up, and says to update AXe on that Mac. A Mac paired before the app had the VPN is not paired again: the two set it up the next time the app connects.
 
+The app can also keep your App Store Connect API key and give it to the Macs you pair, so that a Mac with none of your certificates, a cloud Mac for one, can sign builds for this device. **Signing** on the home screen gets the key, by signing in to Apple or by hand, and holds it and which Macs get it; a Mac's own screen has a Signing section for that Mac alone. See [Signing on a Mac with none of your certificates](../README.md#signing-on-a-mac-with-none-of-your-certificates).
+
 The app is the viewer for the `axe remote` command. The Mac runs the host:
 
 ```bash
@@ -116,6 +118,8 @@ None of these is used in a normal run.
 | `-MirrorDemoHost <host ID>` | Uses this host for the "Try the demo" button in place of the published one |
 | `-MirrorDemoRelay <URL>` | The relay that demo host listens on |
 | `-MirrorSampleHosts YES` | Fills the list with example Macs, for screenshots |
+| `-MirrorSampleSigningKey YES` | Keeps a made-up signing key for as long as the app runs, in place of the Keychain. It belongs to no account |
+| `-MirrorAppleSite http://127.0.0.1:<port>` | Signs in to, and asks for keys from, a stand-in for App Store Connect on this machine in place of Apple. Only `http` to `127.0.0.1` or `localhost` is taken, and only from the launch arguments |
 
 For example, to try the app in a simulator against a demo host on the same Mac, start `axe remote mirror --udid <UDID> --demo --demo-app <bundle ID>`, take the `hostID` from its `endpoint` line, and launch the app with it:
 
@@ -127,7 +131,7 @@ The pairing screen opens on Nearby, the Macs on this network with AXe Server on;
 
 `scripts/e2e-mirror-duo.py` checks an iPhone Duo host with the app on a second iPhone Duo simulator: taps on the screen that is lit, the 3D Duo taking no touches, folding it closed, part way and open flat by dragging, the return to the flat picture, and that folding the viewer itself does not fold the host.
 
-A simulator build made with `CODE_SIGNING_ALLOWED=NO`, as `scripts/e2e-mirror.py` makes it, came back with a new identity each time it was launched (seen on 19 November 2026; an unsigned build most likely cannot write to the Keychain). The Mac then refuses it as not paired, so pair after the launch you mean to test with, or start the host with the hidden `--allow-unpaired`.
+A simulator build made with `CODE_SIGNING_ALLOWED=NO`, as `scripts/e2e-mirror.py` makes it, came back with a new identity each time it was launched (seen on 19 November 2026; an unsigned build cannot write to the Keychain: the simulator's log says the app has no `application-identifier`, and adding a signing key there ends in "The key could not be saved on this device"). Building with `CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM=` in place of `CODE_SIGNING_ALLOWED=NO` gives a build the Keychain takes. The Mac then refuses it as not paired, so pair after the launch you mean to test with, or start the host with the hidden `--allow-unpaired`.
 
 ## Settings read from DNS
 
@@ -140,4 +144,4 @@ Words a version does not know are skipped, so later versions can add to either r
 
 ## Privacy
 
-The app has no accounts, no analytics and no tracking, and its privacy manifest declares no collected data. It keeps two things: a random identity key in the Keychain, readable only on this device, and the list of Macs you paired with, in the app's own files. The camera is used only to scan the pairing code. The video and your touches are encrypted from end to end, so a relay cannot read them.
+The app has no accounts, no analytics and no tracking, and its privacy manifest declares no collected data. It keeps two things: a random identity key in the Keychain, readable only on this device, and the list of Macs you paired with, in the app's own files. If you add a signing key, that is kept in the Keychain too, readable only on this device while it is unlocked, and is sent to the Macs you choose and to nothing else. Signing in to Apple for a key happens on Apple's own page: the app does not see the password, and when the key is made it keeps the key and nothing else of the sign-in. The camera is used only to scan the pairing code. The video and your touches are encrypted from end to end, so a relay cannot read them.

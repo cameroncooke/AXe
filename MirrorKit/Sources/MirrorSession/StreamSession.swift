@@ -945,6 +945,14 @@ public final class StreamSession {
         guard hostHello?.has(.developerVPN) == true else { return }
         client?.requestBridgeState()
     }
+    /// Asks the Mac which signing key it has. It answers, and whoever keeps the key decides
+    /// from the answer what to send (`onSigningState`).
+    public func askSigning() {
+        guard hostHello?.has(.signing) == true, MirrorPlatform.current.signingKeys != nil else { return }
+        client?.requestSigningState()
+    }
+    /// Called with the Mac's answer. What it returns is sent to the Mac.
+    public var onSigningState: ((MirrorSigningState) -> SigningSend?)?
     /// Called with it, for whoever keeps the list of paired Macs.
     public var onHostHello: ((MirrorHello, _ vpnHostID: String?) -> Void)?
 
@@ -960,6 +968,11 @@ public final class StreamSession {
             // A Mac with the bridge is asked about it at once, so that the Developer VPN's screen
             // opens knowing, and not a moment after.
             if hello.has(.developerVPN) { self?.client?.requestBridgeState() }
+            self?.askSigning()
+        }
+        client.onSigningState = { [weak self] state in
+            guard let self, let send = self.onSigningState?(state) else { return }
+            self.client?.send(send)
         }
         client.onBridgeState = { [weak self] state in self?.bridge = state }
         client.onState = { [weak self] state in

@@ -30,6 +30,8 @@ enum AxeLocator {
 final class AppModel: NSObject {
     let settings: RemoteSettings
     let controller: RemoteController
+    /// The key a cloud agent signs builds with, which `axe` keeps (Settings, Signing).
+    let signing: SigningController
     let updates: Updates
     /// The other Macs this one is paired with, to open their simulators here. It is the model the
     /// iPhone app uses (MirrorKit).
@@ -57,7 +59,9 @@ final class AppModel: NSObject {
         settings = RemoteSettings(store: TestHooks.defaults)
         let located = AxeLocator.resolve(custom: settings.axePath)
         axe = located
-        controller = RemoteController(client: ProcessAxeClient(executable: located), settings: settings)
+        let controller = RemoteController(client: ProcessAxeClient(executable: located), settings: settings)
+        self.controller = controller
+        signing = SigningController { controller.axe }
         updates = Updates()
         ViewerPlatform.install(home: Self.home)
         viewer = MirrorModel()

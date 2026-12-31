@@ -19,6 +19,12 @@ public struct PairedHost: Codable, Identifiable, Equatable {
     /// 1.3 or later). Only then does a Mac that said nothing mean an older `axe`: a record from
     /// before that says nothing either, whatever the Mac runs now.
     public var asked: Bool?
+    /// Whether this Mac signs builds with the key this device keeps. Nil until someone chooses,
+    /// which means it does: a Mac paired before the key was added gets it with no pairing again.
+    public var signs: Bool?
+    /// The ID of the signing key this device last sent this Mac and the Mac kept. It is what
+    /// this device may take back, and all it may.
+    public var sentKeyID: String?
 
     public init(id: String, name: String, homeRelay: String, relays: [String], paired: Date, vpnHostID: String? = nil,
                 hello: MirrorHello? = nil, asked: Bool? = nil) {
@@ -111,6 +117,9 @@ public final class MirrorModel {
         decoder.dateDecodingStrategy = .iso8601
         if let data = try? Data(contentsOf: store), let saved = try? decoder.decode([PairedHost].self, from: data) { hosts = saved }
         applyLaunchArguments()
+        if let kept = MirrorPlatform.current.signingKeys?.load() {
+            signingKey = SigningKeySummary(kept)
+        }
         Task { await developerVPNID() }
     }
 
@@ -157,12 +166,20 @@ public final class MirrorModel {
         guard !Task.isCancelled else { return .failure(.cancelled) }
         switch result {
         case .success(let reply):
-            let host = PairedHost(id: reply.hostId, name: reply.name, homeRelay: reply.homeRelay,
+            var host = PairedHost(id: reply.hostId, name: reply.name, homeRelay: reply.homeRelay,
                                   relays: reply.relays, paired: Date(), vpnHostID: vpnID == nil ? nil : reply.vpnHostID,
                                   hello: reply.hello, asked: true)
             if vpn != nil, let previous = hosts.first(where: { $0.id == host.id }), previous.vpnHostID != host.vpnHostID {
                 _ = await removeVPN(for: previous)
                 guard !Task.isCancelled else { return .failure(.cancelled) }
+            }
+            // Pairing again changes nothing about signing. A new Mac signs or not as its owner
+            // chose for new Macs, which only means anything once there is a key.
+            if let previous = hosts.first(where: { $0.id == host.id }) {
+                host.signs = previous.signs
+                host.sentKeyID = previous.sentKeyID
+            } else if signingKey != nil {
+                host.signs = sendsKeyToNewMacs
             }
             hosts.removeAll { $0.id == host.id }
             hosts.append(host)
@@ -198,6 +215,122 @@ public final class MirrorModel {
     /// How each connected Mac's Wireless Bridge is, by the Mac's ID, as it last said. Nothing
     /// for a Mac that is not connected or has not said: the Developer VPN is then tried as it is.
     public var bridge: [String: MirrorBridgeState] = [:]
+
+    // MARK: Signing
+
+    /// The key this device keeps for its Macs to sign with, without its private part. Nil when
+    /// it keeps none, and always on a platform that keeps none (`MirrorPlatform.signingKeys`).
+    public private(set) var signingKey: SigningKeySummary?
+    /// What each connected Mac says it has, by the Mac's ID. Nothing for a Mac that is not
+    /// connected or has not said.
+    public private(set) var signing: [String: MirrorSigningState] = [:]
+    /// Counts every change to what a Mac should have: a key added or removed, a Mac's switch.
+    /// The screen that has a Mac's connection asks that Mac again when it moves.
+    public private(set) var signingRevision = 0
+    /// Whether a Mac paired from now on is sent the key.
+    public var sendsKeyToNewMacs: Bool = UserDefaults.standard.object(forKey: MirrorModel.newMacsKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(sendsKeyToNewMacs, forKey: Self.newMacsKey) }
+    }
+    private static let newMacsKey = "signing.newMacs"
+    /// The Macs sent a key on this connection that they did not keep, and the key's ID.
+    @ObservationIgnored private var signingTried: [String: String] = [:]
+    private var signingKeys: (any SigningKeyBox)? { MirrorPlatform.current.signingKeys }
+
+    public struct SigningKeySummary: Equatable, Sendable {
+        public var keyID: String
+        public var issuerID: String
+        public var added: Date
+        /// The team it was made for by signing in here; nil for a key added by hand.
+        public var madeFor: String?
+
+        init(_ kept: KeptSigningKey) {
+            keyID = kept.key.keyID
+            issuerID = kept.key.issuerID
+            added = kept.added
+            madeFor = kept.madeFor
+        }
+    }
+
+    /// Keeps `key`. `madeFor` names the team of a key made by signing in to Apple here.
+    public func addSigningKey(_ key: MirrorSigningKey, madeFor team: String? = nil) throws {
+        guard let signingKeys else { return }
+        let kept = KeptSigningKey(key: key, madeFor: team)
+        try signingKeys.save(kept)
+        signingKey = SigningKeySummary(kept)
+        signingTried = [:]
+        signingRevision += 1
+    }
+
+    /// Stops keeping the key. Each Mac that was sent it gives it up the next time this device
+    /// connects to it; Apple goes on taking it until it is revoked in App Store Connect.
+    public func removeSigningKey() {
+        signingKeys?.remove()
+        signingKey = nil
+        signingRevision += 1
+    }
+
+    public func signs(_ host: PairedHost) -> Bool { host.signs ?? true }
+
+    public func setSigns(_ on: Bool, for hostID: String) {
+        guard let index = hosts.firstIndex(where: { $0.id == hostID }), signs(hosts[index]) != on else { return }
+        hosts[index].signs = on
+        signingTried[hostID] = nil
+        save()
+        signingRevision += 1
+    }
+
+    /// A connected Mac said which signing key it has. Returns what to send it, if anything:
+    /// the key when it is to sign and has not got it, or the removal of one this device sent
+    /// that it is no longer to have.
+    public func heardSigning(_ state: MirrorSigningState, from hostID: String) -> SigningSend? {
+        guard let index = hosts.firstIndex(where: { $0.id == hostID }) else { return nil }
+        signing[hostID] = state
+        let host = hosts[index]
+        let kept = signingKey?.keyID
+        let step = MirrorSigningStep.decide(kept: kept, wanted: signs(host), sent: host.sentKeyID, mac: state,
+                                            tried: kept != nil && signingTried[hostID] == kept)
+        // What the Mac has of this device's: the key it keeps now, when the Mac has it and was
+        // meant to; nothing once the Mac has another, or none.
+        let has = state.keyID.flatMap { $0 == kept && signs(host) || $0 == host.sentKeyID ? $0 : nil }
+        if has != host.sentKeyID {
+            hosts[index].sentKeyID = has
+            save()
+        }
+        switch step {
+        case .none:
+            return nil
+        case .send:
+            guard let key = signingKeys?.load()?.key else { return nil }
+            signingTried[hostID] = key.keyID
+            return .key(key)
+        case .takeBack(let keyID):
+            return .removal(MirrorSigningRemoval(keyID: keyID))
+        }
+    }
+
+    /// The Mac is no longer connected: what it said goes, and a key it did not keep may be tried again.
+    public func leftSigning(_ hostID: String) {
+        signing[hostID] = nil
+        signingTried[hostID] = nil
+    }
+
+    /// How signing stands with a Mac, from what is kept here and what the Mac last said.
+    public func signingStanding(for hostID: String) -> SigningStanding {
+        guard let host = hosts.first(where: { $0.id == hostID }) else { return .noKey }
+        // Only a Mac that has been asked what it runs can be called older (`PairedHost.asked`).
+        if host.hello != nil || host.asked == true,
+           let gap = MirrorGap.find(.signing, in: host.hello, of: host.name, expected: .axe) {
+            return .unavailable(gap.text, needsUpdate: gap.needsUpdate)
+        }
+        let mac = signing[hostID]
+        guard let kept = signingKey?.keyID else {
+            return mac?.keyID.map { .macHasOwn($0) } ?? .noKey
+        }
+        guard signs(host) else { return .off }
+        if mac?.keyID == kept { return .ready }
+        if let problem = mac?.problem { return .failed(problem) }
+        return .settingUp
+    }
 
     /// The Mac was connected to, and has said all it will about itself.
     public func reached(_ hostID: String) {

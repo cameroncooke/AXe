@@ -47,6 +47,9 @@ public enum MirrorFeature: String, CaseIterable, Codable, Sendable {
     /// A build sent from a Mac to the devices connected to it: the host passes it on, the app
     /// shows it as a build that is ready.
     case buildOffers
+    /// The device keeps its owner's App Store Connect key and hands it to the Mac, which signs
+    /// builds for the owner's devices with it (`MirrorSigning.swift`).
+    case signing
 
     public var title: String {
         switch self {
@@ -54,6 +57,7 @@ public enum MirrorFeature: String, CaseIterable, Codable, Sendable {
         case .pairingRelay: "First-time Xcode pairing"
         case .deviceDiscovery: "Remote device discovery"
         case .buildOffers: "Send to iPhone"
+        case .signing: "Signing"
         }
     }
 
@@ -62,8 +66,11 @@ public enum MirrorFeature: String, CaseIterable, Codable, Sendable {
         switch (self, product) {
         case (.developerVPN, .axe), (.pairingRelay, .axe), (.deviceDiscovery, .axe), (.buildOffers, .axe): "2.4"
         case (.developerVPN, .mirror), (.pairingRelay, .mirror), (.deviceDiscovery, .mirror), (.buildOffers, .mirror): "1.3"
-        // A Mac cannot install an iOS build, and Xcode reaches a Mac without a tunnel.
-        case (.developerVPN, .mac), (.pairingRelay, .mac), (.deviceDiscovery, .mac), (.buildOffers, .mac): nil
+        case (.signing, .axe): "2.5"
+        case (.signing, .mirror): "1.4"
+        // A Mac cannot install an iOS build, and Xcode reaches a Mac without a tunnel. Its
+        // owner hands a key over from its own Signing settings, not from a viewer's window.
+        case (.developerVPN, .mac), (.pairingRelay, .mac), (.deviceDiscovery, .mac), (.buildOffers, .mac), (.signing, .mac): nil
         }
     }
 }

@@ -110,7 +110,7 @@ enum TestHooks {
     static var isUnderTest: Bool { environment["AXE_REMOTE_DEFAULTS"] != nil }
     /// A file the app keeps current with what the menu says, as JSON.
     static var stateFile: URL? { environment["AXE_REMOTE_STATE_FILE"].map { URL(fileURLWithPath: $0) } }
-    /// A screen to open as the app starts: menu, welcome:3, settings:devices, about, pair or bridge.
+    /// A screen to open as the app starts: menu, welcome:3, settings:devices, settings:signing, about, pair or bridge.
     static var show: Screen? { environment["AXE_REMOTE_SHOW"].flatMap(Screen.init(argument:)) }
     /// With `show`: a PNG of that screen, written once it has settled. "shown" is then printed.
     static var snapshot: URL? { environment["AXE_REMOTE_SNAPSHOT"].map { URL(fileURLWithPath: $0) } }

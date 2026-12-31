@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import RemoteCore
@@ -297,6 +298,95 @@ struct IntegrationTests {
         #expect(!device.isMac)
         await stage.controller.unpair(device)
         #expect(stage.controller.devices?.isEmpty == true)
+        await stage.close()
+    }
+
+    @Test("A signing key is kept, makes a payload for an agent and is removed, all by axe")
+    func signing() async throws {
+        let stage = try Stage()
+        let signing = SigningController { stage.controller.axe }
+        await signing.refresh()
+        #expect(signing.status == SigningStatus())
+
+        // What axe refuses is said in axe's words, and nothing is kept.
+        let file = stage.folder.appending(path: "AuthKey_2X9R4HXF34.p8")
+        let refused = await signing.add(file: file, issuerID: "nonsense", keyID: "")
+        #expect(!refused && signing.status?.kept == nil)
+        #expect(signing.notice?.hasPrefix("An issuer ID looks like") == true)
+
+        // The key's ID is left to axe, which reads it from the file's name, unless one was typed.
+        let added = await signing.add(file: file, issuerID: " 57246542-96fe-1a63-e053-0824d011072a ", keyID: " ")
+        #expect(added && signing.notice == nil)
+        #expect(signing.status?.kept?.shown == "2X9R••••34" && signing.status?.kept?.place == "your Keychain")
+        let calls = try String(contentsOf: stage.folder.appending(path: "calls.log"), encoding: .utf8).split(separator: "\n")
+        #expect(calls.last == "signing add --key \(file.path) --issuer-id 57246542-96fe-1a63-e053-0824d011072a --json")
+
+        let zip = stage.folder.appending(path: "axe-signing.zip")
+        let made = try #require(await signing.makePayload(to: zip))
+        #expect(made.path == zip.path && made.message.contains("INSTRUCTIONS.md"))
+        #expect(FileManager.default.fileExists(atPath: zip.path))
+
+        let secret = try #require(await signing.makeSecret())
+        #expect(secret == SigningSecret(name: "AXE_SIGNING_PAYLOAD", value: "b25lIGxpbmU="))
+        let asked = try String(contentsOf: stage.folder.appending(path: "calls.log"), encoding: .utf8).split(separator: "\n")
+        #expect(asked.last == "signing payload --secret --json")
+
+        await signing.remove()
+        #expect(signing.status == SigningStatus())
+        // The key went while the button was still on screen: said, and the screen is put right.
+        let none = await signing.makePayload(to: zip)
+        #expect(none == nil && signing.notice?.hasPrefix("There is no signing key") == true)
+        await stage.close()
+    }
+
+    /// The stand-in answers as `axe` is meant to. This asks the real one, when a test run names it
+    /// (`AXE_REMOTE_REAL_AXE=<path to axe>`), so the two cannot drift apart unnoticed. The key is
+    /// made here and kept in a folder of the test's own, never in a Keychain.
+    @Test("The real axe answers the signing calls the app makes",
+          .enabled(if: ProcessInfo.processInfo.environment["AXE_REMOTE_REAL_AXE"] != nil))
+    func signingWithRealAxe() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "axe-remote-signing-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let axe = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["AXE_REMOTE_REAL_AXE"]))
+        let client = ProcessAxeClient(executable: axe, environment: ["AXE_REMOTE_HOME": folder.appending(path: "home").path])
+        let signing = SigningController { client }
+
+        await signing.refresh()
+        #expect(signing.status == SigningStatus() && signing.notice == nil)
+
+        let file = folder.appending(path: "AuthKey_2X9R4HXF34.p8")
+        try P256.Signing.PrivateKey().pemRepresentation.write(to: file, atomically: true, encoding: .utf8)
+        let refused = await signing.add(file: file, issuerID: "nonsense", keyID: "")
+        #expect(!refused && signing.notice?.hasPrefix("An issuer ID looks like") == true)
+        let added = await signing.add(file: file, issuerID: "57246542-96FE-1A63-E053-0824D011072A", keyID: "")
+        #expect(added && signing.status?.kept?.keyID == "2X9R4HXF34" && signing.status?.kept?.shown == "2X9R••••34")
+        #expect(signing.status?.kept?.added != nil && signing.status?.kept?.place != nil)
+
+        let zip = folder.appending(path: "axe-signing.zip")
+        let made = try #require(await signing.makePayload(to: zip))
+        #expect(URL(fileURLWithPath: made.path).standardizedFileURL == zip.standardizedFileURL && !made.message.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: zip.path))
+
+        // The one line a saved environment stores is the key under the name axe reads it from.
+        let secret = try #require(await signing.makeSecret())
+        #expect(secret.name == "AXE_SIGNING_PAYLOAD" && !secret.value.contains(where: \.isWhitespace))
+        let inside = String(decoding: try #require(Data(base64Encoded: secret.value)), as: UTF8.self)
+        #expect(inside.contains(#""keyID":"2X9R4HXF34""#))
+
+        await signing.remove()
+        #expect(signing.status == SigningStatus())
+        let none = await signing.makePayload(to: zip)
+        #expect(none == nil && signing.notice?.hasPrefix("There is no signing key") == true)
+    }
+
+    @Test("An axe from before signing is said plainly, and nothing is shown as kept")
+    func signingTooOld() async throws {
+        let stage = try Stage(script: ["signing": "old"])
+        let signing = SigningController { stage.controller.axe }
+        await signing.refresh()
+        #expect(signing.status == nil)
+        #expect(signing.notice == "This copy of axe is too old to keep a signing key. Update it, or use the axe that comes with the app.")
         await stage.close()
     }
 

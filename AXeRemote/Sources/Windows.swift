@@ -5,7 +5,7 @@ import RemoteCore
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable {
-    case general, devices, macs, updates, advanced
+    case general, devices, macs, signing, updates, advanced
 
     var title: String { self == .macs ? "Other Macs" : rawValue.capitalized }
     var symbol: String {
@@ -13,6 +13,7 @@ enum SettingsTab: String, CaseIterable {
         case .general: "switch.2"
         case .devices: "ipad.and.iphone"
         case .macs: "macbook.and.iphone"
+        case .signing: "signature"
         case .updates: "arrow.down.to.line"
         case .advanced: "slider.horizontal.3"
         }
@@ -33,7 +34,7 @@ enum Screen: Equatable {
     /// A paired Mac's simulators, by the Mac's ID.
     case viewer(String)
 
-    /// From `AXE_REMOTE_SHOW`: menu, welcome, welcome:3, settings:devices, settings:macs, about, pair, bridge, connect.
+    /// From `AXE_REMOTE_SHOW`: menu, welcome, welcome:3, settings:devices, settings:macs, settings:signing, about, pair, bridge, connect.
     init?(argument: String) {
         let parts = argument.split(separator: ":", maxSplits: 1).map(String.init)
         switch parts.first {

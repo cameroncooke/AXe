@@ -20,8 +20,11 @@ extension MirrorHello {
     ///
     /// With the bridge it finds a device from the record the device sends over its VPN, and with
     /// the pairing helper beside the bridge it can pair that device with Xcode for the first time.
-    static func host(developerVPN: Bool, firstPairing: Bool = false) -> MirrorHello {
+    ///
+    /// It takes a signing key from a paired device when its viewers are ones it paired with.
+    static func host(developerVPN: Bool, firstPairing: Bool = false, signing: Bool = false) -> MirrorHello {
         var features: [MirrorFeature] = [.buildOffers]
+        if signing { features.append(.signing) }
         if developerVPN {
             features += [.developerVPN, .deviceDiscovery]
             if firstPairing { features.append(.pairingRelay) }

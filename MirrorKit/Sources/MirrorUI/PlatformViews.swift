@@ -1,6 +1,7 @@
 import MirrorCore
 import MirrorSession
 import SwiftUI
+import WebKit
 
 /// The views only a platform can draw, for the screens that need one. The iOS app and the Mac app
 /// each set `MirrorPlatformViews.current` once, beside `MirrorPlatform.current`. A view that a
@@ -47,7 +48,48 @@ public enum GroupedListMargin {
     }
 }
 
+/// A web view, placed in SwiftUI.
+public struct WebPage: View {
+    private let web: WKWebView
+    public init(_ web: WKWebView) { self.web = web }
+    public var body: some View { Placed(web: web) }
+
+    #if os(iOS)
+    private struct Placed: UIViewRepresentable {
+        let web: WKWebView
+        func makeUIView(context: Context) -> WKWebView { web }
+        func updateUIView(_ view: WKWebView, context: Context) {}
+    }
+    #else
+    private struct Placed: NSViewRepresentable {
+        let web: WKWebView
+        func makeNSView(context: Context) -> WKWebView { web }
+        func updateNSView(_ view: WKWebView, context: Context) {}
+    }
+    #endif
+}
+
 public extension View {
+    /// The size of a sheet that holds a page to read or fill in. iOS gives a sheet its size; a
+    /// Mac's sheet is as small as its content lets it be.
+    func pageSheetSize() -> some View {
+        #if os(iOS)
+        self
+        #else
+        frame(minWidth: 480, idealWidth: 520, minHeight: 640, idealHeight: 680)
+        #endif
+    }
+
+    /// A row of a list that is a button and reads as a row: iOS draws it so; a Mac draws a
+    /// button in a list as a push button unless told otherwise.
+    func rowButton() -> some View {
+        #if os(iOS)
+        foregroundStyle(.primary)
+        #else
+        buttonStyle(.plain)
+        #endif
+    }
+
     /// A navigation title in the bar, not large above the content.
     func inlineTitle() -> some View {
         #if os(iOS)
@@ -89,6 +131,15 @@ public extension View {
         }
         #else
         self
+        #endif
+    }
+
+    /// A field for an ID copied from somewhere: as typed, with no capitals or corrections put in.
+    func plainEntry() -> some View {
+        #if os(iOS)
+        textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.asciiCapable)
+        #else
+        autocorrectionDisabled()
         #endif
     }
 

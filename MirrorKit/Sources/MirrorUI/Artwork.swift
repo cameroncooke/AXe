@@ -41,6 +41,10 @@ public struct Artwork: View {
         case trouble
         /// Done, and working.
         case ready
+        /// The Mac makes builds this device will run: signing.
+        case signing
+        /// The Mac is not to sign for this device.
+        case signingOff
     }
 
     public let scene: Scene
@@ -62,7 +66,7 @@ public struct Artwork: View {
         var symbol: String?
     }
     private enum Mac { case on, showing, dim, empty }
-    private enum Phone { case dark, lit, faded }
+    private enum Phone { case dark, lit, faded, bright }
     private enum Line { case none, flowing, still, broken }
     private enum Spot { case middle, onMac, onPhone }
 
@@ -82,6 +86,8 @@ public struct Artwork: View {
         case .nothingRunning: return Parts(tint: .indigo, mac: .empty, phone: nil)
         case .trouble: return Parts(tint: .orange, mac: .dim, phone: nil, badge: ("exclamationmark", .orange, .onMac))
         case .ready: return Parts(tint: .green, mac: nil, phone: .lit, badge: ("checkmark", .green, .onPhone))
+        case .signingOff: return Parts(tint: .indigo, mac: .dim, phone: .dark, line: .still)
+        case .signing: return Parts(tint: .indigo, phone: .bright, line: .flowing, badge: ("checkmark.seal.fill", .indigo, .onPhone))
         }
     }
 

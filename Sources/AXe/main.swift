@@ -57,6 +57,7 @@ struct Axe: AsyncParsableCommand {
             Serve.self,
             RemoteCommand.self,
             MirrorCommand.self,
+            SigningCommand.self,
             SliderReadWorkerCommand.self,
             HIDBrokerCommand.self
         ]

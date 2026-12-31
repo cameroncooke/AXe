@@ -35,6 +35,8 @@ public struct StreamScreen: View {
     /// What the platform adds to the Mac's menu beside Simulators and Apps (`HubDoor`). It is
     /// offered while the Mac cannot be reached too: it may not need the Mac's host at all.
     public var extra: HubDoor?
+    /// Further sections of the Mac's menu, under that one (`MacHub.more`).
+    public var more: [HubDoor] = []
     @State private var showsExtra = false
     /// Leaves the screen, where the platform has its own way: a Mac closes the window. Where
     /// there is none the screen dismisses itself.
@@ -134,6 +136,10 @@ public struct StreamScreen: View {
             session.onHostHello = { [model, id = destination.target.hostID] hello, vpnHostID in
                 model.heard(hello, vpnHostID: vpnHostID, from: id)
             }
+            // The Mac says which signing key it has; whoever keeps the key says what to send it.
+            session.onSigningState = { [model, id = destination.target.hostID] state in
+                model.heardSigning(state, from: id)
+            }
             // The Developer VPN's identity goes with the connection, so the Mac learns it without
             // pairing again. The demo is told nothing. Started here and not a moment later: the
             // picture's surface says how big it is as it is laid out, once, and the session must
@@ -160,7 +166,11 @@ public struct StreamScreen: View {
             MirrorPlatform.current.keepScreenAwake(false)
             session.stop()
             model.bridge[destination.target.hostID] = nil
+            model.leftSigning(destination.target.hostID)
         }
+        // A key added or removed, or this Mac's switch: the Mac is asked what it has, and its
+        // answer decides what it is sent.
+        .onChange(of: model.signingRevision) { session.askSigning() }
         // Where the Developer VPN's screen reads it, which has the Mac and not this session.
         .onChange(of: session.bridge) { _, bridge in
             model.bridge[destination.target.hostID] = bridge
@@ -918,12 +928,18 @@ public struct StreamScreen: View {
         .foregroundStyle(.white)
     }
 
-    /// The platform's section of the Mac's screen is open, and the Mac is not there just now.
-    /// That section stays: what it says is about this device (the Developer VPN, whose steps
-    /// include turning off the Wi-Fi this connection was on), and a notice in its place would
-    /// take those steps away part of the way through them.
+    /// One of the platform's sections of the Mac's screen is open, and the Mac is not there just
+    /// now. That section stays: what it says is about this device (the Developer VPN, whose steps
+    /// include turning off the Wi-Fi this connection was on; Signing, whose sign-in to Apple sends
+    /// its user to another app and back, which drops this connection), and a notice in its place
+    /// would take those steps away part of the way through them.
     private var holdsExtra: Bool {
-        guard extra != nil, hubPath.last == .door || (hubPath.isEmpty && extraChosen) else { return false }
+        switch hubPath.last {
+        case .door: guard extra != nil else { return false }
+        case .more: break
+        case nil: guard extra != nil, extraChosen else { return false }
+        default: return false
+        }
         switch session.state {
         case .connecting, .reconnecting, .unreachable(_, retrying: true): return true
         case .connected: return session.choosing || session.showing == nil
@@ -934,7 +950,7 @@ public struct StreamScreen: View {
     @ViewBuilder
     private var overlay: some View {
         if holdsExtra {
-            MacHub(session: session, macName: destination.title, path: $hubPath, extra: extra, extraChosen: $extraChosen) { dismiss() }
+            MacHub(session: session, macName: destination.title, path: $hubPath, extra: extra, more: more, extraChosen: $extraChosen) { dismiss() }
         } else {
             lostOrFound
         }
@@ -955,7 +971,7 @@ public struct StreamScreen: View {
                     ProblemCard(problem: problem, session: session).padding(20).frame(maxWidth: 420)
                 }
             } else if session.choosing {
-                MacHub(session: session, macName: destination.title, path: $hubPath, extra: extra, extraChosen: $extraChosen) { dismiss() }
+                MacHub(session: session, macName: destination.title, path: $hubPath, extra: extra, more: more, extraChosen: $extraChosen) { dismiss() }
             } else if session.showing == nil {
                 // Connected, and the Mac has not yet said what it has: a simulator's picture, or
                 // its menu, which has none. So nothing is said about a picture until one is coming.
@@ -1089,7 +1105,8 @@ public struct StreamScreen: View {
     /// the simulator's name and shape; otherwise the screen makes its own.
     @MainActor
     public init(destination: StreamDestination, model: MirrorModel, session: StreamSession? = nil, chrome: Chrome = .own,
-                extra: HubDoor? = nil, onPairAgain: @escaping () -> Void = {}, onClose: (() -> Void)? = nil) {
+                extra: HubDoor? = nil, more: [HubDoor] = [], onPairAgain: @escaping () -> Void = {}, onClose: (() -> Void)? = nil) {
+        self.more = more
         self.destination = destination
         self.model = model
         self.chrome = chrome

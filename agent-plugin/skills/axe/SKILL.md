@@ -1,6 +1,6 @@
 ---
 name: axe
-description: Official skill for the AXe CLI, which gives agents eyes and hands on iOS apps. Sees and operates app UI, including web pages in Safari and web views, takes screenshots and changes device settings on iOS Simulators and physical iPhones and iPads. Use when checking, testing or validating an iOS app after building or changing it, or whenever an iOS app's screen needs to be seen or driven. Also use when the user wants to see or touch a simulator from their own iPhone or iPad, pair it, or reach an Xcode-paired device over the AXe developer VPN (axe remote).
+description: Official skill for the AXe CLI, which gives agents eyes and hands on iOS apps. Sees and operates app UI, including web pages in Safari and web views, takes screenshots and changes device settings on iOS Simulators and physical iPhones and iPads. Use when checking, testing or validating an iOS app after building or changing it, or whenever an iOS app's screen needs to be seen or driven. Also use when the user wants to see or touch a simulator from their own iPhone or iPad, pair it, or reach an Xcode-paired device over the AXe developer VPN (axe remote). Also use when a device build has to be signed on a cloud Mac that has none of the user's certificates, or the user hands over an axe-signing.zip (axe signing).
 ---
 
 # AXe
@@ -165,3 +165,4 @@ Agent mode covers app reads and input on every simulator, including the iPhone D
 | record or stream video | [recording-reference.md](references/recording-reference.md) |
 | type text no keyboard layout can (Korean, emoji), or stage text on the clipboard | [clipboard-reference.md](references/clipboard-reference.md) |
 | share a simulator or build through AXe Mirror, pair a viewer, manage the Mac's background hosts, or connect a remote physical device through the developer VPN (`axe remote`) | [mirror-reference.md](references/mirror-reference.md) |
+| sign a device build on a Mac that has none of the user's certificates, or use an `axe-signing.zip` the user gave you or a key their AXe Mirror app sent (`axe signing`) | [signing-reference.md](references/signing-reference.md) |

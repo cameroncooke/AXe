@@ -16,6 +16,7 @@ Each module may use the ones above it, never one below.
 | `SimulatorsFeature` | The Mac's simulators: the list, a new one, the Info sheet |
 | `BuildsFeature` | The Mac's builds and installing one |
 | `HubFeature` | The menu a Mac opens on |
+| `SigningFeature` | The signing key this device keeps for its Macs: the screen for all of them, a Mac's own section, and the sheet that signs in to Apple to make or revoke a key (`AppleKeySheet`, over `AppleKeys` in `MirrorCore`), which AXe for Mac shows too |
 | `StreamFeature` | The simulator on screen with its controls |
 
 ## The rule

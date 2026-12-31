@@ -293,7 +293,7 @@ The app has its own copy of `axe` inside, the one it was released with, and the 
 
 Pick an app in the sidebar for its builds, in a table. Builds published in groups are under their group, a row that opens: the group with the newest build starts open, and a group lists its eight newest builds with the older ones behind one row. An app whose builds are all in one group, or in none, is listed without group rows, and the group is described in the inspector. The inspector shows the build picked: what is new, its sizes, what it needs and its ID. A Mac cannot install an iOS build, so in place of Install there is Send to iPhone, which offers the build in AXe Mirror on every iPhone and iPad connected to that Mac at that moment, as a build published just now is offered (the host prints `buildPassedOn`, with `to`), and says which devices were offered it. It needs AXe Mirror 1.3 or later. When that Mac serves its builds as web pages at an HTTPS address (`--web-url`), Install Code shows the build's page as a code to scan with a phone's camera.
 
-Settings > Advanced can point the app at another `axe`, and can put the one inside on your `PATH`. It needs an Apple silicon Mac with macOS 14.5 or later. The source is in [AXeRemote/](AXeRemote/README.md).
+Settings > Signing keeps the key a cloud agent signs your builds with and makes the payload you hand it ([Signing on a Mac with none of your certificates](#signing-on-a-mac-with-none-of-your-certificates)). Settings > Advanced can point the app at another `axe`, and can put the one inside on your `PATH`. It needs an Apple silicon Mac with macOS 14.5 or later. The source is in [AXeRemote/](AXeRemote/README.md).
 
 ## Displays, hinge and rotation
 
@@ -447,7 +447,7 @@ The Mac's side is the Wireless Bridge. It comes with `axe` (in an `AXeVPN` folde
 
 #### A Mac with nobody at it
 
-This is all of it, from nothing, on a Mac you reach over SSH or that an agent drives:
+This is all of it, from nothing, on a Mac you reach over SSH or that an agent drives. (For the agent to build your app for the device as well, see [Signing on a Mac with none of your certificates](#signing-on-a-mac-with-none-of-your-certificates).)
 
 ```bash
 axe remote service start server   # the host, in the background
@@ -511,6 +511,60 @@ axe doctor --udid "$DEVICE_UDID"
 To finish, use `axe remote service stop bridge` on the Mac and **Disconnect VPN** in Mirror. To revoke the viewer's Mirror and managed VPN access, use `axe remote unpair "$VIEWER"`. Xcode pairing remains separate.
 
 The [AXe Mirror Dev handoff](AXeMirror/DEVELOPER-VPN.md#changeover-to-axe-mirror-dev) verified single-code pairing, CLI startup, live Xcode reads and AXe device checks on an iPhone Duo over mobile data. The [standalone VPN Agent](AXeVPNAgent/README.md) also demonstrated app installation, console output and LLDB. The Duo refused a [fresh Xcode connection over mobile data alone](experiments/remote-device/CELLULAR.md). See the [bridge notes](experiments/remote-device/README.md) for network limits.
+
+### Signing on a Mac with none of your certificates
+
+A cloud Mac starts from an image: no Apple account in Xcode, no certificates, no profiles. A device build made there cannot be signed until it has something of yours. `axe signing` gives it an App Store Connect API key, with which `xcodebuild` signs in to Apple and makes the development certificate and the profile itself. You give AXe the key once and it stays in your Keychain; each agent gets a payload made from it.
+
+On your Mac:
+
+```bash
+axe signing add --key ~/Downloads/AuthKey_2X9R4HXF34.p8 --issuer-id <issuer id>
+axe signing payload --to ~/Desktop    # writes axe-signing.zip and prints the message to send with it
+```
+
+In AXe for Mac none of that is typed. Settings › Signing has **Sign In to Apple…**: you sign in on Apple's own page, in a window of the app, and AXe has Apple make a key named after the Mac and keeps it in your Keychain. AXe never sees your password, and keeps nothing of the sign-in but the key, so you sign in again for each key you make or revoke. With more than one team it asks which the key is for. It takes the team's Account Holder or an Admin. **Create Agent Payload…** then saves the zip and copies the message, and **Copy as Secret** copies the payload as one line. **Revoke…** signs in again and switches the key off at Apple, which stops every payload made from it; **Remove From AXe Only** forgets the key here and leaves it working.
+
+Signing in uses the calls Apple's own App Store Connect site makes. Apple does not publish them and can change them, so **Add a key by hand** stays beside it, and `axe` on the command line has no sign-in: `axe signing add` is the by-hand way. For that, the key is made in App Store Connect under Users and Access, Integrations, Team Keys, and can be downloaded once. The issuer ID is shown above the list of keys there. A key with the Admin role is what this was proven with, on 28 December 2026; a lesser role has not been tried, and a key AXe makes is an Admin key. `axe signing status` shows which key is kept, with most of its ID hidden, and `axe signing remove` takes it out of the Keychain without revoking it.
+
+Attach `axe-signing.zip` to your agent's chat with that message. On the agent's Mac:
+
+```bash
+axe signing import axe-signing.zip    # the key goes to ~/.axe/signing, the zip is deleted
+xcodebuild -project App.xcodeproj -scheme App -destination "id=$DEVICE_UDID" \
+  $(axe signing xcodebuild-flags) build
+```
+
+`xcodebuild-flags` prints `-allowProvisioningUpdates -allowProvisioningDeviceRegistration`, the three `-authenticationKey` options and `CODE_SIGN_STYLE=Automatic`; `--json` gives them as a list. The zip also holds `INSTRUCTIONS.md` and a `setup.sh`, so an agent on a Mac without `axe` can follow it to the same result. `import` takes only the key out of the zip and runs nothing in it, and the key is kept as a file only that user can read, since a cloud Mac often has no unlocked keychain. `status`, `add`, `payload` and `remove` take `--json`, which is what AXe for Mac reads.
+
+An agent product that saves a machine's set-up can hand the key to every new agent without a zip: `axe signing payload --secret` prints the payload as one line to store as the secret `AXE_SIGNING_PAYLOAD`, and `axe signing import` with no file takes it in. [A cloud Mac that starts ready](#a-cloud-mac-that-starts-ready) has the whole set-up.
+
+With no Mac of your own, AXe Mirror hands the key over instead. In the app, open **Signing** on the home screen and tap **Sign In to Apple…**: you sign in on Apple's page and the app has Apple make a key for it, as AXe for Mac does. It is a key of its own, not the Mac's: Apple hands a key over once, to whoever made it. **Add a Key by Hand…** takes one you made yourself: the `.p8` from Files, with its key ID (read from the file's name) and the issuer ID. Either way the app keeps it in the device's Keychain. Each Mac you pair is sent the key the next time the app connects to it, over the same paired, encrypted connection as everything else, and `axe remote` on that Mac puts it where `axe signing import` would. From then on `$(axe signing xcodebuild-flags)` works there with nothing imported by hand, and `axe signing status` shows the key. A Mac's own **Signing** section turns it off for that Mac, which takes the key back from it; **Revoke Key…** signs in to Apple and switches the key off, and takes it back from every Mac as the app next connects to each; **Remove From This iPhone Only** takes it back and leaves it working at Apple. The app only ever takes back the key it sent. A Mac takes a key from a device it is paired with and no other: a host started with `--allow-unpaired` or `--demo` takes none. A Mac on an AXe from before this shows Older AXe in the app, and is sent nothing until its AXe is updated.
+
+Anyone with the payload, as a zip or as a secret, can sign as your team. The same goes for a Mac the app has sent the key to. Send it to nobody but your agent, and revoke the key when the agent is finished, with **Revoke** in either app or in App Store Connect: removing it from AXe alone does not stop a payload already made from working. See the [signing reference](agent-plugin/skills/axe/references/signing-reference.md).
+
+### A cloud Mac that starts ready
+
+Some agent products save a machine's set-up, so that every new agent starts from it with AXe installed, its services running and the key to sign with. That takes a Mac in the cloud, which in December 2026 means Grok Build's macOS Cloud Agents (a beta). The cloud machines of Claude Code, Codex and GitHub Copilot's agent are Linux, where Xcode does not run: with those, the agent works on your own Mac, where AXe for Mac and your certificates already are.
+
+For Grok Build, commit this as `.cursor/environment.json`, or enter the same in the environment's settings:
+
+```json
+{
+  "platform": "macos",
+  "macos": { "xcode": "27.2" },
+  "install": "brew install cameroncooke/axe/axe && axe init --client agents",
+  "start": "axe remote service start server; axe remote service start bridge; if [ -n \"$AXE_SIGNING_PAYLOAD\" ]; then axe signing import; fi"
+}
+```
+
+- **`install`** runs when the environment is built, and what it leaves on disk is what every new agent starts with.
+- **`start`** runs each time an agent starts. A saved environment keeps files, not running programs, so the two services are started here and not in `install`. Until a device is paired the bridge does not start and says to pair one; the rest carries on.
+- **The key** comes from a secret, never from the repository. On your Mac, `axe signing payload --secret | pbcopy` (or **Copy as Secret** in AXe for Mac) puts the payload on the clipboard as one line. Store it in the environment's secrets under the name `AXE_SIGNING_PAYLOAD`, as the kind that is hidden in output if there is a choice. `axe signing import` with no file reads it, and from then on `$(axe signing xcodebuild-flags)` signs every build. A secret added while an agent is running reaches the next agent, not that one. If an agent starts without it, store it as a personal secret: one report has environment-scoped secrets not reaching macOS agents.
+- **Pairing** is still once for each new agent, because each is a new Mac: `axe remote pair`, then the steps in [A Mac with nobody at it](#a-mac-with-nobody-at-it). The same agent, picked up again later, stays paired for as long as its machine is kept.
+- **After a sleep** the machine's files are there and its programs are not, and `start` is not run again. `axe remote status` says `stopped`; the two `start` commands bring it back, which an agent with the AXe skill does by itself.
+
+Each part of this was run on a Grok cloud Mac in December 2026: installing, the services, pairing from a phone on mobile data, and a signed build installed on it. The environment file as a whole has not been run yet.
 
 ## Simulator shutdown and clipboard
 

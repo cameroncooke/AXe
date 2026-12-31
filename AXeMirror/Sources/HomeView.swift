@@ -3,6 +3,7 @@ import MirrorProtocol
 import MirrorSession
 import MirrorUI
 import PairingFeature
+import SigningFeature
 import StreamFeature
 import SwiftUI
 
@@ -14,6 +15,7 @@ struct HomeView: View {
     @State private var pairing = false
     @State private var showingAbout = false
     @State private var forgetting: PairedHost?
+    @State private var showsSigning = false
 
     var body: some View {
         NavigationStack {
@@ -36,6 +38,7 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("AXe Mirror")
+            .navigationDestination(isPresented: $showsSigning) { SigningSettings(model: model) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("About", systemImage: "info.circle") { showingAbout = true }
@@ -59,7 +62,9 @@ struct HomeView: View {
         }
         .fullScreenCover(item: $stream) { destination in
             // Named, not trailing: a trailing closure is taken as the screen's last one, `onClose`.
-            StreamScreen(destination: destination, model: model, extra: door(for: destination), onPairAgain: { pairing = true })
+            StreamScreen(destination: destination, model: model, extra: door(for: destination),
+                         more: destination.isDemo ? [] : [SigningDoor.make(model: model, hostID: destination.target.hostID)],
+                         onPairAgain: { pairing = true })
         }
         .sheet(isPresented: $pairing) { PairView(model: model) }
         .sheet(isPresented: $showingAbout) { AboutView(model: model) }
@@ -272,7 +277,37 @@ struct HomeView: View {
             .padding(.top, 4)
             Text("Turn on AXe Server in AXe on your Mac, or run **axe remote**, then tap Connect.")
                 .font(.footnote).foregroundStyle(.secondary).padding(.leading, 6).padding(.top, 2)
+            Text("For all of them").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 6).padding(.top, 14)
+            signingCard
         }
+    }
+
+    /// What is true of every Mac and so belongs to none of them: the signing key they sign with.
+    private var signingCard: some View {
+        Button { showsSigning = true } label: {
+            HStack(spacing: 14) {
+                Image(systemName: SigningSymbol.name)
+                    .font(.title2)
+                    .foregroundStyle(.white)
+                    .frame(width: 50, height: 50)
+                    .background(Color.indigo.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Signing").font(.headline).foregroundStyle(Color.primary)
+                    Text(model.signingKey.map { "Key \(MirrorSigningKey.short($0.keyID))" } ?? "Off")
+                        .font(.footnote).foregroundStyle(Color.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(.tertiary)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 16)
+            .padding(.vertical, 12)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.signing")
     }
 
     /// One paired Mac. The card connects, and everything the Mac is for is on the screen that

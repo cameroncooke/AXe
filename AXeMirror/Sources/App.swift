@@ -1,5 +1,7 @@
 import AVFoundation
+import CryptoKit
 import MirrorCore
+import MirrorProtocol
 import MirrorSession
 import MirrorUI
 import SwiftUI
@@ -39,6 +41,15 @@ struct AXeMirrorApp: App {
 /// What iOS supplies to the shared modules.
 @MainActor
 enum IOSPlatform {
+    /// `-MirrorSampleSigningKey YES` gives the app a made-up signing key, kept only while it
+    /// runs: for pictures of the Signing screens. Not used in normal runs.
+    private static func sampleSigningKeys() -> (any SigningKeyBox)? {
+        guard UserDefaults.standard.bool(forKey: "MirrorSampleSigningKey"),
+              let key = try? MirrorSigningKey(keyID: "SAMPLEX4Q9", issuerID: "57246542-96fe-1a63-e053-0824d011072a",
+                                              privateKey: P256.Signing.PrivateKey().pemRepresentation) else { return nil }
+        return MemorySigningKeyBox(KeptSigningKey(key: key))
+    }
+
     static func install() {
         var platform = MirrorPlatform()
         platform.deviceName = { UIDevice.current.name }
@@ -54,6 +65,8 @@ enum IOSPlatform {
         }
         platform.makeSurface = { StreamSurfaceView() }
         platform.hasCamera = { AVCaptureDevice.default(for: .video) != nil }
+        platform.deviceWord = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        platform.signingKeys = sampleSigningKeys() ?? KeychainSigningKeyBox()
 #if AXE_MIRROR_VPN
         platform.vpn = AppVPN.shared
 #endif

@@ -107,6 +107,8 @@ SHOTS = {
     'settings-general': ('settings:general', READY, {}, SETUP, [DUO, IPAD], ON),
     'settings-devices': ('settings:devices', READY, {}, SETUP, [DUO, IPAD], ON),
     'settings-updates': ('settings:updates', READY, {}, SETUP, [DUO, IPAD], ON),
+    'settings-signing': ('settings:signing', READY, {}, SETUP, [DUO, IPAD], ON),
+    'settings-signing-key': ('settings:signing', READY, {}, SETUP, [DUO, IPAD], ON),
     'settings-advanced': ('settings:advanced', READY, {}, SETUP, [DUO, IPAD], ON),
     'about': ('about', READY, {}, SETUP, [DUO, IPAD], ON),
     'pair': ('pair', READY, {}, SETUP, [DUO], ON),
@@ -130,6 +132,10 @@ SHOTS = {
 }
 
 
+# The signing key the stand-in axe says it keeps, for the pictures that show one.
+SIGNING = {'settings-signing-key': {'kept': {'keyID': '2X9R4HXF34', 'issuerID': '57246542-96fe-1a63-e053-0824d011072a',
+                                             'added': '2029-12-28T10:00:00Z', 'shown': '2X9R••••34', 'place': 'your Keychain'}}}
+
 # The moment of its loop each welcome picture is held at, in seconds: the one that says the most.
 MOMENTS = {'welcome-2-server': 1.7, 'welcome-3-bridge': 6.8, 'welcome-6-done': 3, 'welcome-7-other-macs': 3.6}
 
@@ -141,7 +147,8 @@ def shoot(app, out, name, settle):
     (folder / 'home/viewer').mkdir(parents=True)
     (folder / 'home/viewer/hosts.json').write_text(json.dumps(macs[0] if macs else []))
     suite = 'axe-remote-shot-' + uuid.uuid4().hex[:8]
-    for file, value in (('state.json', state), ('script.json', script), ('setup.json', setup), ('devices.json', {'viewers': devices})):
+    for file, value in (('state.json', state), ('script.json', script), ('setup.json', setup), ('devices.json', {'viewers': devices}),
+                        ('signing.json', SIGNING.get(name, {}))):
         (folder / file).write_text(json.dumps(value))
     for key, value in preferences.items():
         subprocess.run(['defaults', 'write', suite, key, '-bool', 'YES' if value else 'NO'], check=True)

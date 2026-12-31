@@ -116,6 +116,8 @@ public final class MirrorClient: @unchecked Sendable {
     public var onHello: ((MirrorHello, _ vpnHostID: String?) -> Void)?
     /// The Mac said whether its Wireless Bridge is running.
     public var onBridgeState: ((MirrorBridgeState) -> Void)?
+    /// The Mac said which signing key it has.
+    public var onSigningState: ((MirrorSigningState) -> Void)?
     /// Who the Mac told of a build this device passed on.
     public var onOfferResult: ((MirrorBuildOfferResult) -> Void)?
     public var onInstallIdentity: ((MirrorInstallIdentity) -> Void)?
@@ -296,6 +298,22 @@ public final class MirrorClient: @unchecked Sendable {
     /// Asks the Mac whether its Wireless Bridge is running. A Mac without one does not answer.
     public func requestBridgeState() {
         queue.async { [self] in send(MirrorMessage.bridgeAsk, Data()) }
+    }
+
+    /// Asks the Mac which signing key it has. A Mac without Signing does not answer.
+    public func requestSigningState() {
+        queue.async { [self] in send(MirrorMessage.signingAsk, Data()) }
+    }
+
+    /// Sends the Mac the owner's signing key, or takes back one sent before. The Mac answers
+    /// with what it then has.
+    public func send(_ signing: SigningSend) {
+        queue.async { [self] in
+            switch signing {
+            case .key(let key): if let data = try? JSONEncoder().encode(key) { send(MirrorMessage.signingKey, data) }
+            case .removal(let removal): if let data = try? JSONEncoder().encode(removal) { send(MirrorMessage.signingRemove, data) }
+            }
+        }
     }
 
     public func requestBuilds() {
@@ -618,6 +636,9 @@ public final class MirrorClient: @unchecked Sendable {
                     case MirrorMessage.bridgeState:
                         guard let state = try? JSONDecoder().decode(MirrorBridgeState.self, from: payload) else { return }
                         DispatchQueue.main.async { [weak self] in self?.onBridgeState?(state) }
+                    case MirrorMessage.signingState:
+                        guard let state = try? JSONDecoder().decode(MirrorSigningState.self, from: payload) else { return }
+                        DispatchQueue.main.async { [weak self] in self?.onSigningState?(state) }
                     case MirrorMessage.simulators: simulators(payload)
                     case MirrorMessage.progress:
                         guard let progress = try? JSONDecoder().decode(MirrorSimulatorProgress.self, from: payload) else { return }

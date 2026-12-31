@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Signing for cloud agents
+
+A coding agent on a cloud Mac can now build your app for the phone in your hand, not only install a build you made at home. A cloud Mac has none of your certificates, so until now its device builds could not be signed. Sign in to Apple once and AXe gets the App Store Connect key that signing needs, then makes a payload to hand to your agent; Xcode on the agent's Mac creates what it needs to sign by itself.
+
+- **Sign in, and the key is made for you.** In AXe for Mac and AXe Mirror you sign in on Apple's own page and the app has Apple make the key. No trip to App Store Connect, nothing to download or type in. A key you made yourself can still be added by hand.
+- **Revoke from the same place.** Revoke switches the key off at Apple, so it stops working everywhere it was sent.
+- **Set up once.** The key stays in your Keychain. Make a payload from it for each agent that needs one.
+- **In the app and the command line.** AXe for Mac has it in Settings, under Signing; `axe signing` does the same from a terminal.
+- **From your phone, with no Mac of your own.** AXe Mirror keeps the key and gives it to each Mac you pair, so a cloud Mac can sign builds for the iPhone in your hand with nothing to upload or paste.
+- **Works on a Mac without AXe too.** The payload carries its own instructions for the agent.
+- **Or once for every agent.** Where your agent product saves a machine's set-up, store the payload there as a secret and each new agent can sign from its first minute.
+
+See [Signing on a Mac with none of your certificates](README.md#signing-on-a-mac-with-none-of-your-certificates) and [A cloud Mac that starts ready](README.md#a-cloud-mac-that-starts-ready).
+
 ### Added
 
 - `axe wait` waits until an accessibility element appears or disappears, and sends no input: `axe wait --id LoadingSpinner --state absent --timeout 10 --udid <UDID>`. It takes the selectors of `tap` (`--id`, `--label` or `--value`, with `--element-type`), works on simulators and physical devices, fails with `timeout` when the time runs out, and with `--agent` returns the settled screen as a capture ([#119](https://github.com/cameroncooke/AXe/pull/119) by [@AndrewDongminYoo](https://github.com/AndrewDongminYoo)). See [Reading the UI](README.md#reading-the-ui).

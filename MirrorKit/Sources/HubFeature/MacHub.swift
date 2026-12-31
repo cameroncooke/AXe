@@ -23,6 +23,11 @@ public struct MacHub: View {
     @Binding public var path: [HubPlace]
     /// What the platform adds beside Simulators and Apps.
     public var extra: HubDoor?
+    /// Further sections, under it: Signing. Each is a row and a screen like the others, and
+    /// unlike the platform's own it is only here, on the Mac's menu, while the Mac is reached.
+    public var more: [HubDoor] = []
+    /// On a wide screen: which of those is the one shown beside the menu, if one is.
+    @State private var moreChosen: Int?
     /// Leaves this Mac.
     public let close: () -> Void
     /// On a wide screen: the platform's section is the one shown beside the menu. Kept by the
@@ -54,15 +59,9 @@ public struct MacHub: View {
                 case .group(let place): BuildsPlace(session: session, macName: macName, app: place.app, build: nil, only: place)
                 case .setup: LocalInstallSetup(session: session, macName: macName)
                 case .door:
-                    if let extra {
-                        // No wider than reads well: a device turned on its side with this open
-                        // has far more width than its few lines want.
-                        extra.content()
-                            .screenColumn(maxWidth: 560)
-                            .background(Color.black)
-                            .navigationTitle(extra.title)
-                            .inlineTitle()
-                    }
+                    if let extra { screen(of: extra) }
+                case .more(let index):
+                    if more.indices.contains(index) { screen(of: more[index]) }
                 }
             }
         }
@@ -90,6 +89,16 @@ public struct MacHub: View {
         }
     }
 
+    /// A section on a screen of its own. No wider than reads well: a device turned on its side
+    /// with this open has far more width than its few lines want.
+    private func screen(of door: HubDoor) -> some View {
+        door.content()
+            .screenColumn(maxWidth: 560)
+            .background(Color.black)
+            .navigationTitle(door.title)
+            .inlineTitle()
+    }
+
     /// Simulators and Apps, and what the chosen one holds.
     private var menu: some View {
             SideBySide {
@@ -101,12 +110,16 @@ public struct MacHub: View {
                         door(apps: false, chooses: true)
                         door(apps: true, chooses: true)
                         if let extra { door(extra, chooses: true) }
+                        ForEach(more.indices, id: \.self) { door(more[$0], chooses: true, more: $0) }
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 24)
                 }
             } main: {
-                if extraChosen, let extra {
+                if let moreChosen, more.indices.contains(moreChosen) {
+                    more[moreChosen].content()
+                        .screenColumn(maxWidth: 560)
+                } else if extraChosen, let extra {
                     extra.content()
                         .screenColumn(maxWidth: 560)
                 } else if appsOpen {
@@ -131,6 +144,7 @@ public struct MacHub: View {
                         door(apps: true, chooses: false)
                         if appsOpen { HubApps(session: session, macName: macName, path: $path) }
                         if let extra { door(extra, chooses: false) }
+                        ForEach(more.indices, id: \.self) { door(more[$0], chooses: false, more: $0) }
                     }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 24)
@@ -180,11 +194,12 @@ public struct MacHub: View {
         let title = simulators ? "Simulators" : "Apps"
         let detail = simulators ? simulatorsLine : buildsLine
         let badge = simulators ? runningBadge : buildsBadge
-        let chosen = chooses && !extraChosen && apps == appsOpen
+        let chosen = chooses && !extraChosen && moreChosen == nil && apps == appsOpen
         Button {
             if chooses {
                 appsOpen = apps
                 extraChosen = false
+                moreChosen = nil
             } else if simulators {
                 path.append(.simulators)
             } else {
@@ -226,12 +241,18 @@ public struct MacHub: View {
         .accessibilityIdentifier(simulators ? "hub.simulators" : "hub.builds")
     }
 
-    /// The platform's section, as a row like the other two: a door to a screen of its own, or,
-    /// with `chooses`, what is shown beside the menu.
-    private func door(_ extra: HubDoor, chooses: Bool) -> some View {
-        let chosen = chooses && extraChosen
+    /// The platform's section or one of the further ones (`more` is its place among them), as a
+    /// row like the other two: a door to a screen of its own, or, with `chooses`, what is shown
+    /// beside the menu.
+    private func door(_ extra: HubDoor, chooses: Bool, more index: Int? = nil) -> some View {
+        let chosen = chooses && (index == nil ? extraChosen && moreChosen == nil : moreChosen == index)
         return Button {
-            if chooses { extraChosen = true } else { path.append(.door) }
+            if chooses {
+                moreChosen = index
+                if index == nil { extraChosen = true }
+            } else {
+                path.append(index.map { .more($0) } ?? .door)
+            }
         } label: {
             HStack(spacing: chooses ? 12 : 16) {
                 tile(extra.icon, extra.tint, size: chooses ? 44 : 58)
@@ -250,7 +271,7 @@ public struct MacHub: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(chosen ? .isSelected : [])
-        .accessibilityIdentifier("hub.door")
+        .accessibilityIdentifier(index == nil ? "hub.door" : "hub.\(extra.title.lowercased())")
     }
 
     private func tile(_ icon: String, _ tint: Color, size: CGFloat) -> some View {
@@ -259,6 +280,8 @@ public struct MacHub: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(tint.gradient, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            // A picture beside the row's name: a symbol with a tick in it is otherwise read as "selected".
+            .accessibilityHidden(true)
     }
 
     private func chip(_ text: String, _ tint: Color) -> some View {
@@ -298,8 +321,9 @@ public struct MacHub: View {
         return session.builds.count == 1 ? "1 BUILD" : "\(session.builds.count) BUILDS"
     }
 
-    public init(session: StreamSession, macName: String, path: Binding<[HubPlace]>, extra: HubDoor? = nil,
+    public init(session: StreamSession, macName: String, path: Binding<[HubPlace]>, extra: HubDoor? = nil, more: [HubDoor] = [],
                 extraChosen: Binding<Bool> = .constant(false), close: @escaping () -> Void) {
+        self.more = more
         self.session = session
         self.macName = macName
         self._path = path

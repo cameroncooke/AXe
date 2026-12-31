@@ -16,6 +16,8 @@ public enum HubPlace: Hashable {
     case setup
     /// The section the platform adds (`HubDoor`).
     case door
+    /// One of the further sections, by its place among them.
+    case more(Int)
 }
 
 /// A section a platform adds to a Mac's screen, beside Simulators and Apps: the iPhone app's

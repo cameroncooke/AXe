@@ -341,8 +341,11 @@ struct MirrorHostOptions: ParsableArguments {
         }
         settings.viewers = allowUnpaired || demo ? nil : MirrorViewers(url: viewersFile.map { URL(fileURLWithPath: $0) } ?? MirrorViewers.defaultURL)
         // As pairing says it: the bridge reads this Mac's own records, so a host with others has none.
+        // A signing key is taken only from a device this Mac was paired with, and kept where
+        // `axe signing` on this Mac reads it.
+        settings.signing = settings.viewers == nil ? nil : .standard
         settings.hello = .host(developerVPN: keyFile == nil && viewersFile == nil && RemoteBridge.available,
-                               firstPairing: RemoteBridge.canPair)
+                               firstPairing: RemoteBridge.canPair, signing: settings.signing != nil)
         settings.vpnHostID = settings.hello?.has(.developerVPN) == true ? RemoteBridge.publicID() : nil
         if settings.vpnHostID != nil {
             settings.bridgeState = { viewer in
@@ -473,7 +476,7 @@ struct MirrorPairCommand: AsyncParsableCommand {
         let viewer = try await MirrorPairHost.run(hostSecret: secret, relays: relays, viewers: viewers,
                                                   hostName: name ?? Host.current().localizedName ?? "Mac",
                                                   lifetime: lifetime, vpnHostID: vpnHostID,
-                                                  hello: .host(developerVPN: vpnHostID != nil, firstPairing: RemoteBridge.canPair)) { shown in
+                                                  hello: .host(developerVPN: vpnHostID != nil, firstPairing: RemoteBridge.canPair, signing: true)) { shown in
             if json {
                 MirrorHost.emit(["event": "code", "code": MirrorPairingCode.display(shown.code), "link": shown.link,
                                  "expires": dates.string(from: shown.expires), "relay": shown.relay])

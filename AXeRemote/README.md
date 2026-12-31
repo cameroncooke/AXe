@@ -9,7 +9,7 @@ It needs an Apple silicon Mac with macOS 14 or later. A release has its own `axe
 | Where | What |
 |---|---|
 | `Core/` | The `RemoteCore` package: everything that decides. The status model, the client that runs `axe`, the rules for starting a service again, and what the menu says. No AppKit. |
-| `Sources/` | The app: status item and menu panel, the welcome, Settings, About, pairing and the bridge check-list. SwiftUI views in AppKit windows. |
+| `Sources/` | The app: status item and menu panel, the welcome, Settings, About, pairing and the bridge check-list. SwiftUI views in AppKit windows. Settings › Signing (`SigningSettings`) is a screen over `axe signing`: `axe` keeps the key and makes the payload. Its Sign In to Apple and Revoke are MirrorKit's `AppleKeySheet`, the same sheet AXe Mirror shows; a key it makes is handed to `axe signing add`. `-MirrorAppleSite http://127.0.0.1:<port>` as a launch argument points it at a stand-in for Apple's site. |
 | `Sources/Viewer/` | Another Mac's simulators and builds in one window, laid out as Xcode's Device Hub is (`HubWindow`): a sidebar of the Mac's simulators and the apps it has builds of (`HubSidebar`), the one picked in the middle (`SimulatorCanvas`, `BuildsBrowser`), and an inspector (`SimulatorInspector`, `BuildInspector`). `HubState` holds what a window has picked and pops the simulator out into a window of its own and back. The session, the picture, its notices and the rules for what is listed are `MirrorKit`'s, the same code as the iOS app; here is only what is the Mac's own: the window's layout, the view a picture is drawn on and the mouse, trackpad and keyboard that work it (`SurfaceView`), the folding iPhone Duo's host (`FoldView`), and Connect to Another Mac. |
 | `Resources/` | The icon and the status colours. |
 | `Tools/` | `screenshots.py` (every screen as a picture), `update-key.swift` (the update key), `make-icon.swift` (the icon set). |
@@ -36,6 +36,8 @@ The logic and the client are tested in `Core`, against a stand-in `axe` (`Core/T
 cd AXeRemote/Core && swift test
 ```
 
+`AXE_REMOTE_REAL_AXE=<path to axe> swift test --filter signingWithRealAxe` asks a real `axe` the signing questions the app asks, with a key made for the test in a folder of its own, so the stand-in and `axe` cannot drift apart.
+
 The built app is tested end to end with the real `axe` inside it, as checks in the one e2e pool (`scripts/e2e_pool.py`, "AXe for Mac"). They start, kill and stop real services, in a records folder and preferences of their own:
 
 ```bash
@@ -56,7 +58,7 @@ Environment variables, read once as the app starts:
 | `AXE_REMOTE_HOME` | Passed to `axe`: its records (keys, paired devices, services) go here and not in Application Support. |
 | `AXE_REMOTE_DEFAULTS` | Keep preferences in this suite. |
 | `AXE_REMOTE_STATE_FILE` | Keep a JSON file of what the menu shows: summary, icon, each service's row, activity, open windows. Also keeps notifications off. |
-| `AXE_REMOTE_SHOW` | Open this at once: `menu`, `welcome`, `welcome:3`, `settings:devices`, `settings:macs`, `about`, `pair`, `bridge`, `connect`. |
+| `AXE_REMOTE_SHOW` | Open this at once: `menu`, `welcome`, `welcome:3`, `settings:devices`, `settings:macs`, `settings:signing`, `about`, `pair`, `bridge`, `connect`. |
 | `AXE_REMOTE_COMMANDS` | A file the app reads lines from and does what they say, in the windows that show another Mac: `pair <code>`, `open <udid>`, `pick`, `pop out`, `click`, `drag`, `scroll`, `key`, `fold`, `zoom`, `send`, `snapshot` and the rest listed in `Sources/Viewer/TestCommands.swift`. The state file then also has `viewer`. |
 | `AXE_REMOTE_NEARBY_NAME` | Read by `axe`: announce the Mac under this name, so that two hosts on one Mac can be told apart. |
 | `AXE_REMOTE_SNAPSHOT`, `AXE_REMOTE_SETTLE` | Draw what `AXE_REMOTE_SHOW` opened to this PNG after this many seconds, then quit. |

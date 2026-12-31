@@ -1,0 +1,445 @@
+import MirrorCore
+import MirrorProtocol
+import MirrorUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+// Signing: this device keeps its owner's App Store Connect key and hands it to the Macs it is
+// paired with, so a Mac with no Apple account of its own, a cloud agent's, can sign builds for
+// this device (`MirrorSigning.swift`).
+//
+// There are two screens, and what is on each follows from where it is reached. A Mac's screen
+// has a Signing section that is about that Mac and nothing else: whether it signs. What is true
+// of every Mac (the key, which Macs use it, what a newly paired one gets) is on a screen reached
+// from the app's first screen, outside any one Mac.
+
+/// Signing as a Mac's screen shows it, beside Simulators and Apps (`HubDoor`).
+@MainActor
+public enum SigningDoor {
+    public static func make(model: MirrorModel, hostID: String) -> HubDoor {
+        HubDoor(title: "Signing", icon: SigningSymbol.name, tint: .indigo) {
+            AnyView(SigningStatus(standing: model.signingStanding(for: hostID)))
+        } content: {
+            AnyView(MacSigning(model: model, hostID: hostID))
+        }
+    }
+}
+
+public enum SigningSymbol {
+    public static let name = "checkmark.seal.fill"
+}
+
+/// How signing stands with a Mac, in a few words for its row.
+private struct SigningStatus: View {
+    let standing: SigningStanding
+
+    var body: some View {
+        switch standing {
+        case .ready: Text(standing.words).foregroundStyle(.green)
+        case .unavailable, .failed: Text(standing.words).foregroundStyle(.orange)
+        default: Text(standing.words)
+        }
+    }
+}
+
+/// A Mac's Signing section: whether this Mac signs. The key itself is not this Mac's, so its row
+/// here opens the screen that is about all of them.
+private struct MacSigning: View {
+    let model: MirrorModel
+    let hostID: String
+    @State private var adding = false
+    @State private var signingIn = false
+    @State private var showsKey = false
+
+    var body: some View {
+        if let host = model.hosts.first(where: { $0.id == hostID }) {
+            content(host)
+                .sheet(isPresented: $adding) { AddSigningKey(model: model) }
+                .makesSigningKey(for: model, isPresented: $signingIn)
+                .sheet(isPresented: $showsKey) {
+                    NavigationStack {
+                        SigningSettings(model: model)
+                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showsKey = false } } }
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ host: PairedHost) -> some View {
+        let standing = model.signingStanding(for: hostID)
+        switch standing {
+        case .unavailable(let why, let needsUpdate):
+            SigningPage { _ in
+                SigningHero(scene: .trouble, title: "\(host.name) cannot sign yet", text: needsUpdate ? "\(why) Update AXe there." : why)
+            }
+            .accessibilityIdentifier("signing.unavailable")
+        case .noKey, .macHasOwn:
+            SigningIntro(text: "Sign in to Apple so \(host.name) can sign apps for this \(MirrorPlatform.current.deviceWord).",
+                         note: { if case .macHasOwn(let keyID) = standing { "\(host.name) already has key \(MirrorSigningKey.short(keyID)), added there." } else { nil } }(),
+                         signIn: { signingIn = true }) {
+                adding = true
+            }
+        case .off, .settingUp, .ready, .failed:
+            Form {
+                Section {
+                    heading(host, standing)
+                        .frame(maxWidth: .infinity)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+                Section {
+                    Toggle("Sign builds for this \(MirrorPlatform.current.deviceWord)", isOn: Binding(
+                        get: { model.signs(host) }, set: { model.setSigns($0, for: hostID) }))
+                        .accessibilityIdentifier("signing.mac.on")
+                } footer: {
+                    if case .failed(let why) = standing {
+                        Text("\(host.name) did not keep the key. \(why)").foregroundStyle(.orange)
+                    }
+                }
+                if let key = model.signingKey {
+                    Section {
+                        Button { showsKey = true } label: {
+                            LabeledContent("Key") {
+                                HStack(spacing: 6) {
+                                    Text(MirrorSigningKey.short(key.keyID))
+                                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                        .accessibilityIdentifier("signing.mac.key")
+                    }
+                }
+            }
+        }
+    }
+}
+
+extension MacSigning {
+    /// How signing stands with this Mac, said large above its switch.
+    private func heading(_ host: PairedHost, _ standing: SigningStanding) -> SigningHero {
+        let device = MirrorPlatform.current.deviceWord
+        switch standing {
+        case .ready:
+            return SigningHero(width: 200, title: "Ready", text: "\(host.name) can sign apps for this \(device).")
+        case .settingUp:
+            return SigningHero(width: 200, title: "Setting up…", text: "Sending your key to \(host.name).")
+        case .failed:
+            return SigningHero(scene: .trouble, width: 200, title: "Needs attention", text: "\(host.name) cannot sign apps for this \(device) yet.")
+        default:
+            return SigningHero(scene: .signingOff, width: 200, title: "Off", text: "\(host.name) does not sign apps for this \(device).")
+        }
+    }
+}
+
+/// A drawing and a few words: what heads each of Signing's screens.
+private struct SigningHero: View {
+    var scene: Artwork.Scene = .signing
+    var width: CGFloat = 240
+    let title: String
+    let text: String
+    var note: String?
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Artwork(scene: scene, width: width)
+            VStack(spacing: 8) {
+                Text(title).font(.title2.weight(.bold))
+                Text(text).font(.body).foregroundStyle(.secondary)
+                if let note {
+                    Text(note).font(.subheadline).foregroundStyle(.secondary).padding(.top, 4)
+                }
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A screen that is a column in the middle, as the app's other first screens are: centred where
+/// there is room for it, and scrolling where the screen is too short. `short` is true on a
+/// screen with little height, an iPhone on its side.
+private struct SigningPage<Content: View>: View {
+    @ViewBuilder let content: (_ short: Bool) -> Content
+
+    var body: some View {
+        GeometryReader { proxy in
+            let balance = ScreenBalance(proxy)
+            ScrollView {
+                VStack(spacing: balance.short ? 16 : 24) { content(balance.short) }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, balance.short ? 12 : 24)
+                    .frame(maxWidth: 440)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                    // In the middle of the screen, where the screen has bars down one side only.
+                    .padding(.leading, balance.leading)
+                    .padding(.trailing, balance.trailing)
+            }
+        }
+        .background(Color.groupedBackground)
+    }
+}
+
+/// With no key yet: what Signing is for, and the two ways to a key. Signing in has Apple make
+/// one; adding one by hand is for whoever cannot sign in here, or would rather not.
+///
+/// A drawing, a few words, and buttons the width of the column.
+private struct SigningIntro: View {
+    let text: String
+    var note: String?
+    let signIn: () -> Void
+    let add: () -> Void
+
+    var body: some View {
+        SigningPage { short in
+            SigningHero(width: short ? 170 : 240, title: "Builds for this \(MirrorPlatform.current.deviceWord)", text: text, note: note)
+            VStack(spacing: 12) {
+                Button(action: signIn) {
+                    Text("Sign In to Apple…").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("signing.signIn")
+                Button(action: add) {
+                    Text("Add a Key by Hand…").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("signing.add")
+            }
+            .padding(.top, 4)
+            Text("You sign in on Apple’s own page, and Apple makes the key.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+extension View {
+    /// The sheet that signs in to Apple and keeps the key it makes.
+    @MainActor
+    fileprivate func makesSigningKey(for model: MirrorModel, isPresented: Binding<Bool>) -> some View {
+        sheet(isPresented: isPresented) {
+            AppleKeySheet(job: .make(name: "AXe Mirror on \(MirrorPlatform.current.deviceWord)")) { outcome in
+                if case .made(let key, let team) = outcome { try? model.addSigningKey(key, madeFor: team) }
+                isPresented.wrappedValue = false
+            }
+        }
+    }
+}
+
+/// Signing for all of this device's Macs: the key, which Macs sign with it, and what a Mac
+/// paired from now on gets. Reached from the app's first screen.
+public struct SigningSettings: View {
+    public let model: MirrorModel
+    @State private var adding = false
+    @State private var signingIn = false
+    @State private var removing = false
+    @State private var revoking: AppleKeyJob?
+
+    /// Where App Store Connect lists a team's API keys and makes new ones.
+    static let keysPage = URL(string: "https://appstoreconnect.apple.com/access/integrations/api")!
+
+    public init(model: MirrorModel) { self.model = model }
+
+    public var body: some View {
+        Group {
+            if let key = model.signingKey {
+                Form {
+                    Section {
+                        HStack(spacing: 14) {
+                            Image(systemName: SigningSymbol.name)
+                                .font(.title2)
+                                .foregroundStyle(.white)
+                                .frame(width: 50, height: 50)
+                                .background(Color.indigo.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Key \(MirrorSigningKey.short(key.keyID))").font(.headline)
+                                Text(Self.added(key)).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("signing.key")
+                    }
+                    if !model.hosts.isEmpty {
+                        Section("Signs builds on") {
+                            ForEach(model.hosts) { host in
+                                if model.signingStanding(for: host.id).isUnavailable {
+                                    LabeledContent(host.name, value: "Older AXe")
+                                } else {
+                                    Toggle(host.name, isOn: Binding(get: { model.signs(host) }, set: { model.setSigns($0, for: host.id) }))
+                                }
+                            }
+                        }
+                    }
+                    Section("When I pair a new Mac") {
+                        Toggle("Send it the key", isOn: Binding(get: { model.sendsKeyToNewMacs }, set: { model.sendsKeyToNewMacs = $0 }))
+                            .accessibilityIdentifier("signing.newMacs")
+                    }
+                    Section {
+                        // Revoking needs a sign-in, and whoever cannot sign in can still stop keeping the key.
+                        Button("Revoke Key…", role: .destructive) { removing = true }
+                            .accessibilityIdentifier("signing.revoke")
+                            .confirmationDialog("Revoke this key?", isPresented: $removing, titleVisibility: .visible) {
+                                Button("Revoke", role: .destructive) {
+                                    if let key = model.signingKey { revoking = .revoke(keyID: key.keyID, issuerID: key.issuerID) }
+                                }
+                                Button("Remove From This \(MirrorPlatform.current.deviceWord) Only") { model.removeSigningKey() }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Revoking stops it working everywhere it was sent. You sign in to Apple to do it.")
+                            }
+                    }
+                }
+                .screenColumn()
+            } else {
+                SigningIntro(text: "Sign in to Apple so your Macs can sign apps for this \(MirrorPlatform.current.deviceWord).",
+                             signIn: { signingIn = true }) {
+                    adding = true
+                }
+            }
+        }
+        .navigationTitle("Signing")
+        .inlineTitle()
+        .sheet(isPresented: $adding) { AddSigningKey(model: model) }
+        .makesSigningKey(for: model, isPresented: $signingIn)
+        .sheet(item: $revoking) { job in
+            AppleKeySheet(job: job) { outcome in
+                if case .revoked = outcome { model.removeSigningKey() }
+                revoking = nil
+            }
+        }
+    }
+
+    /// "Made by AXe today · Team" for a key made by signing in here, "Added today" for one added by hand.
+    static func added(_ key: MirrorModel.SigningKeySummary) -> String {
+        let when = Calendar.current.isDateInToday(key.added) ? "today" : key.added.formatted(date: .abbreviated, time: .omitted)
+        guard let team = key.madeFor else { return "Added \(when)" }
+        return "Made by AXe \(when) · \(team)"
+    }
+}
+
+extension SigningStanding {
+    var isUnavailable: Bool {
+        if case .unavailable = self { true } else { false }
+    }
+}
+
+/// Adds the key: the `.p8` file App Store Connect lets its owner download once, the key's ID,
+/// which the file's name carries, and the team's issuer ID, copied from the same page.
+struct AddSigningKey: View {
+    let model: MirrorModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var fileName: String?
+    @State private var privateKey: String?
+    @State private var keyID = ""
+    @State private var issuerID = ""
+    @State private var problem: String?
+    @State private var picking = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Button { picking = true } label: {
+                        LabeledContent("Key file") {
+                            HStack(spacing: 6) {
+                                Text(fileName ?? "Choose…").lineLimit(1).truncationMode(.middle)
+                                if privateKey != nil { Image(systemName: "checkmark").foregroundStyle(.green) }
+                            }
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("signing.file")
+                    LabeledContent("Key ID") {
+                        TextField("From the file’s name", text: $keyID)
+                            .multilineTextAlignment(.trailing)
+                            .plainEntry()
+                            .accessibilityIdentifier("signing.keyID")
+                    }
+                    LabeledContent("Issuer ID") {
+                        HStack(spacing: 8) {
+                            TextField("Above your team keys", text: $issuerID)
+                                .multilineTextAlignment(.trailing)
+                                .plainEntry()
+                                .accessibilityIdentifier("signing.issuerID")
+                            PasteButton(payloadType: String.self) { issuerID = $0.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? issuerID }
+                                .labelStyle(.iconOnly)
+                                .buttonBorderShape(.capsule)
+                        }
+                    }
+                } footer: {
+                    if let problem { Text(problem).foregroundStyle(.red).accessibilityIdentifier("signing.problem") }
+                }
+                Section {
+                    Button(action: add) { Text("Add Key").font(.headline).frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .disabled(privateKey == nil || keyID.isEmpty || issuerID.isEmpty)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .accessibilityIdentifier("signing.addKey")
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button("Where to get a key") {
+                    MirrorPlatform.current.open(SigningSettings.keysPage) { _ in }
+                }
+                .font(.footnote)
+                .padding(.bottom, 8)
+                .accessibilityIdentifier("signing.where")
+            }
+            .navigationTitle("Add a key")
+            .inlineTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            // A .p8 has no type of its own that iOS knows, so any file may be chosen and what
+            // is chosen is checked.
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
+                guard case .success(let file) = result else { return }
+                read(file)
+            }
+        }
+    }
+
+    private func read(_ file: URL) {
+        let scoped = file.startAccessingSecurityScopedResource()
+        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+        do {
+            guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= MirrorSigningKey.largestFile,
+                  let text = try? String(contentsOf: file, encoding: .utf8) else {
+                throw MirrorSigningProblem("\(file.lastPathComponent) is not an App Store Connect key. Use the AuthKey .p8 file downloaded from App Store Connect.")
+            }
+            privateKey = try MirrorSigningKey.checked(privateKey: text)
+            fileName = file.lastPathComponent
+            if let id = MirrorSigningKey.keyID(fromFileNamed: file.lastPathComponent) { keyID = id }
+            problem = nil
+        } catch {
+            privateKey = nil
+            fileName = nil
+            problem = error.localizedDescription
+        }
+    }
+
+    private func add() {
+        guard let privateKey else { return }
+        do {
+            try model.addSigningKey(MirrorSigningKey(keyID: keyID, issuerID: issuerID, privateKey: privateKey))
+            dismiss()
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+}
+
+extension AppleKeyJob: Identifiable {
+    public var id: String {
+        switch self {
+        case .make(let name): "make \(name)"
+        case .revoke(let keyID, _): "revoke \(keyID)"
+        }
+    }
+}

@@ -24,7 +24,7 @@ let package = Package(
     products: [
         .library(name: "MirrorKit", targets: [
             "MirrorProtocol", "MirrorCore", "MirrorSession", "MirrorUI",
-            "PairingFeature", "SimulatorsFeature", "BuildsFeature", "HubFeature", "StreamFeature",
+            "PairingFeature", "SimulatorsFeature", "BuildsFeature", "HubFeature", "StreamFeature", "SigningFeature",
         ]),
     ],
     dependencies: [
@@ -40,6 +40,7 @@ let package = Package(
         feature("BuildsFeature"),
         feature("HubFeature", ["SimulatorsFeature", "BuildsFeature"]),
         feature("StreamFeature", ["SimulatorsFeature", "BuildsFeature", "HubFeature"]),
+        feature("SigningFeature"),
         .testTarget(name: "MirrorKitTests", dependencies: ["MirrorProtocol", "MirrorCore", "MirrorSession", "PairingFeature"], swiftSettings: shared),
     ]
 )

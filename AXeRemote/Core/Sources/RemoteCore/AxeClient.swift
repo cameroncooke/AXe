@@ -12,6 +12,15 @@ public protocol AxeControlling: Sendable {
     func bridgeSetup(_ choice: BridgeChoice, capture: Bool) async throws -> BridgeSetup
     /// A pairing code, then the device that used it. Cancelling the stream withdraws the code.
     func pair() -> AsyncThrowingStream<PairEvent, Error>
+    /// The signing key `axe` keeps for making a cloud agent's payload, if there is one.
+    func signingStatus() async throws -> SigningStatus
+    /// Has `axe` keep the key in this downloaded file. `keyID` is needed only when the file's name does not hold it.
+    func addSigningKey(file: URL, issuerID: String, keyID: String?) async throws -> SigningStatus
+    func removeSigningKey() async throws -> SigningStatus
+    /// Has `axe` write the payload a cloud agent is given, at this file.
+    func signingPayload(to file: URL) async throws -> SigningPayload
+    /// The same payload as one line, for a saved cloud environment's secret.
+    func signingSecret() async throws -> SigningSecret
 }
 
 /// Runs the `axe` command line tool: one process for each question, and one that stays for the status.
@@ -113,6 +122,38 @@ public struct ProcessAxeClient: AxeControlling {
                 }
             }
             continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    public func signingStatus() async throws -> SigningStatus {
+        try await signing(["status"], as: SigningStatus.self)
+    }
+
+    public func addSigningKey(file: URL, issuerID: String, keyID: String?) async throws -> SigningStatus {
+        let named = keyID.map { ["--key-id", $0] } ?? []
+        return try await signing(["add", "--key", file.path, "--issuer-id", issuerID] + named, as: SigningStatus.self)
+    }
+
+    public func removeSigningKey() async throws -> SigningStatus {
+        try await signing(["remove"], as: SigningStatus.self)
+    }
+
+    public func signingPayload(to file: URL) async throws -> SigningPayload {
+        try await signing(["payload", "--to", file.path], as: SigningPayload.self)
+    }
+
+    public func signingSecret() async throws -> SigningSecret {
+        try await signing(["payload", "--secret"], as: SigningSecret.self)
+    }
+
+    /// An `axe` from before `axe signing` answers with its usage, which says it is too old.
+    /// macOS may ask the person to let `axe` use the Keychain, so these wait as long as a person takes.
+    private func signing<T: Decodable>(_ arguments: [String], as type: T.Type) async throws -> T {
+        do {
+            return try decode(type, from: try await run(["signing"] + arguments + ["--json"], within: 120))
+        } catch let problem as AxeProblem {
+            if case .failed(let message) = problem, message.contains("--help") { throw AxeProblem.tooOld(version: nil) }
+            throw Self.asVersionProblem(problem)
         }
     }
 

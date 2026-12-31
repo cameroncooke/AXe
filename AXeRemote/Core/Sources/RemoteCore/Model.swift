@@ -276,6 +276,57 @@ public struct BridgeSetup: Codable, Equatable, Sendable {
     }
 }
 
+/// What `axe signing status --json` prints: the App Store Connect key kept on this Mac, from which
+/// a payload for a cloud agent is made. `axe` keeps the key and makes the payload; the app asks.
+public struct SigningStatus: Codable, Equatable, Sendable {
+    public struct Key: Codable, Equatable, Sendable {
+        public var keyID: String
+        public var issuerID: String
+        public var added: Date?
+        /// The key ID as a screen shows it, most of it hidden, as `axe` says it.
+        public var shown: String
+        /// Where it is kept: "your Keychain".
+        public var place: String?
+
+        public init(keyID: String, issuerID: String, added: Date? = nil, shown: String, place: String? = nil) {
+            self.keyID = keyID
+            self.issuerID = issuerID
+            self.added = added
+            self.shown = shown
+            self.place = place
+        }
+    }
+
+    public var kept: Key?
+
+    public init(kept: Key? = nil) {
+        self.kept = kept
+    }
+}
+
+/// What `axe signing payload --json` prints: where the zip is, and what to send with it.
+public struct SigningPayload: Codable, Equatable, Sendable {
+    public var path: String
+    public var message: String
+
+    public init(path: String, message: String) {
+        self.path = path
+        self.message = message
+    }
+}
+
+/// What `axe signing payload --secret --json` prints: the payload as one line, and the name a
+/// saved cloud environment stores it under.
+public struct SigningSecret: Codable, Equatable, Sendable {
+    public var name: String
+    public var value: String
+
+    public init(name: String, value: String) {
+        self.name = name
+        self.value = value
+    }
+}
+
 public struct BridgeChoice: Equatable, Sendable {
     public var viewer: String?
     public var udid: String?

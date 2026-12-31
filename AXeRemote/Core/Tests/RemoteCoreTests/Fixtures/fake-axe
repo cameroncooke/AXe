@@ -7,9 +7,11 @@ It answers the `axe remote` commands the app uses, from files in the folder FAKE
   script.json    how commands behave, all optional:
                    "start": {"server": "ok" | "fail:<reason>" | "flaky:<n>"}   flaky fails the first n starts
                    "status": "old" | "garbage"                                 an axe from before the status command
+                   "signing": "old"                                            an axe from before the signing commands
                    "schema": 2
   devices.json   the paired devices: {"viewers": [...]}
   setup.json     what `service setup bridge --json` prints
+  signing.json   what `signing status --json` prints: {"kept": {...}}, or {} with no key kept
   pair-now       created by a test to make the pending pairing succeed
   calls.log      every command received, one per line
 
@@ -58,6 +60,39 @@ def set_state(service, entry):
 def fail(message, code=1):
     print("Error: " + message, file=sys.stderr)
     sys.exit(code)
+
+
+def option(args, name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+def signing(args, script):
+    if script.get("signing") == "old":
+        print("Error: Unknown option '--json'\nUsage: axe <subcommand>\n  See 'axe --help' for more information.", file=sys.stderr)
+        sys.exit(64)
+    verb = args[0]
+    if verb == "add":
+        name = Path(option(args, "--key")).name
+        key = option(args, "--key-id") or (name[8:-3] if name.startswith("AuthKey_") and name.endswith(".p8") else None)
+        if not key:
+            fail("The key's ID is not in the file's name. Give the key ID as App Store Connect lists it.")
+        if len(option(args, "--issuer-id")) != 36:
+            fail("An issuer ID looks like 57246542-96fe-1a63-e053-0824d011072a. It is shown above the list of team keys in App Store Connect.")
+        write("signing.json", {"kept": {"keyID": key, "issuerID": option(args, "--issuer-id"), "added": "2029-12-31T23:59:00Z",
+                                        "shown": key[:4] + "••••" + key[-2:], "place": "your Keychain"}})
+    elif verb == "remove":
+        write("signing.json", {})
+    elif verb == "payload":
+        if "kept" not in read("signing.json", {}):
+            fail("There is no signing key to make a payload from. Add one first: axe signing add --key <AuthKey .p8> --issuer-id <issuer id>")
+        if "--secret" in args:
+            print(json.dumps({"name": "AXE_SIGNING_PAYLOAD", "value": "b25lIGxpbmU="}))
+            return
+        Path(option(args, "--to")).write_text("a payload")
+        print(json.dumps({"path": option(args, "--to"),
+                          "message": "Unzip the attached axe-signing.zip and follow INSTRUCTIONS.md inside it, starting with section 0."}))
+        return
+    print(json.dumps(dict({"schema": 1}, **read("signing.json", {}))))
 
 
 def main():
@@ -124,6 +159,8 @@ def main():
                                    "app": {"product": "AXe Mirror", "version": "1.3", "features": ["buildOffers", "developerVPN"]}})
         write("devices.json", devices)
         print(json.dumps({"event": "paired", "viewer": "aa11", "name": "iPhone Duo", "vpnDeviceID": "bb22"}), flush=True)
+    elif args[:1] == ["signing"]:
+        signing(args[1:], script)
     else:
         fail("Unknown command: " + " ".join(args), 64)
 

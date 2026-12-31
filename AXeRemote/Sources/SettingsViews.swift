@@ -12,6 +12,7 @@ struct SettingsPane: View {
             case .general: GeneralSettings()
             case .devices: DeviceSettings()
             case .macs: OtherMacsSettings()
+            case .signing: SigningSettings()
             case .updates: UpdateSettings()
             case .advanced: AdvancedSettings()
             }
@@ -24,7 +25,7 @@ struct SettingsPane: View {
 }
 
 /// A note under a control: smaller, quieter, and it wraps.
-private struct Footnote: View {
+struct Footnote: View {
     let text: String
     init(_ text: String) { self.text = text }
 

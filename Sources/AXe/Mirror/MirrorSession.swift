@@ -54,6 +54,7 @@ final class MirrorSession: NSObject, @unchecked Sendable {
         var hello: MirrorHello?         // what this host tells each viewer it is and can do
         var vpnHostID: String?          // this Mac's Developer VPN identity, for a viewer that gives its own
         var bridgeState: (@Sendable (String) -> MirrorBridgeState)?   // how the Wireless Bridge is, for the viewer that asks; nil on a host without it
+        var signing: SigningImport?     // where a paired viewer's signing key is kept; nil on a host that takes none
         var demo = false                // a demo host: see `MirrorDemo`
         var demoApp: String?            // the sample app a demo host keeps in front
         var relayOnly = false
@@ -939,6 +940,14 @@ final class MirrorSession: NSObject, @unchecked Sendable {
                         self.onEvent?(["event": "bridgeWanted"])
                     }
                 }
+            }
+        case MirrorMessage.signingAsk, MirrorMessage.signingKey, MirrorMessage.signingRemove:
+            guard let store = settings.signing, !settings.demo else { return }
+            let viewer = link.viewerID
+            // Off this queue: it reads and writes the key's files.
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let state = MirrorHostSigning.answer(type, payload, in: store) { mirrorNote("signing: \($0) (viewer \(viewer.prefix(8)))") }
+                self?.queue.async { self?.send(MirrorMessage.signingState, json: state) }
             }
         case MirrorMessage.offerBuild where !settings.demo:
             guard let request = try? JSONDecoder().decode(MirrorBuildInstall.self, from: payload) else { return }

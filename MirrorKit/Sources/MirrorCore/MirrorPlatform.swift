@@ -48,6 +48,14 @@ public struct MirrorPlatform {
     /// This device's lasting identity, 32 bytes. On iOS it is kept in the Keychain; a Mac app keeps
     /// it where `axe` keeps its own keys, in a file only this account can read.
     public var identity: () -> Data = { Identity.load() }
+    /// Where the owner's signing key is kept, on a device that keeps one for its Macs to sign
+    /// with. Nil on a Mac, whose owner hands a key over from AXe for Mac's own settings.
+    public var signingKeys: (any SigningKeyBox)?
+    /// What this device is called in a sentence: "iPhone", "iPad".
+    public var deviceWord = "device"
+    /// Where signing in to Apple happens (`AppleKeys`): App Store Connect, or a stand-in on this
+    /// machine when the app is started for a test.
+    public var appleSite = AppleKeys.site(from: ProcessInfo.processInfo.arguments)
 
     public init() {}
 
@@ -56,6 +64,7 @@ public struct MirrorPlatform {
         var features: [MirrorFeature] = []
         if installsBuilds { features.append(.buildOffers) }
         if vpn != nil { features += [.developerVPN, .pairingRelay, .deviceDiscovery] }
+        if signingKeys != nil { features.append(.signing) }
         return MirrorHello(product: product, version: version(), features: features, device: Self.deviceModel)
     }
 
