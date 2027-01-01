@@ -13,9 +13,8 @@ struct HomeView: View {
     let model: MirrorModel
     @State private var stream: StreamDestination?
     @State private var pairing = false
-    @State private var showingAbout = false
+    @State private var showingSettings = false
     @State private var forgetting: PairedHost?
-    @State private var showsSigning = false
 
     var body: some View {
         NavigationStack {
@@ -38,10 +37,10 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("AXe Mirror")
-            .navigationDestination(isPresented: $showsSigning) { SigningSettings(model: model) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("About", systemImage: "info.circle") { showingAbout = true }
+                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                        .accessibilityIdentifier("home.settings")
                 }
                 if !model.hosts.isEmpty, !model.needsUpdate {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -68,14 +67,14 @@ struct HomeView: View {
                 .asksToSign(model: model, hostID: destination.target.hostID)
         }
         .sheet(isPresented: $pairing) { PairView(model: model) }
-        .sheet(isPresented: $showingAbout) { AboutView(model: model) }
+        .sheet(isPresented: $showingSettings) { SettingsView(model: model) }
         // A notification about a Mac was tapped: that Mac is opened, over whatever is showing.
         .onChange(of: model.wantedHostID, initial: true) { _, wanted in
             guard let wanted else { return }
             model.wantedHostID = nil
             guard stream?.id != wanted, let host = model.hosts.first(where: { $0.id == wanted }) else { return }
             pairing = false
-            showingAbout = false
+            showingSettings = false
             stream = model.destination(for: host)
         }
 #if AXE_MIRROR_VPN
@@ -287,37 +286,7 @@ struct HomeView: View {
             .padding(.top, 4)
             Text("Turn on AXe Server in AXe on your Mac, or run **axe remote**, then tap Connect.")
                 .font(.footnote).foregroundStyle(.secondary).padding(.leading, 6).padding(.top, 2)
-            Text("For all of them").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 6).padding(.top, 14)
-            signingCard
         }
-    }
-
-    /// What is true of every Mac and so belongs to none of them: the signing key they sign with.
-    private var signingCard: some View {
-        Button { showsSigning = true } label: {
-            HStack(spacing: 14) {
-                Image(systemName: SigningSymbol.name)
-                    .font(.title2)
-                    .foregroundStyle(.white)
-                    .frame(width: 50, height: 50)
-                    .background(Color.indigo.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Signing").font(.headline).foregroundStyle(Color.primary)
-                    Text(model.signingKey.map { "Key \(MirrorSigningKey.short($0.keyID))" } ?? "Off")
-                        .font(.footnote).foregroundStyle(Color.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(.tertiary)
-            }
-            .padding(.leading, 14)
-            .padding(.trailing, 16)
-            .padding(.vertical, 12)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("home.signing")
     }
 
     /// One paired Mac. The card connects, and everything the Mac is for is on the screen that
@@ -375,14 +344,30 @@ struct HomeView: View {
     }
 }
 
-/// Version, links and the short story of how the app works.
-struct AboutView: View {
+/// The app's settings, on one screen: what is true of every Mac and so belongs to none of them,
+/// which is the signing key they sign with, and under it what the app is, its links and its version.
+struct SettingsView: View {
     let model: MirrorModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
+                // Signing is for a paired Mac: with none there is nothing it could sign for.
+                if !model.hosts.isEmpty {
+                    Section {
+                        NavigationLink {
+                            SigningSettings(model: model)
+                        } label: {
+                            LabeledContent {
+                                Text(model.signingKey.map { "Key \(MirrorSigningKey.short($0.keyID))" } ?? "Off")
+                            } label: {
+                                Label("Signing", systemImage: SigningSymbol.name)
+                            }
+                        }
+                        .accessibilityIdentifier("settings.signing")
+                    }
+                }
                 Section("How it works") {
                     Text("AXe Mirror shows an iOS Simulator that runs on your own Mac. The picture and your touches travel between your devices, encrypted from end to end. They go directly when the two can reach each other, and through a relay when they cannot. A relay cannot see the picture or the touches.")
                         .font(.subheadline)
@@ -394,10 +379,10 @@ struct AboutView: View {
                 }
                 Section("Privacy") {
 #if AXE_MIRROR_VPN
-                    Text("No account, no tracking, no analytics. This device stores your paired Macs and separate keys for Mirror and the optional developer VPN. iOS saves the VPN configuration when you approve it.")
+                    Text("No account, no tracking, no analytics. This device stores your paired Macs, separate keys for Mirror and the optional developer VPN, and a signing key if you add one. iOS saves the VPN configuration when you approve it.")
                         .font(.subheadline)
 #else
-                    Text("No account, no tracking, no analytics. This device keeps a random identity key and the list of Macs you paired with; nothing else is stored.")
+                    Text("No account, no tracking, no analytics. This device keeps a random identity key, the list of Macs you paired with, and a signing key if you add one; nothing else is stored.")
                         .font(.subheadline)
 #endif
                 }
@@ -407,7 +392,7 @@ struct AboutView: View {
                     Text("Connections use iroh, an open-source library by n0, under the MIT and Apache 2.0 licences.")
                 }
             }
-            .navigationTitle("About")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }

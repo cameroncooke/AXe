@@ -4,7 +4,7 @@ AXe Mirror is the iPhone and iPad app that shows an iOS Simulator running on you
 
 The app also has a Developer VPN, in beta, which lets Xcode on a paired Mac reach this device when it is on another network (see [Developer VPN](DEVELOPER-VPN.md)). It is off until you turn it on for a Mac, and simulator streaming and installing builds work without it. A Mac on an AXe from before the VPN pairs and works as it always has; its Developer VPN section says Not set up, and says to update AXe on that Mac. A Mac paired before the app had the VPN is not paired again: the two set it up the next time the app connects.
 
-The app can also keep your App Store Connect API key and give it to the Macs you pair, so that a Mac with none of your certificates, a cloud Mac for one, can sign builds for this device. **Signing** on the home screen gets the key, by signing in to Apple or by hand, and holds it and which Macs get it; a Mac's own screen has a Signing section for that Mac alone. See [Signing on a Mac with none of your certificates](../README.md#signing-on-a-mac-with-none-of-your-certificates).
+The app can also keep your App Store Connect API key and give it to the Macs you pair, so that a Mac with none of your certificates, a cloud Mac for one, can sign builds for this device. **Signing** in Settings, the cog on the home screen, gets the key, by signing in to Apple or by hand, and holds it and which Macs get it; a Mac's own screen has a Signing section for that Mac alone. See [Signing on a Mac with none of your certificates](../README.md#signing-on-a-mac-with-none-of-your-certificates).
 
 The app is the viewer for the `axe remote` command. The Mac runs the host:
 
@@ -99,7 +99,7 @@ What is left here is what only iOS has:
 | File | Contents |
 |---|---|
 | `Sources/App.swift` | The app's entry point, and what iOS supplies to the shared modules (`IOSPlatform`) |
-| `Sources/HomeView.swift` | The home screen with the paired Macs, and the About screen |
+| `Sources/HomeView.swift` | The home screen with the paired Macs, and Settings, which holds Signing and what was the About screen |
 | `Sources/QRScanner.swift` | The camera that reads a pairing code |
 | `Sources/StreamSurfaceView.swift` | The view the picture is drawn in and touched through |
 | `Sources/DuoFoldView.swift` | The folding iPhone Duo, drawn in 3D and folded with a finger |

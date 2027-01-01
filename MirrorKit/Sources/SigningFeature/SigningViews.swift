@@ -15,7 +15,7 @@ import UniformTypeIdentifiers
 // There are two screens, and what is on each follows from where it is reached. A Mac's screen
 // has a Signing section that is about that Mac and nothing else: whether it signs, and whether
 // it has to ask. What is true of every Mac (the key, which Macs use it) is on a screen reached
-// from the app's first screen, outside any one Mac.
+// from the app's Settings, outside any one Mac.
 
 /// Signing as a Mac's screen shows it, beside Simulators and Apps (`HubDoor`).
 @MainActor
@@ -298,7 +298,7 @@ extension View {
 }
 
 /// Signing for all of this device's Macs: the key, which Macs sign with it, and what a Mac
-/// paired from now on gets. Reached from the app's first screen.
+/// paired from now on gets. Reached from the app's Settings.
 public struct SigningSettings: View {
     public let model: MirrorModel
     @State private var adding = false
