@@ -5,7 +5,7 @@ printf '%s' 'AXe sample' | axe clipboard copy --stdin --udid <UUID>
 ```
 
 - Stages exact UTF-8 bytes in one booted simulator's general clipboard; does not insert text.
-- Standalone public CoreDevice route: no agent, selected-screen or batch options. `type` sends key presses instead; see its `--layout`.
+- Standalone public CoreDevice route: no agent, selected-screen or batch options. `type` sends key presses instead; see its `--layout` and `--paste`.
 - Supply 1...65536 bytes, then close stdin. Empty, oversized or invalid UTF-8 input rejects before a copy. Line endings and combining characters are kept; no trimming or normalizing.
 - `--udid` must be an exact existing Booted simulator UUID; names and the `booted` and `all` aliases reject. No implicit boot.
 
@@ -27,5 +27,7 @@ printf '%s' 'AXe sample' | axe clipboard copy --stdin --udid <UUID>
 ## Inserting into an app
 
 - Focus and inspect the field, then use separate current UI actions. Take a fresh capture after clipboard changes.
-- No general menu classifier or automatic Paste command. Do not use Cmd+V as a fallback.
+- To copy and insert in one command: `axe type '안녕하세요' --paste --udid <UUID>`, with the field already focused. It opens the edit menu, taps Paste and checks that a text field changed (about 3 s). No agent, layout, selected-screen or batch form.
+- `pastePermissionRequired`: iOS's paste permission sheet is on screen. AXe does not answer it.
+- Do not use Cmd+V as a fallback: iOS 26.5 asks for permission and iOS 27.3 pastes nothing. If you tap the edit menu's Paste yourself, wait a second after the menu opens, or iOS treats it the same way.
 - Verify destination text and app callbacks separately.

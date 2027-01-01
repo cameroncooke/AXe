@@ -1053,6 +1053,19 @@ def typing(t):
     return 'typed "axe e2e" and deleted one character'
 
 
+@check('type --paste inserts text no keyboard layout can type', 'type', SIMULATORS, 'depth', tier=E2E)
+def pasting(t):
+    t.launch('text-input', 'text-input-field')
+    t.wait_for('the text field to take focus', lambda tree: element(tree, 'typing-active-indicator'))
+    # Simulators share the Mac's pasteboard, so the targets take turns.
+    with PASTEBOARD:
+        t.data('type', '안녕하세요 👋', '--paste')
+        t.data('type', ' 日本語', '--paste')
+    pasted = value(t.tree(), 'text-input-field')
+    expect(pasted == '안녕하세요 👋 日本語', f'pasted value is {pasted!r}')
+    return 'pasted twice, the second after the first'
+
+
 @check('draw closes a triangle within 2 points', 'draw', SIMULATORS, 'depth', tier=E2E)
 def triangle(t):
     frame = element(t.launch('drawing', 'drawing.canvas'), 'drawing.canvas')['frame']

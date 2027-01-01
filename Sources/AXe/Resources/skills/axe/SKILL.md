@@ -163,5 +163,5 @@ Agent mode covers app reads and input on every simulator, including the iPhone D
 | set dark mode, text size, accessibility display settings, VoiceOver, location or status bar | [settings-reference.md](references/settings-reference.md) |
 | run a command with no UI target (`list-simulators`, `displays`, `screenshot`, `button`, `shutdown`) or a gesture with no agent form | [cli-quick-reference.md](references/cli-quick-reference.md) |
 | record or stream video | [recording-reference.md](references/recording-reference.md) |
-| stage text on the clipboard | [clipboard-reference.md](references/clipboard-reference.md) |
+| type text no keyboard layout can (Korean, emoji), or stage text on the clipboard | [clipboard-reference.md](references/clipboard-reference.md) |
 | share a simulator or build through AXe Mirror, pair a viewer, manage the Mac's background hosts, or connect a remote physical device through the developer VPN (`axe remote`) | [mirror-reference.md](references/mirror-reference.md) |

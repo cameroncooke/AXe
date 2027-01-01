@@ -125,7 +125,8 @@ printf '%s' 'AXe sample' | axe clipboard copy --stdin --udid <UDID>
 ```
 
 - Stages 1...65536 valid UTF-8 bytes, with exact private CoreDevice readback. JSON: hash/length, `verified: true`, `inserted: false`; it never inserts text.
-- Replaces a shared clipboard. No agent/selected/batch options, automatic Paste, restore or retry.
+- Replaces a shared clipboard. No agent/selected/batch options, restore or retry.
+- To insert text no keyboard layout can type: focus the field, then `axe type '안녕하세요' --paste --udid <UDID>`.
 - Preserve failures. Get fresh UI refs and verify app insertion separately. [clipboard-reference.md](clipboard-reference.md).
 
 ## Gestures and drawing

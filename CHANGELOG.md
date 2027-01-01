@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `axe wait` waits until an accessibility element appears or disappears, and sends no input: `axe wait --id LoadingSpinner --state absent --timeout 10 --udid <UDID>`. It takes the selectors of `tap` (`--id`, `--label` or `--value`, with `--element-type`), works on simulators and physical devices, fails with `timeout` when the time runs out, and with `--agent` returns the settled screen as a capture ([#119](https://github.com/cameroncooke/AXe/pull/119) by [@AndrewDongminYoo](https://github.com/AndrewDongminYoo)). See [Reading the UI](README.md#reading-the-ui).
+- `axe type --paste` puts text that no keyboard layout can type, such as Korean, Japanese or emoji, into the focused field of a simulator: `axe type '안녕하세요 👋' --paste --udid <UDID>`. It pastes from the field's own edit menu, so iOS does not ask for permission, and it replaces the clipboard ([#115](https://github.com/cameroncooke/AXe/issues/115)). See [Taps, typing and keys](README.md#taps-typing-and-keys).
 
 ### Fixed
 

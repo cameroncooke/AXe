@@ -40,7 +40,7 @@ private struct ClipboardCopy: AsyncParsableCommand {
             throw ValidationError("clipboard copy requires one valid simulator UUID.")
         }
         let output = try await SimulatorClipboard.withSignals {
-            try await SimulatorClipboard.copy(udid: udid)
+            try await SimulatorClipboard.copyStdin(udid: udid)
         }
         try DeviceState.emit(output, text: [output.text])
     }
@@ -57,7 +57,7 @@ struct ClipboardCopyOutput: Encodable, Sendable {
 
 /// One standalone public-tool operation. Clipboard bytes and child streams never enter logs or files.
 @MainActor
-private enum SimulatorClipboard {
+enum SimulatorClipboard {
     private static let maximumBytes = 65_536
     private static let childTimeout: TimeInterval = 30
 
@@ -98,9 +98,20 @@ private enum SimulatorClipboard {
         return receipt
     }
 
-    static func copy(udid: UUID) async throws -> ClipboardCopyOutput {
+    static func copyStdin(udid: UUID) async throws -> ClipboardCopyOutput {
         try SimulatorDeviceSet.requireDefault(for: "axe clipboard copy", SimulatorDeviceSet.devicectlReason)
-        let bytes = try await readStdin()
+        return try await copy(try await readStdin(), udid: udid)
+    }
+
+    /// `bytes` unchanged, when they are text the clipboard can take.
+    static func requireBounds(_ bytes: Data) throws -> Data {
+        guard !bytes.isEmpty, bytes.count <= maximumBytes else {
+            throw CLIError(errorDescription: "--paste takes 1...65536 UTF-8 bytes.", code: .invalidArguments)
+        }
+        return bytes
+    }
+
+    static func copy(_ bytes: Data, udid: UUID) async throws -> ClipboardCopyOutput {
         try await requireBooted(udid)
         // From this point any failure can follow a partial or completed clipboard change.
         do {
@@ -132,7 +143,7 @@ private enum SimulatorClipboard {
         }
         let matches = inventory.devices.values.flatMap { $0 }.filter { $0.udid == udid }
         guard matches.count == 1, matches[0].state == "Booted" else {
-            throw CLIError(errorDescription: "clipboard copy requires one existing simulator in the Booted state.", code: .notBooted)
+            throw CLIError(errorDescription: "The clipboard needs one existing simulator in the Booted state.", code: .notBooted)
         }
     }
 

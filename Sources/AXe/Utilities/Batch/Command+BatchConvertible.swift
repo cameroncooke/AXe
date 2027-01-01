@@ -253,6 +253,7 @@ extension Type: BatchConvertible {
     var batchInputMode: SimulatorInputMode { selectedInput.mode }
 
     func toBatchPrimitives(context: BatchContext, logger: AxeLogger) async throws -> [BatchPrimitive] {
+        try requireNoPasteInBatch()
         let inputText: String
         switch (text, useStdin, inputFile) {
         case (let positionalText?, false, nil):
