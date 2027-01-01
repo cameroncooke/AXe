@@ -12,6 +12,7 @@ It answers the `axe remote` commands the app uses, from files in the folder FAKE
   devices.json   the paired devices: {"viewers": [...]}
   setup.json     what `service setup bridge --json` prints
   signing.json   what `signing status --json` prints: {"kept": {...}}, or {} with no key kept
+  secret.json    optional: {"value": "..."}, the line `signing payload --secret` prints
   pair-now       created by a test to make the pending pairing succeed
   calls.log      every command received, one per line
 
@@ -86,7 +87,7 @@ def signing(args, script):
         if "kept" not in read("signing.json", {}):
             fail("There is no signing key to make a payload from. Add one first: axe signing add --key <AuthKey .p8> --issuer-id <issuer id>")
         if "--secret" in args:
-            print(json.dumps({"name": "AXE_SIGNING_PAYLOAD", "value": "b25lIGxpbmU="}))
+            print(json.dumps({"name": "AXE_SIGNING_PAYLOAD", "value": read("secret.json", {}).get("value", "b25lIGxpbmU=")}))
             return
         Path(option(args, "--to")).write_text("a payload")
         print(json.dumps({"path": option(args, "--to"),

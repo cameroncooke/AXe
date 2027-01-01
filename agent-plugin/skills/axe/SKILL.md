@@ -165,4 +165,4 @@ Agent mode covers app reads and input on every simulator, including the iPhone D
 | record or stream video | [recording-reference.md](references/recording-reference.md) |
 | type text no keyboard layout can (Korean, emoji), or stage text on the clipboard | [clipboard-reference.md](references/clipboard-reference.md) |
 | share a simulator or build through AXe Mirror, pair a viewer, manage the Mac's background hosts, or connect a remote physical device through the developer VPN (`axe remote`) | [mirror-reference.md](references/mirror-reference.md) |
-| sign a device build on a Mac that has none of the user's certificates, or use an `axe-signing.zip` the user gave you or a key their AXe Mirror app sent (`axe signing`) | [signing-reference.md](references/signing-reference.md) |
+| build for a real device, archive or export on a Mac that has none of the user's certificates: ask the user for their signing key first (`axe signing request`), or use an `axe-signing.zip` they gave you | [signing-reference.md](references/signing-reference.md) |

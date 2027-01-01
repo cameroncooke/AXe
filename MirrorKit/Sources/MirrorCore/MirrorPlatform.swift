@@ -48,9 +48,13 @@ public struct MirrorPlatform {
     /// This device's lasting identity, 32 bytes. On iOS it is kept in the Keychain; a Mac app keeps
     /// it where `axe` keeps its own keys, in a file only this account can read.
     public var identity: () -> Data = { Identity.load() }
-    /// Where the owner's signing key is kept, on a device that keeps one for its Macs to sign
-    /// with. Nil on a Mac, whose owner hands a key over from AXe for Mac's own settings.
+    /// Where the owner's signing key is kept, for the Macs this one is paired with to sign with.
     public var signingKeys: (any SigningKeyBox)?
+    /// Where in this app a key is added, as a sentence ends: "under Signing".
+    public var signingPlace = "under Signing"
+    /// Tells the owner that something waits for them in this app while they are looking
+    /// elsewhere: a title and a line. Does nothing where the app cannot.
+    public var notify: (_ title: String, _ text: String) -> Void = { _, _ in }
     /// What this device is called in a sentence: "iPhone", "iPad".
     public var deviceWord = "device"
     /// Where signing in to Apple happens (`AppleKeys`): App Store Connect, or a stand-in on this

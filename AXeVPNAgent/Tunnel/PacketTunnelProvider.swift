@@ -50,7 +50,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 } else if !holdOpening {
                     let token = UUID()
                     resumeID = token
-                    serviceObservation = Task { await observeLink(connection, token: token) }
+                    serviceObservation = Task { await observeLink(connection, token: token, hostID: hostID) }
                 }
             }
             log.notice("Connected")
@@ -103,7 +103,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // Only the running provider can resume. A new start must use a new TCP stack.
     // Repeat the registration because a QUIC datagram can be lost.
-    private func observeLink(_ connection: Connection, token: UUID) async {
+    private func observeLink(_ connection: Connection, token: UUID, hostID: String) async {
         // "mobile" is whether this device has mobile data to fall back on at all, which the path
         // in use does not say while it is Wi-Fi. A Mac must not ask a device without it to
         // turn Wi-Fi off: that leaves it with no network.
@@ -146,9 +146,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             try? connection.sendDatagram(data: Data("axe-resume/1 \(token.uuidString)".utf8))
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
         }
-        // Drain the Mac's keepalives while the path monitor runs.
+        // The Mac's keepalives, read so they do not pile up while the path monitor runs, and
+        // among them its word that someone there waits for this device's owner.
         while !Task.isCancelled {
-            do { _ = try await connection.readDatagram() } catch { return }
+            guard let bytes = try? await connection.readDatagram() else { return }
+            if let notice = SigningNotice(datagram: bytes) { SigningRequestNotice.heard(notice, hostID: hostID) }
         }
     }
 
@@ -343,7 +345,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     outgoing = stream
                     recovery = nil
                     reasserting = false
-                    serviceObservation = Task { await observeLink(connection, token: token) }
+                    serviceObservation = Task { await observeLink(connection, token: token, hostID: hostID) }
                     return true
                 }
                 guard accepted else {

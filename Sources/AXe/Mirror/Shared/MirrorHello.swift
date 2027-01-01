@@ -68,9 +68,9 @@ public enum MirrorFeature: String, CaseIterable, Codable, Sendable {
         case (.developerVPN, .mirror), (.pairingRelay, .mirror), (.deviceDiscovery, .mirror), (.buildOffers, .mirror): "1.3"
         case (.signing, .axe): "2.5"
         case (.signing, .mirror): "1.4"
-        // A Mac cannot install an iOS build, and Xcode reaches a Mac without a tunnel. Its
-        // owner hands a key over from its own Signing settings, not from a viewer's window.
-        case (.developerVPN, .mac), (.pairingRelay, .mac), (.deviceDiscovery, .mac), (.buildOffers, .mac), (.signing, .mac): nil
+        case (.signing, .mac): "1.1"
+        // A Mac cannot install an iOS build, and Xcode reaches a Mac without a tunnel.
+        case (.developerVPN, .mac), (.pairingRelay, .mac), (.deviceDiscovery, .mac), (.buildOffers, .mac): nil
         }
     }
 }

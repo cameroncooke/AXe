@@ -1,6 +1,7 @@
 import ArgumentParser
 import CryptoKit
 import Foundation
+import os
 import Testing
 @testable import AXe
 
@@ -235,6 +236,9 @@ struct SigningTests {
         let payload = try #require(try Axe.parseAsRoot(["signing", "payload", "--to", "/tmp/out"]) as? SigningCommand.Payload)
         #expect(payload.to == "/tmp/out")
         #expect(try Axe.parseAsRoot(["signing", "status", "--json"]) is SigningCommand.Status)
+        let request = try #require(try Axe.parseAsRoot(["signing", "request", "--note", "Install Notes", "--wait", "30", "--json"]) as? SigningCommand.Request)
+        #expect(request.note == "Install Notes" && request.wait == 30 && request.json)
+        #expect(throws: (any Error).self) { try Axe.parseAsRoot(["signing", "request", "--wait", "2"]) }
         #expect(try Axe.parseAsRoot(["signing", "remove"]) is SigningCommand.Remove)
         #expect(try Axe.parseAsRoot(["signing", "import", "axe-signing.zip", "--keep"]) is SigningCommand.Import)
         let fromSecret = try #require(try Axe.parseAsRoot(["signing", "import"]) as? SigningCommand.Import)
@@ -309,9 +313,260 @@ struct SigningTests {
         }
     }
 
+    // MARK: Asking the owner for the key
+
+    /// Plays `axe remote` on the same Mac: takes up the request it finds, and does `then` with it.
+    private func host(_ requests: SigningRequests, then: @escaping @Sendable (MirrorSigningRequest) -> Void) -> Thread {
+        let thread = Thread {
+            for _ in 0..<200 {
+                if let request = requests.pending() {
+                    requests.report(.init(id: request.id))
+                    then(request)
+                    return
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+        thread.start()
+        return thread
+    }
+
+    @Test("A Mac that has a key asks nobody")
+    func requestWithKey() throws {
+        try withFolder { folder in
+            let store = SigningImport(folder: folder.appending(path: "signing"))
+            let requests = SigningRequests(folder: folder.appending(path: "signing-request"))
+            let key = try key()
+            try store.save(key)
+            let result = SigningCommand.Request.ask(note: nil, wait: 5, keys: store, requests: requests)
+            #expect(result == .ready(key.keyID, already: true))
+            #expect(requests.pending() == nil)
+        }
+    }
+
+    @Test("With no host running on the Mac, the command says so soon and leaves no request behind")
+    func requestWithNoHost() throws {
+        try withFolder { folder in
+            let store = SigningImport(folder: folder.appending(path: "signing"))
+            let requests = SigningRequests(folder: folder.appending(path: "signing-request"))
+            let started = Date()
+            let result = SigningCommand.Request.ask(note: "Install Notes", wait: 30, keys: store, requests: requests, hostGrace: 0.6)
+            #expect(result.outcome == .noHost)
+            #expect(Date().timeIntervalSince(started) < 5)
+            #expect(requests.pending() == nil)
+            #expect(!FileManager.default.fileExists(atPath: requests.folder.path))
+        }
+    }
+
+    @Test("The request reaches the host with its note, and the command ends when the key arrives")
+    func requestAllowed() throws {
+        try withFolder { folder in
+            let store = SigningImport(folder: folder.appending(path: "signing"))
+            let requests = SigningRequests(folder: folder.appending(path: "signing-request"))
+            let key = try key()
+            let seen = OSAllocatedUnfairLock<MirrorSigningRequest?>(initialState: nil)
+            _ = host(requests) { request in
+                seen.withLock { $0 = request }
+                requests.report(.init(id: request.id, shown: ["Sam's iPhone"]))
+                Thread.sleep(forTimeInterval: 0.6)
+                // Allowed: the device sends the key, and the host keeps it where axe signing reads it.
+                try? store.save(key)
+            }
+            var said: [String] = []
+            let result = SigningCommand.Request.ask(note: "Install Notes\non your iPhone", wait: 20, keys: store, requests: requests) { said.append($0) }
+            #expect(result == .ready(key.keyID, already: false))
+            #expect(seen.withLock { $0 }?.note == "Install Notes on your iPhone")
+            #expect(said.contains("Asked on Sam's iPhone. Waiting for the owner to allow it there."))
+            #expect(requests.pending() == nil)
+            // The key is not the request's to remove.
+            #expect(store.current()?.summary.keyID == key.keyID)
+        }
+    }
+
+    @Test("Not now ends the command, with word not to ask again")
+    func requestDeclined() throws {
+        try withFolder { folder in
+            let store = SigningImport(folder: folder.appending(path: "signing"))
+            let requests = SigningRequests(folder: folder.appending(path: "signing-request"))
+            _ = host(requests) { request in
+                requests.report(.init(id: request.id, shown: ["Sam's iPhone"], declinedBy: "Sam's iPhone"))
+            }
+            let result = SigningCommand.Request.ask(note: nil, wait: 20, keys: store, requests: requests)
+            #expect(result.outcome == .declined)
+            #expect(result.message == "The owner said not now on Sam's iPhone. Do not ask again unless they tell you to.")
+            #expect(store.current() == nil)
+        }
+    }
+
+    @Test("A request left by a command that has gone stops standing, and progress is only of the one that stands")
+    func requestGoesStale() throws {
+        try withFolder { folder in
+            let requests = SigningRequests(folder: folder.appending(path: "signing-request"))
+            let request = MirrorSigningRequest(note: "Archive Notes")
+            try requests.ask(request)
+            #expect(requests.pending() == request)
+            #expect(requests.pending(at: Date().addingTimeInterval(SigningRequests.stale + 1)) == nil)
+            #expect(requests.progress(of: request.id) == nil)
+            requests.report(.init(id: "another"))
+            #expect(requests.progress(of: "another") == nil)
+            requests.report(.init(id: request.id, shown: ["iPad"]))
+            #expect(requests.progress(of: request.id)?.shown == ["iPad"])
+            let mode = try FileManager.default.attributesOfItem(atPath: SigningRequestFile.file(in: requests.folder).path)[.posixPermissions] as? Int
+            #expect(mode == 0o600)
+        }
+    }
+
+    @Test("The Developer VPN tells the device only of a request the host has taken up")
+    func noticeForTakenRequest() throws {
+        try withFolder { folder in
+            let requests = SigningRequests(folder: folder.appending(path: "signing-request"))
+            #expect(SigningRequestFile.pendingID(in: requests.folder) == nil)
+            let request = MirrorSigningRequest()
+            try requests.ask(request)
+            // Nothing is running to pass it on: opening the app would answer nothing.
+            #expect(SigningRequestFile.pendingID(in: requests.folder) == nil)
+            requests.report(.init(id: request.id))
+            #expect(SigningRequestFile.pendingID(in: requests.folder) == request.id)
+            #expect(SigningRequestFile.pendingID(in: requests.folder, at: Date().addingTimeInterval(SigningRequestFile.stale + 1)) == nil)
+            requests.withdraw()
+            #expect(SigningRequestFile.pendingID(in: requests.folder) == nil)
+        }
+        // Both programs on the Mac look in the same place, a copy with a folder of its own included.
+        #expect(SigningRequestFile.folder(environment: ["AXE_REMOTE_HOME": "/tmp/own"], home: "/Users/sam").path == "/tmp/own/signing-request")
+        #expect(SigningRequestFile.folder(environment: [:], home: "/Users/sam").path == "/Users/sam/.axe/signing-request")
+        #expect(SigningRequests.standard.folder.path == SigningRequestFile.folder().path)
+        #expect(SigningRequests.standard.folder.deletingLastPathComponent().path == SigningImport.standard.folder.deletingLastPathComponent().path)
+    }
+
+    @Test("What the Mac tells the device over the VPN is read back as it was said, and nothing else is taken for it")
+    func notice() {
+        let id = "6EB06F40-9FE7-4B26-BC00-45E8B446DADF"
+        #expect(SigningNotice(datagram: SigningNotice.asking(id: id, mac: "Sam's Mac mini").datagram) == .asking(id: id, mac: "Sam's Mac mini"))
+        #expect(SigningNotice(datagram: SigningNotice.asking(id: id, mac: nil).datagram) == .asking(id: id, mac: nil))
+        #expect(SigningNotice(datagram: SigningNotice.over(id: id).datagram) == .over(id: id))
+        // A name is one line, and short enough for one datagram.
+        let long = SigningNotice.asking(id: id, mac: String(repeating: "Mac\n", count: 60)).datagram
+        #expect(long.count <= SigningNotice.maximumLength)
+        guard case .asking(_, let name)? = SigningNotice(datagram: long) else {
+            Issue.record("A long name was not read back")
+            return
+        }
+        #expect(name?.contains("\n") == false)
+        // The Mac's keepalive, another message, and what is not well formed.
+        #expect(SigningNotice(datagram: Data([0])) == nil)
+        #expect(SigningNotice(datagram: Data("axe-service/1 path wifi".utf8)) == nil)
+        #expect(SigningNotice(datagram: Data("axe-notice/1 signing ../x Mac".utf8)) == nil)
+        #expect(SigningNotice(datagram: Data("axe-notice/1 signing-over \(id) extra".utf8)) == nil)
+        #expect(SigningNotice(datagram: Data("axe-notice/1 other \(id)".utf8)) == nil)
+        #expect(SigningNotice(datagram: Data(repeating: 65, count: 400)) == nil)
+        // In front, the app has iOS show it unless the Mac's question is already on screen.
+        #expect(SigningNotice.bannerInFront(identifier: SigningNotice.noticeIdentifier, questionOnScreen: false))
+        #expect(!SigningNotice.bannerInFront(identifier: SigningNotice.noticeIdentifier, questionOnScreen: true))
+        #expect(!SigningNotice.bannerInFront(identifier: "another", questionOnScreen: false))
+    }
+
     @Test("A host says it takes a signing key only when it is one that does")
     func hostHello() {
         #expect(MirrorHello.host(developerVPN: false, signing: true).has(.signing))
         #expect(!MirrorHello.host(developerVPN: true).has(.signing))
+    }
+
+    // MARK: The key's team
+
+    /// A certificate made for this test, with a team of TEAM123456 in its subject as Apple puts it.
+    private static let certificate = "MIICRzCCAe2gAwIBAgITLpcsciXOpH4AmysGfPSRBM/Z8TAKBggqhkjOPQQDAjCBiTEaMBgGCgmSJomT8ixkAQEMClRFQU0xMjM0NTYxODA2BgNVBAMML0FwcGxlIERldmVsb3BtZW50OiBNYWRlIEZvciBBIFRlc3QgKEFCQ0RFMTIzNDUpMRMwEQYDVQQLDApURUFNMTIzNDU2MQ8wDQYDVQQKDAZBIFRlc3QxCzAJBgNVBAYTAkdCMB4XDTI2MTIzMTE2MTM1MVoXDTM2MTIyODE2MTM1MVowgYkxGjAYBgoJkiaJk/IsZAEBDApURUFNMTIzNDU2MTgwNgYDVQQDDC9BcHBsZSBEZXZlbG9wbWVudDogTWFkZSBGb3IgQSBUZXN0IChBQkNERTEyMzQ1KTETMBEGA1UECwwKVEVBTTEyMzQ1NjEPMA0GA1UECgwGQSBUZXN0MQswCQYDVQQGEwJHQjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLv9L8YKGXXV9e6G9tch3ZEpNkDoubxd7f1mcTBeNmJlVjWDad7wGnPyxYRyE4tcfhz8x5GCnwg057w5woiBLv+jMjAwMB0GA1UdDgQWBBSc+GijULP9FIjAStct4tDof4dy4zAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQCWq1Ftp4/UbMtm5iW7mmI8PoY0j+79QjLGszJ2DtprKwIgWEt3RhMRprH0JwxDWxrX54Lt+AcOjml8lH/THRofthU="
+
+    private func listing(_ attributes: [String: String]...) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["data": attributes.map { ["attributes": $0] }])
+    }
+
+    @Test("The token Apple is asked with names the key and its issuer, and is signed by the key")
+    func teamToken() throws {
+        let signer = P256.Signing.PrivateKey()
+        let key = try SigningKey(keyID: "2X9R4HXF34", issuerID: Self.issuer, privateKey: signer.pemRepresentation)
+        let token = try SigningTeam.token(for: key, at: Date(timeIntervalSince1970: 1_800_000_000))
+        let parts = token.split(separator: ".").map(String.init)
+        #expect(parts.count == 3)
+        func decoded(_ part: String) throws -> [String: Any] {
+            var text = part.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            while text.count % 4 != 0 { text += "=" }
+            let data = try #require(Data(base64Encoded: text))
+            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            return try #require(object)
+        }
+        let head = try decoded(parts[0]), body = try decoded(parts[1])
+        #expect(head["alg"] as? String == "ES256")
+        #expect(head["kid"] as? String == "2X9R4HXF34")
+        #expect(body["iss"] as? String == Self.issuer)
+        #expect(body["aud"] as? String == "appstoreconnect-v1")
+        #expect(body["iat"] as? Int == 1_800_000_000)
+        #expect(body["exp"] as? Int == 1_800_000_300)
+        var raw = parts[2].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while raw.count % 4 != 0 { raw += "=" }
+        let signed = try #require(Data(base64Encoded: raw))
+        let signature = try P256.Signing.ECDSASignature(rawRepresentation: signed)
+        #expect(signer.publicKey.isValidSignature(signature, for: Data("\(parts[0]).\(parts[1])".utf8)))
+    }
+
+    @Test("The team is read from a certificate, or failing that from an App ID, and from nothing else")
+    func teamFound() throws {
+        let key = try key()
+        let certificates = try listing(["certificateContent": Self.certificate])
+        let appIDs = try listing(["seedId": "APPID98765"])
+        #expect(SigningTeam.teamID(inCertificates: certificates) == "TEAM123456")
+        #expect(SigningTeam.teamID(inAppIDs: appIDs) == "APPID98765")
+        #expect(SigningTeam.teamID(inCertificates: try listing(["certificateContent": "bm90IGEgY2VydGlmaWNhdGU="])) == nil)
+        #expect(SigningTeam.teamID(inAppIDs: try listing(["seedId": "not a team"])) == nil)
+
+        var asked: [String] = []
+        let both: SigningTeam.Fetch = { path, token in
+            asked.append(path)
+            #expect(token.split(separator: ".").count == 3)
+            return path.contains("certificates") ? certificates : appIDs
+        }
+        #expect(try SigningTeam.find(for: key, fetch: both) == "TEAM123456")
+        #expect(asked.count == 1)
+
+        // A team with no certificate yet, and a key that may not list them, are both asked for an App ID.
+        #expect(try SigningTeam.find(for: key) { path, _ in path.contains("certificates") ? try self.listing() : appIDs } == "APPID98765")
+        #expect(try SigningTeam.find(for: key) { path, _ in
+            if path.contains("certificates") { throw SigningProblem("no") }
+            return appIDs
+        } == "APPID98765")
+        #expect(try SigningTeam.find(for: key) { _, _ in try self.listing() } == nil)
+        #expect(throws: SigningProblem.self) { try SigningTeam.find(for: key) { _, _ in throw SigningProblem("Apple could not be reached.") } }
+    }
+
+    @Test("The team is asked for once, kept beside the key, put in the flags, and dropped with the key")
+    func teamKept() throws {
+        try withFolder { folder in
+            let store = SigningImport(folder: folder.appending(path: "signing"))
+            #expect(try store.team { _ in Issue.record("asked with no key"); return nil } == nil)
+            try store.save(try key())
+            var asked = 0
+            let find: (SigningKey) throws -> String? = { key in
+                asked += 1
+                #expect(key.keyID == "2X9R4HXF34")
+                return "TEAM123456"
+            }
+            #expect(store.knownTeam == nil)
+            #expect(try store.team(find: find) == "TEAM123456")
+            #expect(try store.team(find: find) == "TEAM123456")
+            #expect(asked == 1)
+            #expect(store.knownTeam == "TEAM123456")
+            #expect(try SigningStatus.read(kept: FileSigningKeys(folder: folder.appending(path: "kept")), imported: store).imported?.team == "TEAM123456")
+            let current = try #require(store.current())
+            let flags = SigningImport.xcodebuildFlags(keyID: current.summary.keyID, issuerID: current.summary.issuerID,
+                                                      keyPath: current.file.path, team: store.knownTeam)
+            #expect(flags.last == "DEVELOPMENT_TEAM=TEAM123456")
+            #expect(!SigningImport.xcodebuildFlags(keyID: "A", issuerID: "B", keyPath: "/k").contains { $0.hasPrefix("DEVELOPMENT_TEAM") })
+
+            // Another key is another team's until Apple says otherwise.
+            try store.save(try key("7QK2M9ZP41"))
+            #expect(store.knownTeam == nil)
+            // A team that could not be found is asked for again the next time.
+            #expect(try store.team { _ in nil } == nil)
+            #expect(try store.team { _ in "OTHER54321" } == "OTHER54321")
+        }
     }
 }

@@ -119,6 +119,9 @@ final class MirrorSession: NSObject, @unchecked Sendable {
     var onOffer: ((_ build: MirrorBuild, _ told: @escaping ([MirrorOfferAnswer]) -> Void) -> Void)?
     /// The name this session's viewer was paired under, for the viewers it passes a build on to.
     var viewerName: String?
+    /// This session's viewer was shown the request of this ID (true), or its owner said no to it (false).
+    var onSigningAnswer: ((_ id: String, _ shown: Bool) -> Void)?
+    private var signingRequest: MirrorSigningRequest?   // what someone on this Mac is waiting for
     private var installsBuilds = false          // the viewer has asked for the certificate it installs builds with
     private var viewerHello: MirrorHello?       // what the viewer connected now said of itself; nil from an app before 1.3
 
@@ -942,13 +945,12 @@ final class MirrorSession: NSObject, @unchecked Sendable {
                 }
             }
         case MirrorMessage.signingAsk, MirrorMessage.signingKey, MirrorMessage.signingRemove:
-            guard let store = settings.signing, !settings.demo else { return }
-            let viewer = link.viewerID
-            // Off this queue: it reads and writes the key's files.
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                let state = MirrorHostSigning.answer(type, payload, in: store) { mirrorNote("signing: \($0) (viewer \(viewer.prefix(8)))") }
-                self?.queue.async { self?.send(MirrorMessage.signingState, json: state) }
-            }
+            guard settings.signing != nil, !settings.demo else { return }
+            sendSigningState(answering: type, payload)
+        case MirrorMessage.signingDecline where settings.signing != nil && !settings.demo:
+            guard let declined = try? JSONDecoder().decode(MirrorSigningDecline.self, from: payload), declined.id == signingRequest?.id else { return }
+            mirrorNote("signing: the request was declined (viewer \(link.viewerID.prefix(8)))")
+            onSigningAnswer?(declined.id, false)
         case MirrorMessage.offerBuild where !settings.demo:
             guard let request = try? JSONDecoder().decode(MirrorBuildInstall.self, from: payload) else { return }
             passOn(request.id)
@@ -985,6 +987,36 @@ final class MirrorSession: NSObject, @unchecked Sendable {
         timer.setEventHandler { [weak self] in self?.readBuilds(from: catalogue) }
         timer.resume()
         buildsTimer = timer
+    }
+
+    /// Says which signing key this Mac has, after doing what the viewer asked about it if it
+    /// asked anything, and whether someone here is waiting for one. A viewer that is told of a
+    /// request has been shown it.
+    private func sendSigningState(answering type: UInt8 = MirrorMessage.signingAsk, _ payload: Data = Data()) {
+        guard let store = settings.signing else { return }
+        let viewer = link.viewerID
+        // Off this queue: it reads and writes the key's files.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var state = MirrorHostSigning.answer(type, payload, in: store) { mirrorNote("signing: \($0) (viewer \(viewer.prefix(8)))") }
+            self?.queue.async {
+                guard let self, self.link.hasViewer else { return }
+                // Whoever has a key needs none: a request that still stands is about to be taken back.
+                if state.keyID == nil { state.request = self.signingRequest }
+                self.send(MirrorMessage.signingState, json: state)
+                if let request = state.request { self.onSigningAnswer?(request.id, true) }
+            }
+        }
+    }
+
+    /// Someone on this Mac asked for a signing key, or stopped asking. A viewer that keeps one is
+    /// told at once; one that connects later is told when it asks what this Mac has.
+    func signingRequested(_ request: MirrorSigningRequest?) {
+        queue.async {
+            guard request != self.signingRequest else { return }
+            self.signingRequest = request
+            guard !self.settings.demo, self.link.hasViewer, self.viewerHello?.has(.signing) == true else { return }
+            self.sendSigningState()
+        }
     }
 
     /// The viewer cannot install a build itself, as a Mac cannot, and asks that the host's other

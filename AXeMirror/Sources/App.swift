@@ -18,8 +18,10 @@ struct AXeMirrorApp: App {
 
     init() {
         IOSPlatform.install()
-        _model = State(initialValue: MirrorModel())
+        let model = MirrorModel()
+        _model = State(initialValue: model)
 #if AXE_MIRROR_VPN
+        PairingCodeBanner.model = model
         UNUserNotificationCenter.current().delegate = PairingCodeBanner.shared
 #endif
     }

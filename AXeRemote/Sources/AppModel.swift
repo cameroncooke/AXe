@@ -36,6 +36,8 @@ final class AppModel: NSObject {
     /// The other Macs this one is paired with, to open their simulators here. It is the model the
     /// iPhone app uses (MirrorKit).
     let viewer: MirrorModel
+    /// The key in Settings, Signing, as the viewer hands it to another Mac that asks for it.
+    @ObservationIgnored private let viewerKeys: ViewerSigningKeys
     /// The Macs on this network that Connect to Another Mac lists, while it is open (MirrorKit).
     let nearby = NearbyMacs()
     private(set) var axe: URL
@@ -63,9 +65,22 @@ final class AppModel: NSObject {
         self.controller = controller
         signing = SigningController { controller.axe }
         updates = Updates()
-        ViewerPlatform.install(home: Self.home)
+        let keys = ViewerSigningKeys(axe: located)
+        viewerKeys = keys
+        ViewerPlatform.install(home: Self.home, signingKeys: keys)
         viewer = MirrorModel()
         super.init()
+        // The viewer goes by the key Settings shows: one made, replaced or revoked there is what
+        // the Macs this one connects to are sent, or have taken back.
+        signing.onChange = { [weak self] status in
+            keys.kept = status?.kept.map { SigningKeySummary(keyID: $0.keyID, issuerID: $0.issuerID, added: $0.added ?? .distantPast) }
+            self?.viewer.signingKeyChanged()
+        }
+        // Another Mac asks for the key in its window. With the app behind others, say so.
+        MirrorPlatform.current.notify = { [weak self] title, text in
+            guard !NSApp.isActive else { return }
+            self?.notify(title, text)
+        }
         controller.onAttention = { [weak self] title, body in self?.notify(title, body) }
         controller.onNeedsSetup = { [weak self] in self?.windows?.show(.bridge) }
         controller.onPairRequest = { [weak self] request in self?.windows?.showPairing(for: request) }
@@ -75,6 +90,7 @@ final class AppModel: NSObject {
         controller.launch(connectivity: Connectivity.updates())
         updates.start()
         Task { await viewer.loadSettings() }
+        Task { await signing.refresh() }
         if let file = TestHooks.commands {
             let commands = TestCommands(file: file, model: self)
             self.commands = commands
@@ -124,6 +140,7 @@ final class AppModel: NSObject {
     func useAxe(at path: String?) {
         settings.axePath = path
         axe = AxeLocator.resolve(custom: path)
+        viewerKeys.axe = axe
         controller.use(ProcessAxeClient(executable: axe))
     }
 

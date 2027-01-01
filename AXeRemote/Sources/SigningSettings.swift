@@ -1,4 +1,5 @@
 import AppKit
+import MirrorCore
 import MirrorProtocol
 import RemoteCore
 import SigningFeature
@@ -27,7 +28,7 @@ struct SigningSettings: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Let a cloud agent sign builds for your devices")
                     .font(.system(size: 13, weight: .semibold))
-                Footnote("A Mac in the cloud has none of your certificates. Sign in to Apple once and AXe makes an App Store Connect key for it, then hand your agent the payload.")
+                Footnote("A Mac in the cloud has none of your certificates. Sign in to Apple once and AXe makes an App Store Connect key for it. A Mac you connect to asks for it when it needs to sign; for any other, hand your agent the payload.")
             }
             if let status = signing.status {
                 if let key = status.kept { kept(key, signing) } else { adding(signing) }
@@ -112,6 +113,7 @@ struct SigningSettings: View {
                 Footnote("Attach the payload to your agent's chat with the message it copies. For a saved cloud environment, store the secret as AXE_SIGNING_PAYLOAD.")
             }
             Footnote("Anyone with either can sign as your team. Revoke the key when the agent is finished.")
+            if !model.viewer.hosts.isEmpty { macs(model.viewer) }
         }
         // Revoking needs a sign-in, and whoever cannot sign in can still have AXe forget the key.
         .confirmationDialog("Revoke this key?", isPresented: $removing) {
@@ -121,6 +123,57 @@ struct SigningSettings: View {
         } message: {
             Text("Revoking stops it working everywhere, and every payload made from it. You sign in to Apple to do it.")
         }
+    }
+
+    /// The Macs this one connects to. One that is paired needs no payload: it asks for the key
+    /// in its window, and is given it there. Here is which have it, and which need not ask.
+    private func macs(_ viewer: MirrorModel) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Macs you connect to")
+                .font(.system(size: 13, weight: .semibold))
+            card {
+                VStack(spacing: 0) {
+                    ForEach(Array(viewer.hosts.enumerated()), id: \.element.id) { index, host in
+                        if index > 0 { Divider().padding(.leading, 14) }
+                        let standing = viewer.signingStanding(for: host.id)
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(host.name).font(.system(size: 13))
+                                Text(Self.words(for: host, standing, in: viewer))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if !standing.isUnavailable {
+                                Toggle("Allow without asking", isOn: Binding(
+                                    get: { viewer.signsUnasked(host) }, set: { viewer.setSignsUnasked($0, for: host.id) }))
+                                    .toggleStyle(.checkbox)
+                                    .font(.system(size: 12))
+                                Toggle("\(host.name) signs with this key", isOn: Binding(
+                                    get: { viewer.signs(host) }, set: { viewer.setSigns($0, for: host.id) }))
+                                    .toggleStyle(.switch)
+                                    .controlSize(.small)
+                                    .labelsHidden()
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                    }
+                }
+            }
+            Footnote("A paired Mac asks in its window before it is given the key. Turn its switch off to take the key back the next time you connect to it.")
+        }
+    }
+
+    /// How signing stands with a Mac, connected or not.
+    private static func words(for host: PairedHost, _ standing: SigningStanding, in viewer: MirrorModel) -> String {
+        if standing.isUnavailable || standing == .asking { return standing.words }
+        guard viewer.signs(host) else { return "Asks when it needs the key" }
+        // Not connected, it has said nothing: go by what it was last sent.
+        guard viewer.signing[host.id] != nil else {
+            return host.sentKeyID == viewer.signingKey?.keyID ? "Has the key" : "Sent the key when you next connect"
+        }
+        return standing.words
     }
 
     private func createPayload(_ signing: SigningController) {

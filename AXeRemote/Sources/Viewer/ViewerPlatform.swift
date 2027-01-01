@@ -12,7 +12,8 @@ enum ViewerPlatform {
     private static var awake: NSObjectProtocol?
 
     /// `home` is the folder `axe` keeps its own records in; the viewer's go in a folder inside it.
-    static func install(home: URL) {
+    /// `signingKeys` is the key this Mac hands to another Mac that asks to sign with it.
+    static func install(home: URL, signingKeys: any SigningKeyBox) {
         let folder = home.appending(path: "viewer")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 
@@ -34,6 +35,8 @@ enum ViewerPlatform {
         platform.tapWord = "Click"
         // The window takes the picture's shape, so there is no room to turn a simulator to fit.
         platform.roomFollowsPicture = true
+        platform.signingKeys = signingKeys
+        platform.signingPlace = "in Settings, under Signing"
         platform.storage = { folder }
         platform.identity = { identity(in: folder) }
         MirrorPlatform.current = platform

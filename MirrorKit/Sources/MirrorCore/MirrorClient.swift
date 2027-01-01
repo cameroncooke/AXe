@@ -312,6 +312,7 @@ public final class MirrorClient: @unchecked Sendable {
             switch signing {
             case .key(let key): if let data = try? JSONEncoder().encode(key) { send(MirrorMessage.signingKey, data) }
             case .removal(let removal): if let data = try? JSONEncoder().encode(removal) { send(MirrorMessage.signingRemove, data) }
+            case .decline(let decline): if let data = try? JSONEncoder().encode(decline) { send(MirrorMessage.signingDecline, data) }
             }
         }
     }

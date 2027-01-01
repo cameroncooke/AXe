@@ -31,6 +31,7 @@ final class MirrorHostSessions: @unchecked Sendable {
     private var settings: MirrorSession.Settings           // under `lock`
     private var sessions: [String: MirrorSession] = [:]    // under `lock`; by viewer, or "" for a demo's one session
     private var stopped = false                             // under `lock`
+    private var pendingSigningRequest: MirrorSigningRequest?   // under `lock`: what a session made from now on starts with
     private let endpoint = MirrorEndpoint()
     private let health = MirrorLinkHealth()
     private let queue = DispatchQueue(label: "axe.mirror.host")
@@ -41,6 +42,7 @@ final class MirrorHostSessions: @unchecked Sendable {
     private var loadTimer: DispatchSourceTimer?
     private var relayWatch: Task<Void, Never>?
     private var viewersChanged: Date?                       // on `queue`: the list of paired viewers as last looked at
+    private var signingProgress: SigningRequests.Progress?  // on `queue`: the request for a signing key that stands, and who has seen it
     /// One event for the command to print: a name and its fields. An event that comes from a
     /// viewer's session carries that viewer's ID as `viewer`, as `paired` and `refused` do, and
     /// the name it was paired under as `viewerName`.
@@ -65,6 +67,7 @@ final class MirrorHostSessions: @unchecked Sendable {
         timer.setEventHandler { [weak self] in
             self?.sampleLoad()
             self?.dropUnpaired()
+            self?.passOnSigningRequest()
         }
         timer.resume()
         loadTimer = timer
@@ -162,6 +165,9 @@ final class MirrorHostSessions: @unchecked Sendable {
         }
         session.onFatal = { [weak self] in self?.onFatal?($0) }
         session.viewerName = name
+        session.onSigningAnswer = { [weak self] id, shown in
+            self?.queue.async { self?.heardSigningAnswer(id, shown: shown, from: name ?? "a paired device") }
+        }
         // A viewer that cannot install a build passes it on: the others that can are offered it.
         session.onOffer = { [weak self, weak session] build, told in
             let others = (self?.all() ?? []).filter { $0 !== session }
@@ -183,9 +189,41 @@ final class MirrorHostSessions: @unchecked Sendable {
         session.link.onDirectPath = { [weak self] remote in self?.endpoint.directPathSelected(remote) }
         session.start()
         session.hostLoadChanged(hostLoad, tell: false)
+        session.signingRequested(pendingSigningRequest)
         sessions[key] = session
         if !key.isEmpty { mirrorNote("a session for \(name ?? viewer): \(sessions.count) viewer\(sessions.count == 1 ? "" : "s") known") }
         return session
+    }
+
+    /// Passes a request for a signing key, made on this Mac by `axe signing request`, to every
+    /// paired viewer, and tells them when it no longer stands. Looked at once a second: the
+    /// request is a small file, and there is seldom one.
+    private func passOnSigningRequest() {
+        guard let requests = lock.withLock({ settings.demo || settings.signing == nil ? nil : SigningRequests.standard }) else { return }
+        let request = requests.pending()
+        guard request?.id != signingProgress?.id else { return }
+        signingProgress = request.map { SigningRequests.Progress(id: $0.id) }
+        if let request {
+            mirrorNote("signing: a key was asked for\(request.note.map { ": \($0)" } ?? "")")
+            // Said at once, with nobody shown it yet, so that whoever asked knows a host is here.
+            if let signingProgress { requests.report(signingProgress) }
+        }
+        for session in all() { session.signingRequested(request) }
+        // A viewer that connects from now on is told when it asks what this Mac has.
+        lock.withLock { pendingSigningRequest = request }
+    }
+
+    /// On `queue`: a viewer was shown the request, or its owner said no to it.
+    private func heardSigningAnswer(_ id: String, shown: Bool, from name: String) {
+        guard var progress = signingProgress, progress.id == id else { return }
+        if shown {
+            guard !progress.shown.contains(name) else { return }
+            progress.shown.append(name)
+        } else {
+            progress.declinedBy = name
+        }
+        signingProgress = progress
+        SigningRequests.standard.report(progress)
     }
 
     /// Ends the session of every viewer that has been removed from the list of paired viewers, so

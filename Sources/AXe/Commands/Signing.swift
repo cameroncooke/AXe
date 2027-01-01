@@ -5,8 +5,9 @@ import Foundation
 /// build for the owner's devices.
 ///
 /// The owner gives AXe an App Store Connect API key once (`add`), which goes into their Keychain,
-/// and makes a payload from it whenever an agent needs one (`payload`). The agent's Mac takes the
-/// payload in (`import`) and gets the flags its `xcodebuild` needs (`xcodebuild-flags`).
+/// and makes a payload from it whenever an agent needs one (`payload`). The agent's Mac asks the
+/// owner's paired device for the key (`request`) or takes a payload in (`import`), and gets the
+/// flags its `xcodebuild` needs (`xcodebuild-flags`).
 /// AXe for Mac's Signing settings run these same commands.
 struct SigningCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -21,7 +22,11 @@ struct SigningCommand: ParsableCommand {
           axe signing status
           axe signing remove
 
-        On the agent's Mac:
+        On the agent's Mac, when it is paired with your iPhone, iPad or Mac:
+          axe signing request --note "Install Notes on your iPhone"
+          xcodebuild ... $(axe signing xcodebuild-flags) build
+
+        On an agent's Mac that is not paired:
           axe signing import axe-signing.zip
           xcodebuild ... $(axe signing xcodebuild-flags) build
 
@@ -29,8 +34,95 @@ struct SigningCommand: ParsableCommand {
 
         The key is made in App Store Connect under Users and Access, Integrations, Team Keys. Anyone with the payload can sign as your team: revoke the key there when the agent is finished.
         """,
-        subcommands: [Add.self, Status.self, Payload.self, Remove.self, Import.self, XcodebuildFlags.self]
+        subcommands: [Add.self, Status.self, Payload.self, Remove.self, Import.self, Request.self, XcodebuildFlags.self]
     )
+
+    struct Request: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "On the agent's Mac: ask the owner for their signing key, and wait for the answer.",
+            discussion: """
+            The owner is asked in AXe Mirror on their iPhone or iPad, or in AXe for Mac, whichever is paired with this Mac and connected to it: they see this Mac's name and what the key is wanted for, and allow it or not. When they allow it, the key arrives over that connection and this command ends. Nothing is copied by hand.
+
+            A Mac that already has a key is not asked about again: the command says so and ends at once, so it is safe to run before every build.
+
+            It ends with status 0 only when this Mac has a key. --json prints one object: "outcome" is "ready", "declined" (the owner said not now: do not ask again unless they tell you to), "timedOut" or "noHost" (axe remote is not running here); "key" is the key's ID as a screen shows it; "shown" lists the devices that were shown the question; "message" says what to do next.
+
+            The owner's device has to be connected to this Mac to be shown the question. With the Developer VPN on, it is told with a notification even while the app is closed.
+            """
+        )
+
+        @Option(help: ArgumentHelp("What the key is wanted for, in a few words the owner will read, such as \"Install Notes on your iPhone\".", valueName: "text")) var note: String?
+        @Option(help: ArgumentHelp("How long to wait for an answer, from 5 to 3600.", valueName: "seconds")) var wait = 90
+        @Flag(help: "Print the result as one JSON object.") var json = false
+
+        func validate() throws {
+            guard (5...3600).contains(wait) else { throw ValidationError("--wait takes a number of seconds from 5 to 3600.") }
+        }
+
+        func run() throws {
+            let result = Self.ask(note: note, wait: wait, say: json ? { _ in } : { print($0, to: &standardError) })
+            if json {
+                print(String(decoding: try RemoteServices.encoder.encode(result), as: UTF8.self))
+            } else if result.outcome == .ready {
+                CLIOutput.message(result.message)
+            }
+            guard result.outcome == .ready else {
+                if json { throw ExitCode.failure }
+                throw SigningProblem(result.message)
+            }
+        }
+
+        /// Asks, and waits for a key, a no, or the time to run out. `say` is told how it is going.
+        static func ask(note: String?, wait: Int, keys: SigningImport = .standard, requests: SigningRequests = .standard,
+                        hostGrace: TimeInterval = 5, say: (String) -> Void = { _ in }) -> SigningRequestResult {
+            if let have = keys.current() { return .ready(have.summary.keyID, already: true) }
+            let request = MirrorSigningRequest(note: note)
+            // Stopped part way, the request is taken back, so that nobody is asked for a command that has gone.
+            let stops = [SIGINT, SIGTERM].map { number -> DispatchSourceSignal in
+                signal(number, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+                source.setEventHandler {
+                    requests.withdraw()
+                    Darwin.exit(130)
+                }
+                source.resume()
+                return source
+            }
+            defer {
+                stops.forEach { $0.cancel() }
+                [SIGINT, SIGTERM].forEach { signal($0, SIG_DFL) }
+                requests.withdraw()
+            }
+            let started = Date()
+            var written = Date.distantPast
+            var shown: [String] = []
+            var saidWaiting = false
+            while Date().timeIntervalSince(started) < TimeInterval(wait) {
+                if Date().timeIntervalSince(written) >= SigningRequests.beat {
+                    do { try requests.ask(request) } catch {
+                        return SigningRequestResult(outcome: .noHost, message: "The request could not be written on this Mac: \(error.localizedDescription)")
+                    }
+                    written = Date()
+                }
+                if let have = keys.current() { return .ready(have.summary.keyID, already: false) }
+                if let progress = requests.progress(of: request.id) {
+                    if progress.declinedBy != nil || progress.shown != shown {
+                        shown = progress.shown
+                        if let device = progress.declinedBy { return .declined(by: device, shown: shown) }
+                        say("Asked on \(SigningRequestResult.listed(shown)). Waiting for the owner to allow it there.")
+                    } else if shown.isEmpty, !saidWaiting {
+                        say("No paired device is connected to this Mac yet. The owner is asked as soon as one connects: tell them to open AXe Mirror, or AXe for Mac, and choose this Mac.")
+                    }
+                    saidWaiting = true
+                } else if Date().timeIntervalSince(started) >= hostGrace {
+                    // A host looks every second. One that has said nothing by now is not there.
+                    return .noHost
+                }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            return .timedOut(shown: shown, after: wait)
+        }
+    }
 
     struct Add: ParsableCommand {
         static let configuration = CommandConfiguration(
@@ -185,7 +277,7 @@ struct SigningCommand: ParsableCommand {
             One line, to put before the build action:
               xcodebuild -project App.xcodeproj -scheme App -destination "id=<device id>" $(axe signing xcodebuild-flags) build
 
-            xcodebuild signs in to Apple with the key, makes the development certificate and the profile, and registers the device if it is new. --json prints the flags as a list, "flags".
+            xcodebuild signs in to Apple with the key, makes the development certificate and the profile, and registers the device if it is new. The key's team is among the flags as DEVELOPMENT_TEAM: AXe asks Apple for it with the key the first time and remembers it, so a project needs no team of its own and the owner is not asked for one. --json prints the flags as a list, "flags", and the team as "team".
             """
         )
 
@@ -193,10 +285,22 @@ struct SigningCommand: ParsableCommand {
 
         func run() throws {
             guard let imported = SigningImport.standard.current() else {
-                throw SigningProblem("This Mac has no signing key. Take one in first: axe signing import <axe-signing.zip>, or axe signing import alone when \(SigningPayload.secretName) is set. Or ask the user to add their key in AXe Mirror, under Signing: it reaches this Mac when the app connects.")
+                throw SigningProblem("This Mac has no signing key. Ask the owner for theirs: axe signing request. Or take one in from a payload: axe signing import <axe-signing.zip>, or axe signing import alone when \(SigningPayload.secretName) is set.")
             }
-            let flags = SigningImport.xcodebuildFlags(keyID: imported.summary.keyID, issuerID: imported.summary.issuerID, keyPath: imported.file.path)
-            if json { return print(String(decoding: try RemoteServices.encoder.encode(FlagList(flags: flags)), as: UTF8.self)) }
+            // The key's team goes in with it, so a project with no team in it builds, and nobody
+            // is asked for an ID Apple can give. Without it the rest still stands.
+            var team: String?
+            do {
+                team = try SigningImport.standard.team()
+                if team == nil {
+                    print("The team has no certificate or App ID yet, so its ID could not be read from Apple. Add DEVELOPMENT_TEAM=<the ten-character team ID> to the build: ask the owner for it.", to: &standardError)
+                }
+            } catch {
+                print("The team's ID could not be read from Apple: \(error.localizedDescription) Add DEVELOPMENT_TEAM=<the ten-character team ID> to the build if the project has none: ask the owner for it.", to: &standardError)
+            }
+            let flags = SigningImport.xcodebuildFlags(keyID: imported.summary.keyID, issuerID: imported.summary.issuerID,
+                                                      keyPath: imported.file.path, team: team)
+            if json { return print(String(decoding: try RemoteServices.encoder.encode(FlagList(flags: flags, team: team)), as: UTF8.self)) }
             // $(…) splits on spaces and does nothing with quotes, so a path with a space cannot go through it.
             guard !imported.file.path.contains(where: \.isWhitespace) else {
                 throw SigningProblem("The key's path has a space in it, which a command line cannot take this way. Use axe signing xcodebuild-flags --json and pass each flag as its own argument.")
@@ -217,6 +321,8 @@ struct SigningCommand: ParsableCommand {
 
     struct FlagList: Codable, Equatable {
         var flags: [String]
+        /// The key's team, when Apple gave it: it is among the flags as DEVELOPMENT_TEAM.
+        var team: String?
     }
 }
 
@@ -234,6 +340,8 @@ struct SigningStatus: Codable, Equatable {
         var place: String?
         /// Its file, for one imported from a payload.
         var path: String?
+        /// The developer team it belongs to, for an imported one, once Apple has been asked.
+        var team: String?
     }
 
     var schema = SigningStatus.schema
@@ -249,7 +357,8 @@ struct SigningStatus: Codable, Equatable {
         }
         if let imported = place.current() {
             let key = imported.summary
-            status.imported = Key(keyID: key.keyID, issuerID: key.issuerID, added: key.added, shown: shown(key.keyID), path: imported.file.path)
+            status.imported = Key(keyID: key.keyID, issuerID: key.issuerID, added: key.added, shown: shown(key.keyID), path: imported.file.path,
+                                  team: place.knownTeam)
         }
         return status
     }

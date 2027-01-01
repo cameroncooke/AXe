@@ -6,7 +6,11 @@ import Observation
 @MainActor @Observable
 public final class SigningController {
     /// What `axe` keeps; nil until it has been read.
-    public private(set) var status: SigningStatus?
+    public private(set) var status: SigningStatus? {
+        didSet { if status != oldValue { onChange?(status) } }
+    }
+    /// Told when what `axe` keeps is read and found to have changed.
+    @ObservationIgnored public var onChange: (@MainActor (SigningStatus?) -> Void)?
     /// Something asked for is being done.
     public private(set) var busy = false
     /// The last thing that went wrong, for the person who asked.

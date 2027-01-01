@@ -34,6 +34,8 @@ targets:
       - Shared
       - path: ../Sources/AXe/Mirror/Shared/DeveloperPairing.swift
         group: Shared
+      - path: ../Sources/AXe/Mirror/Shared/SigningNotice.swift
+        group: Shared
     dependencies:
       - target: AXePacketTunnel
         embed: true
@@ -63,6 +65,8 @@ targets:
       - Relay
       - path: ../Sources/AXe/Mirror/Shared/DeveloperPairing.swift
         group: Shared
+      - path: ../Sources/AXe/Mirror/Shared/SigningNotice.swift
+        group: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cameroncooke.axevpnagent.tunnel
@@ -87,6 +91,8 @@ targets:
       - Relay
       - path: ../Sources/AXe/Mirror/Shared/DeveloperPairing.swift
         group: Shared
+      - path: ../Sources/AXe/Mirror/Shared/SigningNotice.swift
+        group: Shared
     dependencies:
       - package: IrohFFI
         product: IrohLib
@@ -106,6 +112,8 @@ targets:
       - Shared/VPNLink.swift
       - Relay
       - path: ../Sources/AXe/Mirror/Shared/DeveloperPairing.swift
+        group: Shared
+      - path: ../Sources/AXe/Mirror/Shared/SigningNotice.swift
         group: Shared
     dependencies:
       - package: IrohFFI

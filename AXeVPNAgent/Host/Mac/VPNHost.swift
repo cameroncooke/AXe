@@ -252,7 +252,28 @@ private actor Gate {
                 report(bytes, canResume: !holdFirstOpen)
             }
         }
-        defer { keepAlive.cancel(); reports.cancel() }
+        // Someone building on this Mac may be waiting for the signing key of the device's owner,
+        // whose app may be closed. The VPN is still connected then, so the device is told here,
+        // and shows a notification. Said again while it stands, as one datagram can be lost, and
+        // said to be over a few times for the same reason.
+        let signing = Task {
+            var told: String?
+            var overLeft = 0
+            while !Task.isCancelled {
+                guard current === connection else { return }
+                if let pending = SigningRequestFile.pendingID() {
+                    try? connection.sendDatagram(data: SigningNotice.asking(id: pending, mac: Host.current().localizedName).datagram)
+                    told = pending
+                    overLeft = 3
+                } else if let was = told {
+                    try? connection.sendDatagram(data: SigningNotice.over(id: was).datagram)
+                    overLeft -= 1
+                    if overLeft == 0 { told = nil }
+                }
+                try await Task.sleep(for: .seconds(2))
+            }
+        }
+        defer { keepAlive.cancel(); reports.cancel(); signing.cancel() }
         if holdFirstOpen {
             // The phone needs the first outgoing TCP packet before it can report the hold.
             guard try await link.recv().readExact(size: 1) == Data([2]) else { throw VPNLink.Failure.refused }

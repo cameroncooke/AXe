@@ -5,11 +5,13 @@
 // service, the code's path back, trying again, and being told nothing is needed.
 //
 //   axe-vpn-device-standin id KEY_FILE                 make a key if there is none; print its public ID
-//   axe-vpn-device-standin run KEY_FILE HOST_ID [--tap] [--record]
+//   axe-vpn-device-standin run KEY_FILE HOST_ID [--tap] [--record] [--no-pairing]
 //
 // --tap connects to the listing once, as Settings does when the Mac is tapped there, holds the
 // connection for three seconds and closes it. --record sends a made-up device record, as a
-// device sends its real one. It prints a line for each thing that happens.
+// device sends its real one. --no-pairing asks for no pairing, so the Mac offers none: for
+// checking what else the Mac says, such as that someone there waits for a signing key. It
+// prints a line for each thing that happens.
 import CryptoKit
 import Foundation
 import IrohLib
@@ -101,6 +103,17 @@ Task {
             try connection.sendDatagram(data: DeviceDiscoveryRecord(name: name, port: 49152, txt: txt).datagram())
             print("record sent")
         }
+        // What the Mac says about a signing key someone there is waiting for, as the device's
+        // VPN extension hears it among the Mac's keepalives.
+        Task {
+            while let bytes = try? await connection.readDatagram() {
+                switch SigningNotice(datagram: bytes) {
+                case .asking(let id, let mac): print("signing asking \(id) \(mac ?? "")")
+                case .over(let id): print("signing over \(id)")
+                case nil: break
+                }
+            }
+        }
         let relay = PhonePairingRelay(notice: { notice in
             switch notice {
             case .code(let code, let mac): print("code \(code) \(mac ?? "")")
@@ -130,7 +143,7 @@ Task {
                 tcp.start(queue: .global())
             }
         })
-        relay.start(endpoint: endpoint, hostID: hostID)
+        if !options.contains("--no-pairing") { relay.start(endpoint: endpoint, hostID: hostID) }
         _ = await connection.closed()
         print("vpn closed")
         relay.stop()

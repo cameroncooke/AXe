@@ -19,12 +19,39 @@ public struct KeptSigningKey: Codable, Equatable, Sendable {
     }
 }
 
+/// The key that is kept, without its private part: what a screen shows.
+public struct SigningKeySummary: Equatable, Sendable {
+    public var keyID: String
+    public var issuerID: String
+    public var added: Date
+    /// The team it was made for by signing in here; nil for a key added by hand.
+    public var madeFor: String?
+
+    public init(keyID: String, issuerID: String, added: Date, madeFor: String? = nil) {
+        self.keyID = keyID
+        self.issuerID = issuerID
+        self.added = added
+        self.madeFor = madeFor
+    }
+
+    public init(_ kept: KeptSigningKey) {
+        self.init(keyID: kept.key.keyID, issuerID: kept.key.issuerID, added: kept.added, madeFor: kept.madeFor)
+    }
+}
+
 /// Where the key is kept. A platform that keeps one sets `MirrorPlatform.signingKeys`; without
-/// it the app has no Signing at all, which is a Mac viewer and a test.
+/// it the app has no Signing at all, which is a test.
 public protocol SigningKeyBox: AnyObject {
     func load() -> KeptSigningKey?
     func save(_ key: KeptSigningKey) throws
     func remove()
+    /// Which key is kept, for a screen. A place where reading the key itself is slow, or asks
+    /// its owner, answers this without reading it.
+    func summary() -> SigningKeySummary?
+}
+
+extension SigningKeyBox {
+    public func summary() -> SigningKeySummary? { load().map(SigningKeySummary.init) }
 }
 
 /// The device's Keychain: readable only while the device is unlocked, never backed up and never
@@ -71,6 +98,8 @@ public final class MemorySigningKeyBox: SigningKeyBox {
 public enum SigningSend: Equatable, Sendable {
     case key(MirrorSigningKey)
     case removal(MirrorSigningRemoval)
+    /// The owner said not now to what the Mac asked.
+    case decline(MirrorSigningDecline)
 }
 
 /// How signing stands with one Mac, for its row and its screen.
@@ -81,8 +110,10 @@ public enum SigningStanding: Equatable, Sendable {
     case noKey
     /// This device keeps no key; the Mac was given one another way.
     case macHasOwn(String)
-    /// This Mac is not to sign.
+    /// This Mac has not been given the key. It asks when it needs it.
     case off
+    /// This Mac is asking for the key now, and its owner has not answered.
+    case asking
     /// The key is on its way, or the Mac has not yet said what it has.
     case settingUp
     /// The Mac has this device's key.
@@ -95,6 +126,7 @@ public enum SigningStanding: Equatable, Sendable {
         switch self {
         case .unavailable(_, let needsUpdate): needsUpdate ? "Older AXe. Update it there." : "Not available"
         case .noKey, .off: "Off"
+        case .asking: "Asking…"
         case .macHasOwn: "Has its own key"
         case .settingUp: "Setting up…"
         case .ready: "Ready"

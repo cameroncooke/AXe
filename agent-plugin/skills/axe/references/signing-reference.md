@@ -1,24 +1,43 @@
 # Signing a build on a Mac with none of the user's certificates
 
-A Mac in the cloud has no Apple account in Xcode and no certificates, so a device build fails to sign there. `axe signing` carries an App Store Connect API key from the user's Mac to that one. `xcodebuild` signs in to Apple with the key and makes the development certificate and profile itself.
+A Mac in the cloud has no Apple account in Xcode and no certificates, so a device build fails to sign there. `axe signing` gets it the user's App Store Connect API key: asked for from here and allowed in the user's app, or handed over as a payload. `xcodebuild` signs in to Apple with the key and makes the development certificate and profile itself.
 
 The key lets its holder manage the team's signing. Never print its contents, commit it, or copy it anywhere but where these commands put it.
 
-## On the Mac that builds (the usual case for an agent)
+## Ask for the key (the usual case for an agent on a cloud Mac)
 
-The user gives you `axe-signing.zip`, made by `axe signing payload` or AXe for Mac.
+Before a build for a real device, or an archive or export, on a Mac that is not the user's own:
 
 ```bash
-axe signing import <path to axe-signing.zip>   # puts the key in ~/.axe/signing, deletes the zip
+axe signing request --note "Install <App> on your iPhone" --json
 xcodebuild -project <project> -scheme <scheme> -destination "id=<device id>" \
   -derivedDataPath build $(axe signing xcodebuild-flags) build
 xcrun devicectl device install app --device <device id> build/Build/Products/Debug-iphoneos/<App>.app
 ```
 
-- With no file, `axe signing import` reads the payload from the environment variable `AXE_SIGNING_PAYLOAD`, which is how a saved cloud environment hands it to each machine it starts. If `axe signing xcodebuild-flags` says no key has been imported and that variable is set, run `axe signing import` and try again. Never print the variable.
-- `import` reads only the key from the zip and runs nothing in it. `--keep` leaves the zip; otherwise it is deleted, because it holds the key. If you unzipped it first, delete that folder too, and check neither is staged in git.
-- `xcodebuild-flags` prints one line: `-allowProvisioningUpdates -allowProvisioningDeviceRegistration -authenticationKeyPath <file> -authenticationKeyID <id> -authenticationKeyIssuerID <id> CODE_SIGN_STYLE=Automatic`. `--json` gives them as a list, `flags`, for a path with a space in it.
-- The project needs a `DEVELOPMENT_TEAM`. If none is set, ask the user for the team ID; do not guess one.
+`request` asks the user for their key and waits. They are asked in AXe Mirror on their iPhone or iPad, or in AXe for Mac on their own Mac, whichever is paired with this Mac and connected to it: a prompt names this Mac, shows your note, and offers Allow or Not Now. On Allow the key comes over that paired, encrypted connection and `axe remote` here puts it in `~/.axe/signing`. Nothing is uploaded or pasted. The build is signed here, by `xcodebuild`, with that key; the user's device signs nothing.
+
+- **Once per Mac, not once per build.** This Mac keeps the key. With a key here already, `request` answers `ready` at once (`"already": true`) and nobody is asked, so run it before every device build without thinking about it. A new cloud Mac starts with no key, so it asks once, and so does one the user had to pair with again, even if they allowed it before. Never remove a key that is here in order to ask again.
+- **Not for simulator builds.** They need no signing; do not ask for the key until a device build or a packaged build is what the user wants.
+- `--note` is one short line saying what the key is for, in the user's words for it ("Install Notes on your iPhone"). They read it as you wrote it, so no paths or flags.
+- `--wait <seconds>` is how long to wait for the answer: 90 unless given, 5 to 3600. Say in the chat that a question is waiting in their app, since a user who is not looking at it will not see it. With their Developer VPN on, the phone is told with a notification even while AXe Mirror is closed. Where this Mac stops its background work when your turn ends, as some cloud agents' Macs do, do not end the turn to wait for the answer: the host that takes the key in stops with it. Wait here with a longer `--wait`.
+- It ends with status 0 only when this Mac has a key. `--json` prints one object with `outcome`, a `message` saying what to do next, `key` (the ID, mostly hidden) and `shown` (the devices that were asked):
+
+  | `outcome` | What it means | What to do |
+  | --- | --- | --- |
+  | `ready` | This Mac has a key. | Build with `$(axe signing xcodebuild-flags)`. |
+  | `declined` | The user tapped Not Now. | Stop. Tell them the build needs it, and do not ask again unless they tell you to. |
+  | `timedOut` | Nobody answered. `shown` empty: no paired device was connected. | Tell the user to open AXe Mirror, or AXe for Mac, and choose this Mac, then run it again. |
+  | `noHost` | `axe remote` is not running here, so nobody could be asked. | `axe remote service start server`, pair the user's device ([mirror-reference.md](mirror-reference.md)), run it again. |
+
+- A user with no key yet is told so in the app and asked again once they have one: in AXe Mirror, Signing, Sign In to Apple; in AXe for Mac, Settings › Signing. You never sign in for the user or ask for their Apple password or code.
+- The user can let a Mac have the key without being asked each time (Allow Without Asking, per Mac, off unless they turn it on), and can take the key back at any time. So read the flags again for each build, and do not copy the key file anywhere else.
+- A host started with `--allow-unpaired` or `--demo` takes no key.
+
+For every build, however the key got here:
+
+- `xcodebuild-flags` prints one line: `-allowProvisioningUpdates -allowProvisioningDeviceRegistration -authenticationKeyPath <file> -authenticationKeyID <id> -authenticationKeyIssuerID <id> CODE_SIGN_STYLE=Automatic`. Leave `$(axe signing xcodebuild-flags)` unquoted, so the shell passes each flag as its own argument: in quotes, or handed to a program as one string, `xcodebuild` takes the whole line as one unknown option. `--json` gives them as a list, `flags`, for a script that builds its own argument list or a path with a space in it. With no key here it fails and names `axe signing request`.
+- The flags carry the key's team as `DEVELOPMENT_TEAM=<id>`, so a project with no team in it builds and the user is not asked for one. AXe reads it from Apple with the key the first time and keeps it (`team` in `axe signing xcodebuild-flags --json`, and under `imported` in `axe signing status --json`). Only when the command says on standard error that the team could not be read, a team with no certificate or App ID yet or a key Apple refuses, ask the user for their ten-character team ID and add `DEVELOPMENT_TEAM=<id>` yourself. Do not guess one.
 - `errSecInternalComponent` while signing means the keychain is locked. Make and unlock a build keychain, make it the default, and build once more:
 
   ```bash
@@ -30,17 +49,20 @@ xcrun devicectl device install app --device <device id> build/Build/Products/Deb
 
 - If signing still fails, report the exact error. Do not try other signing methods: the user chose this one.
 - `axe signing status` says which key is here, with most of its ID hidden. `axe signing remove` deletes it when the work is done.
+- The device has to be reachable from this Mac first. For a device somewhere else, see the developer VPN in [mirror-reference.md](mirror-reference.md).
+
+## A payload the user gave you
+
+The other way a key arrives, for a Mac the user's app is not connected to, or one with no `axe remote`:
+
+```bash
+axe signing import <path to axe-signing.zip>   # puts the key in ~/.axe/signing, deletes the zip
+```
+
+- The user makes `axe-signing.zip` with `axe signing payload` or AXe for Mac and attaches it to the chat. After `import`, build as above.
+- With no file, `axe signing import` reads the payload from the environment variable `AXE_SIGNING_PAYLOAD`, which is how a saved cloud environment hands it to each machine it starts. If `axe signing xcodebuild-flags` says there is no key and that variable is set, run `axe signing import` and try again. Never print the variable.
+- `import` reads only the key from the zip and runs nothing in it. `--keep` leaves the zip; otherwise it is deleted, because it holds the key. If you unzipped it first, delete that folder too, and check neither is staged in git.
 - No `axe` on that Mac: the zip's own `INSTRUCTIONS.md` and `setup.sh` do the same job, to the same place.
-- The device has to be reachable from that Mac first. For a device somewhere else, see the developer VPN in [mirror-reference.md](mirror-reference.md).
-
-## A key sent from the user's phone
-
-The user can keep the key in the AXe Mirror app instead, under Signing, where they sign in to Apple and the app has the key made, or add one by hand. The app sends it to each Mac it is paired with when it connects, and `axe remote` on that Mac puts it in the same place as `axe signing import`. Nothing is imported by hand:
-
-- `axe signing status` shows it as imported, and `$(axe signing xcodebuild-flags)` works as above.
-- If `xcodebuild-flags` says the Mac has no signing key, and the user has no zip for you, ask them to open Signing in AXe Mirror, sign in to Apple there (or add a key by hand) and connect to this Mac. `axe remote` has to be running here, and the app paired with it ([mirror-reference.md](mirror-reference.md)).
-- The user can take the key back from the app at any time, so read the flags again for each build; do not copy the key file anywhere else.
-- A host started with `--allow-unpaired` or `--demo` takes no key.
 
 ## On the user's own Mac
 

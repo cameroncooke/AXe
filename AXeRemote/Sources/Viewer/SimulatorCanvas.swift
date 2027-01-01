@@ -57,6 +57,8 @@ struct SimulatorCanvas: View {
                     }
                     StreamScreen(destination: model.viewer.destination(for: host), model: model.viewer, session: session, chrome: .platform, onPairAgain: pairAgain)
                         .buttonStyle(TouchButtonStyle())
+                        // The Mac in this window asks for the signing key here, in the system's own alert.
+                        .asksToSign(model: model.viewer, hostID: host.id)
                         // At a zoom the picture has exactly its room; fitted, the shared screen fits it itself.
                         .frame(width: zoom == nil ? content.width : picture.width, height: zoom == nil ? content.height : picture.height)
                         .opacity(idle ? 0 : 1)

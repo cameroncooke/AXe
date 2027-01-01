@@ -31,6 +31,25 @@ struct SigningImport: Sendable {
         return (SigningKeySummary(keyID: found.keyID, issuerID: found.issuerID, added: found.made), file)
     }
 
+    private var teamFile: URL { folder.appending(path: "team") }
+
+    /// The team's ID as it was found before, without asking anybody.
+    var knownTeam: String? {
+        guard let saved = try? String(contentsOf: teamFile, encoding: .utf8), SigningTeam.isTeamID(saved) else { return nil }
+        return saved
+    }
+
+    /// The team the key here belongs to: asked of Apple with the key the first time, and kept
+    /// beside the key from then on. Nil when there is no key, or the team has nothing yet that
+    /// names it. A new key starts again, since `save` empties the folder.
+    func team(find: (SigningKey) throws -> String? = { try SigningTeam.find(for: $0) }) throws -> String? {
+        if let knownTeam { return knownTeam }
+        guard let have = current(), let text = try? String(contentsOf: have.file, encoding: .utf8) else { return nil }
+        guard let found = try find(try SigningKey(keyID: have.summary.keyID, issuerID: have.summary.issuerID, privateKey: text)) else { return nil }
+        try? PrivateFiles.write(Data(found.utf8), to: teamFile)
+        return found
+    }
+
     @discardableResult
     func remove() throws -> Bool {
         guard FileManager.default.fileExists(atPath: folder.path) else { return false }
@@ -40,10 +59,10 @@ struct SigningImport: Sendable {
 
     /// What `xcodebuild` is given to sign with the key: it signs in to Apple with it, and makes
     /// the certificate and the profile the build needs, registering the device if it is new.
-    static func xcodebuildFlags(keyID: String, issuerID: String, keyPath: String) -> [String] {
+    static func xcodebuildFlags(keyID: String, issuerID: String, keyPath: String, team: String? = nil) -> [String] {
         ["-allowProvisioningUpdates", "-allowProvisioningDeviceRegistration",
          "-authenticationKeyPath", keyPath, "-authenticationKeyID", keyID, "-authenticationKeyIssuerID", issuerID,
-         "CODE_SIGN_STYLE=Automatic"]
+         "CODE_SIGN_STYLE=Automatic"] + (team.map { ["DEVELOPMENT_TEAM=\($0)"] } ?? [])
     }
 }
 
@@ -250,7 +269,9 @@ enum SigningPayload {
         1. Run `xcrun devicectl list devices` and find my device. If it is not listed as
            connected, stop and tell me; do not continue.
         2. Find the app's project or workspace, its scheme, and its DEVELOPMENT_TEAM. If no team
-           is set in the project, stop and ask me for the team ID.
+           is set in the project and this Mac has `axe`, `axe signing xcodebuild-flags` prints the
+           flags below with DEVELOPMENT_TEAM added: use those. Otherwise stop and ask me for the
+           team ID.
         3. Build for the device with automatic signing:
 
                xcodebuild -project <project> -scheme <scheme> -destination "id=<device id>" -derivedDataPath build \\

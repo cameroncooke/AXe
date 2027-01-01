@@ -293,7 +293,7 @@ The app has its own copy of `axe` inside, the one it was released with, and the 
 
 Pick an app in the sidebar for its builds, in a table. Builds published in groups are under their group, a row that opens: the group with the newest build starts open, and a group lists its eight newest builds with the older ones behind one row. An app whose builds are all in one group, or in none, is listed without group rows, and the group is described in the inspector. The inspector shows the build picked: what is new, its sizes, what it needs and its ID. A Mac cannot install an iOS build, so in place of Install there is Send to iPhone, which offers the build in AXe Mirror on every iPhone and iPad connected to that Mac at that moment, as a build published just now is offered (the host prints `buildPassedOn`, with `to`), and says which devices were offered it. It needs AXe Mirror 1.3 or later. When that Mac serves its builds as web pages at an HTTPS address (`--web-url`), Install Code shows the build's page as a code to scan with a phone's camera.
 
-Settings > Signing keeps the key a cloud agent signs your builds with and makes the payload you hand it ([Signing on a Mac with none of your certificates](#signing-on-a-mac-with-none-of-your-certificates)). Settings > Advanced can point the app at another `axe`, and can put the one inside on your `PATH`. It needs an Apple silicon Mac with macOS 14.5 or later. The source is in [AXeRemote/](AXeRemote/README.md).
+Settings > Signing keeps the key a cloud agent signs your builds with, lists the Macs that may have it, and makes a payload to hand over by hand ([Signing on a Mac with none of your certificates](#signing-on-a-mac-with-none-of-your-certificates)). Settings > Advanced can point the app at another `axe`, and can put the one inside on your `PATH`. It needs an Apple silicon Mac with macOS 14.5 or later. The source is in [AXeRemote/](AXeRemote/README.md).
 
 ## Displays, hinge and rotation
 
@@ -514,9 +514,30 @@ The [AXe Mirror Dev handoff](AXeMirror/DEVELOPER-VPN.md#changeover-to-axe-mirror
 
 ### Signing on a Mac with none of your certificates
 
-A cloud Mac starts from an image: no Apple account in Xcode, no certificates, no profiles. A device build made there cannot be signed until it has something of yours. `axe signing` gives it an App Store Connect API key, with which `xcodebuild` signs in to Apple and makes the development certificate and the profile itself. You give AXe the key once and it stays in your Keychain; each agent gets a payload made from it.
+A cloud Mac starts from an image: no Apple account in Xcode, no certificates, no profiles. A device build made there cannot be signed until it has something of yours. `axe signing` gives it an App Store Connect API key, with which `xcodebuild` signs in to Apple and makes the development certificate and the profile itself. You give AXe the key once and it stays in your Keychain. An agent that needs it asks, and you allow it in the app; or you hand the agent a payload made from it.
 
-On your Mac:
+#### The agent asks, you allow
+
+The cloud Mac runs `axe remote`, and your iPhone, iPad or Mac is paired with it: that is the connection the key travels on. On the cloud Mac, before a build for a real device, the agent runs:
+
+```bash
+axe signing request --note "Install Notes on your iPhone"
+xcodebuild -project App.xcodeproj -scheme App -destination "id=$DEVICE_UDID" \
+  $(axe signing xcodebuild-flags) build
+```
+
+AXe Mirror on your iPhone or iPad, or AXe for Mac on your own Mac, whichever is connected to that cloud Mac, asks **Let <Mac> sign builds?** with the agent's note under it. **Allow** sends your key over the paired, encrypted connection, and `axe remote` on the cloud Mac puts it where `axe signing import` would; **Not Now** tells the agent no, and it is told not to ask again. The build is signed on the cloud Mac, by `xcodebuild`, with the key. Your device signs nothing.
+
+- **Once for each cloud Mac, not for each build.** The cloud Mac keeps the key, and `axe signing request` on a Mac that has one answers at once without asking anybody, so an agent can run it before every build. A new cloud Mac has no key and asks once, and so does one started from a saved copy of a Mac you allowed before: a Mac you pair with again is asked about again.
+- **Allow Without Asking** is a switch for each Mac, in that Mac's Signing section in AXe Mirror and under Settings › Signing in AXe for Mac. It is off unless you turn it on. On, that Mac is given the key whenever it asks, which suits a product that starts a new cloud Mac under the same pairing. Nothing is sent to any Mac that has not asked.
+- **When you are not looking at the app**, AXe for Mac posts a notification. On an iPhone or iPad with the Developer VPN on to that Mac, the phone posts one even while AXe Mirror is closed, and tapping it opens the question. With the VPN off and the app closed nothing reaches the phone: open the app, and the agent's `--wait` (90 seconds unless given, up to an hour) is how long it keeps asking.
+- **Your team ID is found for you.** `axe signing xcodebuild-flags` asks Apple, with the key, which team it belongs to, remembers it, and adds `DEVELOPMENT_TEAM` to the flags, so an app the agent made from nothing needs no team of its own. A team with no certificate or App ID yet has nothing to read it from: then the command says so and the agent asks you.
+- `--json` prints `outcome`: `ready`, `declined`, `timedOut` (with `shown`, the devices that were asked) or `noHost` (`axe remote` is not running there). It ends with status 0 only when the Mac has a key.
+- The first time, your app needs a key to give: **Sign In to Apple…** in AXe Mirror's Signing, or in AXe for Mac's Settings › Signing, described below. Asked with none, the app says so and asks again once there is one.
+
+#### A payload, by hand
+
+For a Mac your app is not connected to, or one without `axe remote`. On your Mac:
 
 ```bash
 axe signing add --key ~/Downloads/AuthKey_2X9R4HXF34.p8 --issuer-id <issuer id>
@@ -539,9 +560,9 @@ xcodebuild -project App.xcodeproj -scheme App -destination "id=$DEVICE_UDID" \
 
 An agent product that saves a machine's set-up can hand the key to every new agent without a zip: `axe signing payload --secret` prints the payload as one line to store as the secret `AXE_SIGNING_PAYLOAD`, and `axe signing import` with no file takes it in. [A cloud Mac that starts ready](#a-cloud-mac-that-starts-ready) has the whole set-up.
 
-With no Mac of your own, AXe Mirror hands the key over instead. In the app, open **Signing** on the home screen and tap **Sign In to Apple…**: you sign in on Apple's page and the app has Apple make a key for it, as AXe for Mac does. It is a key of its own, not the Mac's: Apple hands a key over once, to whoever made it. **Add a Key by Hand…** takes one you made yourself: the `.p8` from Files, with its key ID (read from the file's name) and the issuer ID. Either way the app keeps it in the device's Keychain. Each Mac you pair is sent the key the next time the app connects to it, over the same paired, encrypted connection as everything else, and `axe remote` on that Mac puts it where `axe signing import` would. From then on `$(axe signing xcodebuild-flags)` works there with nothing imported by hand, and `axe signing status` shows the key. A Mac's own **Signing** section turns it off for that Mac, which takes the key back from it; **Revoke Key…** signs in to Apple and switches the key off, and takes it back from every Mac as the app next connects to each; **Remove From This iPhone Only** takes it back and leaves it working at Apple. The app only ever takes back the key it sent. A Mac takes a key from a device it is paired with and no other: a host started with `--allow-unpaired` or `--demo` takes none. A Mac on an AXe from before this shows Older AXe in the app, and is sent nothing until its AXe is updated.
+With no Mac of your own, AXe Mirror is where the key is kept. In the app, open **Signing** on the home screen and tap **Sign In to Apple…**: you sign in on Apple's page and the app has Apple make a key for it, as AXe for Mac does. It is a key of its own, not the Mac's: Apple hands a key over once, to whoever made it. **Add a Key by Hand…** takes one you made yourself: the `.p8` from Files, with its key ID (read from the file's name) and the issuer ID. Either way the app keeps it in the device's Keychain, and a Mac is given it when [it asks and you allow it](#the-agent-asks-you-allow). From then on `$(axe signing xcodebuild-flags)` works there with nothing imported by hand, and `axe signing status` shows the key. A Mac's own **Signing** section turns it off for that Mac, which takes the key back from it; **Revoke Key…** signs in to Apple and switches the key off, and takes it back from every Mac as the app next connects to each; **Remove From This iPhone Only** takes it back and leaves it working at Apple. The app only ever takes back the key it sent. A Mac takes a key from a device it is paired with and no other: a host started with `--allow-unpaired` or `--demo` takes none. A Mac on an AXe from before this shows Older AXe in the app, and is sent nothing until its AXe is updated.
 
-Anyone with the payload, as a zip or as a secret, can sign as your team. The same goes for a Mac the app has sent the key to. Send it to nobody but your agent, and revoke the key when the agent is finished, with **Revoke** in either app or in App Store Connect: removing it from AXe alone does not stop a payload already made from working. See the [signing reference](agent-plugin/skills/axe/references/signing-reference.md).
+Anyone with the payload, as a zip or as a secret, can sign as your team. The same goes for a Mac you allowed to have the key. Send it to nobody but your agent, and revoke the key when the agent is finished, with **Revoke** in either app or in App Store Connect: removing it from AXe alone does not stop a payload already made from working. See the [signing reference](agent-plugin/skills/axe/references/signing-reference.md).
 
 ### A cloud Mac that starts ready
 

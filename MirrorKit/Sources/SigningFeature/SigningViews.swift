@@ -8,9 +8,13 @@ import UniformTypeIdentifiers
 // paired with, so a Mac with no Apple account of its own, a cloud agent's, can sign builds for
 // this device (`MirrorSigning.swift`).
 //
+// A Mac is never given the key unasked. Whoever builds on it asks (`axe signing request`), and
+// this device's owner is shown who is asking and allows it or not (`asksToSign`), unless they
+// have said that Mac need not ask.
+//
 // There are two screens, and what is on each follows from where it is reached. A Mac's screen
-// has a Signing section that is about that Mac and nothing else: whether it signs. What is true
-// of every Mac (the key, which Macs use it, what a newly paired one gets) is on a screen reached
+// has a Signing section that is about that Mac and nothing else: whether it signs, and whether
+// it has to ask. What is true of every Mac (the key, which Macs use it) is on a screen reached
 // from the app's first screen, outside any one Mac.
 
 /// Signing as a Mac's screen shows it, beside Simulators and Apps (`HubDoor`).
@@ -29,6 +33,56 @@ public enum SigningSymbol {
     public static let name = "checkmark.seal.fill"
 }
 
+extension View {
+    /// Asks this device's owner whether the Mac that is connected may have their signing key,
+    /// when someone building on that Mac asks for it. Put on the screen that has the Mac's
+    /// connection: the question is only ever about the Mac in front.
+    @MainActor
+    public func asksToSign(model: MirrorModel, hostID: String) -> some View {
+        modifier(SigningQuestion(model: model, hostID: hostID))
+    }
+}
+
+/// The question, as the system's own alert on each platform.
+private struct SigningQuestion: ViewModifier {
+    let model: MirrorModel
+    let hostID: String
+    /// The request that found no key here, once its owner has been told to add one.
+    @State private var toldNoKey: String?
+
+    func body(content: Content) -> some View {
+        let name = model.hosts.first { $0.id == hostID }?.name ?? "This Mac"
+        let request = model.signingRequests[hostID]
+        let hasKey = model.signingKey != nil
+        content
+            .alert("Let \(name) sign builds?", isPresented: Binding(get: { request != nil && hasKey }, set: { _ in })) {
+                Button("Allow") { model.answerSigningRequest(true, for: hostID) }
+                    .keyboardShortcut(.defaultAction)
+                Button("Not Now", role: .cancel) { model.answerSigningRequest(false, for: hostID) }
+            } message: {
+                Text(Self.message(for: request, device: MirrorPlatform.current.deviceWord))
+            }
+            .alert("\(name) wants to sign builds", isPresented: Binding(
+                get: { request != nil && !hasKey && toldNoKey != request?.id }, set: { _ in })) {
+                Button("OK") { toldNoKey = request?.id }
+            } message: {
+                Text("It needs a signing key, and there is none here yet. Add one \(MirrorPlatform.current.signingPlace), and you are asked again.")
+            }
+            // Whoever is looking elsewhere is told that a question waits.
+            .onChange(of: request?.id) { _, id in
+                guard id != nil else { return }
+                MirrorPlatform.current.notify("\(name) wants to sign a build", "Open \(MirrorPlatform.current.product.title) to allow it.")
+            }
+    }
+
+    /// What allowing means, then what the key is wanted for, in the words of whoever asked.
+    static func message(for request: MirrorSigningRequest?, device: String) -> String {
+        let means = "It is given your signing key, and keeps it until you take it back."
+        guard let note = request?.note else { return means }
+        return "\(means)\n\nIt says: “\(note)”"
+    }
+}
+
 /// How signing stands with a Mac, in a few words for its row.
 private struct SigningStatus: View {
     let standing: SigningStanding
@@ -36,7 +90,7 @@ private struct SigningStatus: View {
     var body: some View {
         switch standing {
         case .ready: Text(standing.words).foregroundStyle(.green)
-        case .unavailable, .failed: Text(standing.words).foregroundStyle(.orange)
+        case .unavailable, .failed, .asking: Text(standing.words).foregroundStyle(.orange)
         default: Text(standing.words)
         }
     }
@@ -76,11 +130,14 @@ private struct MacSigning: View {
             .accessibilityIdentifier("signing.unavailable")
         case .noKey, .macHasOwn:
             SigningIntro(text: "Sign in to Apple so \(host.name) can sign apps for this \(MirrorPlatform.current.deviceWord).",
-                         note: { if case .macHasOwn(let keyID) = standing { "\(host.name) already has key \(MirrorSigningKey.short(keyID)), added there." } else { nil } }(),
+                         note: {
+                             if case .macHasOwn(let keyID) = standing { return "\(host.name) already has key \(MirrorSigningKey.short(keyID)), added there." }
+                             return model.signingRequests[hostID] == nil ? nil : "\(host.name) is asking to sign a build now."
+                         }(),
                          signIn: { signingIn = true }) {
                 adding = true
             }
-        case .off, .settingUp, .ready, .failed:
+        case .off, .asking, .settingUp, .ready, .failed:
             Form {
                 Section {
                     heading(host, standing)
@@ -92,9 +149,15 @@ private struct MacSigning: View {
                     Toggle("Sign builds for this \(MirrorPlatform.current.deviceWord)", isOn: Binding(
                         get: { model.signs(host) }, set: { model.setSigns($0, for: hostID) }))
                         .accessibilityIdentifier("signing.mac.on")
+                    Toggle("Allow Without Asking", isOn: Binding(
+                        get: { model.signsUnasked(host) }, set: { model.setSignsUnasked($0, for: hostID) }))
+                        .accessibilityIdentifier("signing.mac.unasked")
                 } footer: {
                     if case .failed(let why) = standing {
                         Text("\(host.name) did not keep the key. \(why)").foregroundStyle(.orange)
+                    } else {
+                        Text(model.signsUnasked(host) ? "\(host.name) is given your key whenever it asks."
+                                                      : "\(host.name) asks you each time it needs your key.")
                     }
                 }
                 if let key = model.signingKey {
@@ -127,8 +190,12 @@ extension MacSigning {
             return SigningHero(width: 200, title: "Setting up…", text: "Sending your key to \(host.name).")
         case .failed:
             return SigningHero(scene: .trouble, width: 200, title: "Needs attention", text: "\(host.name) cannot sign apps for this \(device) yet.")
+        case .asking:
+            return SigningHero(scene: .signingOff, width: 200, title: "\(host.name) is asking", text: "It wants your key, to sign apps for this \(device).")
         default:
-            return SigningHero(scene: .signingOff, width: 200, title: "Off", text: "\(host.name) does not sign apps for this \(device).")
+            return SigningHero(scene: .signingOff, width: 200, title: "Off",
+                               text: model.signsUnasked(host) ? "\(host.name) is given your key when it needs to sign apps for this \(device)."
+                                                              : "\(host.name) asks you when it needs to sign apps for this \(device).")
         }
     }
 }
@@ -266,7 +333,7 @@ public struct SigningSettings: View {
                         .accessibilityIdentifier("signing.key")
                     }
                     if !model.hosts.isEmpty {
-                        Section("Signs builds on") {
+                        Section {
                             ForEach(model.hosts) { host in
                                 if model.signingStanding(for: host.id).isUnavailable {
                                     LabeledContent(host.name, value: "Older AXe")
@@ -274,11 +341,11 @@ public struct SigningSettings: View {
                                     Toggle(host.name, isOn: Binding(get: { model.signs(host) }, set: { model.setSigns($0, for: host.id) }))
                                 }
                             }
+                        } header: {
+                            Text("Signs builds on")
+                        } footer: {
+                            Text("A Mac asks you before it is given the key.")
                         }
-                    }
-                    Section("When I pair a new Mac") {
-                        Toggle("Send it the key", isOn: Binding(get: { model.sendsKeyToNewMacs }, set: { model.sendsKeyToNewMacs = $0 }))
-                            .accessibilityIdentifier("signing.newMacs")
                     }
                     Section {
                         // Revoking needs a sign-in, and whoever cannot sign in can still stop keeping the key.
@@ -324,7 +391,7 @@ public struct SigningSettings: View {
 }
 
 extension SigningStanding {
-    var isUnavailable: Bool {
+    public var isUnavailable: Bool {
         if case .unavailable = self { true } else { false }
     }
 }

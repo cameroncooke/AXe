@@ -11,6 +11,11 @@ import Foundation
 // between, a relay included. The viewer asks what the Mac has (`signingAsk`), and sends the key
 // (`signingKey`) or takes back one it sent before (`signingRemove`); the Mac answers each with
 // what it then has (`signingState`), never with the key itself.
+//
+// A Mac never gets the key unasked. Whoever builds on it asks for it (`axe signing request`), the
+// Mac says so in its state (`MirrorSigningState.request`), which it also sends unasked the moment
+// a request is made, and the device's owner is shown who is asking and allows it or does not
+// (`signingDecline`). The owner can say of one Mac that it need not ask.
 
 extension MirrorMessage {
     /// Viewer to host: which signing key does this Mac have? No payload.
@@ -22,6 +27,9 @@ extension MirrorMessage {
     /// Viewer to host: stop signing with the key of this ID, a `MirrorSigningRemoval` (JSON). A Mac
     /// that has another key, or none, keeps what it has.
     public static let signingRemove: UInt8 = 65
+    /// Viewer to host: its owner will not hand the key over for this request, a
+    /// `MirrorSigningDecline` (JSON). Whoever asked on the Mac is told, and stops waiting.
+    public static let signingDecline: UInt8 = 66
 }
 
 /// An App Store Connect API key, checked: whoever holds one of these holds something
@@ -104,12 +112,55 @@ public struct MirrorSigningState: Codable, Equatable, Sendable {
     public var issuerID: String?
     /// Why the key just sent was not kept, when it was not.
     public var problem: String?
+    /// Someone building on the Mac is waiting for a key: the device's owner is asked for theirs.
+    public var request: MirrorSigningRequest?
 
-    public init(keyID: String? = nil, issuerID: String? = nil, problem: String? = nil) {
+    public init(keyID: String? = nil, issuerID: String? = nil, problem: String? = nil, request: MirrorSigningRequest? = nil) {
         self.keyID = keyID
         self.issuerID = issuerID
         self.problem = problem
+        self.request = request
     }
+}
+
+/// A Mac asking its paired devices for their owner's signing key, on behalf of whoever is
+/// building there: an agent, most often.
+public struct MirrorSigningRequest: Codable, Equatable, Sendable {
+    /// Tells one request from the next: an answer names the request it answers.
+    public var id: String
+    /// What the key is wanted for, in the words of whoever asked. They are an agent's words and
+    /// are shown as such: one line, and no longer than `longestNote`.
+    public var note: String?
+
+    public static let longestNote = 120
+
+    public init(id: String = UUID().uuidString, note: String? = nil) {
+        self.id = id
+        self.note = Self.tidied(note)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, note }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = String(try values.decode(String.self, forKey: .id).prefix(64))
+        note = Self.tidied(try values.decodeIfPresent(String.self, forKey: .note))
+    }
+
+    /// One line of plain text, cut to length; nil when nothing is left of it.
+    public static func tidied(_ note: String?) -> String? {
+        guard let note else { return nil }
+        let line = note.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) ? " " : String($0) }
+            .joined().split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+        guard !line.isEmpty else { return nil }
+        return line.count > longestNote ? line.prefix(longestNote - 1) + "…" : line
+    }
+}
+
+/// The owner's "not now" to a request.
+public struct MirrorSigningDecline: Codable, Equatable, Sendable {
+    public var id: String
+    public init(id: String) { self.id = id }
 }
 
 /// Which key to stop signing with.

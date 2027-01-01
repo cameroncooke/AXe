@@ -65,9 +65,19 @@ struct HomeView: View {
             StreamScreen(destination: destination, model: model, extra: door(for: destination),
                          more: destination.isDemo ? [] : [SigningDoor.make(model: model, hostID: destination.target.hostID)],
                          onPairAgain: { pairing = true })
+                .asksToSign(model: model, hostID: destination.target.hostID)
         }
         .sheet(isPresented: $pairing) { PairView(model: model) }
         .sheet(isPresented: $showingAbout) { AboutView(model: model) }
+        // A notification about a Mac was tapped: that Mac is opened, over whatever is showing.
+        .onChange(of: model.wantedHostID, initial: true) { _, wanted in
+            guard let wanted else { return }
+            model.wantedHostID = nil
+            guard stream?.id != wanted, let host = model.hosts.first(where: { $0.id == wanted }) else { return }
+            pairing = false
+            showingAbout = false
+            stream = model.destination(for: host)
+        }
 #if AXE_MIRROR_VPN
         .modifier(VPNStatusMonitor(vpn: AppVPN.shared.manager))
         .alert("Could not remove the previous VPN", isPresented: Binding(

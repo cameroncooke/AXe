@@ -33,6 +33,7 @@ targets:
       # What the Mac and the device say to each other about first-time pairing. The app has the
       # same file in MirrorProtocol; the extension does not link MirrorKit.
       - path: ../Sources/AXe/Mirror/Shared/DeveloperPairing.swift
+      - path: ../Sources/AXe/Mirror/Shared/SigningNotice.swift
     dependencies:
       - package: IrohFFI
         product: IrohLib
