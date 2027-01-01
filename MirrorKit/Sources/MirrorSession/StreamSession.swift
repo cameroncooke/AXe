@@ -549,7 +549,7 @@ public final class StreamSession {
             self.passingOn = nil
             // Only an older Mac says nothing at all, and what it runs says why.
             let gap = MirrorGap.find(.buildOffers, in: self.hostHello, of: "This Mac", expected: .axe)
-            self.passedOn = MirrorBuildOfferResult(id: build.id, devices: [], problem: gap.map { $0.text + " Update AXe on that Mac." } ?? "The Mac did not answer.")
+            self.passedOn = MirrorBuildOfferResult(id: build.id, devices: [], problem: gap?.textAndFix ?? "The Mac did not answer.")
         }
     }
 

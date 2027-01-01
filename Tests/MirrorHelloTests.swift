@@ -179,22 +179,28 @@ struct MirrorHelloTests {
     @Test("A peer that says nothing is older than any version with the feature")
     func silentPeer() throws {
         let mac = try #require(MirrorGap.find(.developerVPN, in: nil, of: "Studio", expected: .axe))
-        #expect(mac.text == "Studio runs an older AXe that has no Developer VPN.")
+        #expect(mac.text == "Developer VPN requires AXe 2.4 or later. Studio runs an older version.")
+        #expect(mac.short == "Requires AXe 2.4 or later")
+        #expect(mac.textAndFix == "Developer VPN requires AXe 2.4 or later. Studio runs an older version. Update AXe on that Mac.")
         #expect(mac.needsUpdate)
         let phone = try #require(MirrorGap.find(.developerVPN, in: nil, of: "iPhone", expected: .mirror))
-        #expect(phone.text == "iPhone runs an older AXe Mirror that has no Developer VPN.")
-        // One that says what it runs is named by it, and still by no version it would need.
+        #expect(phone.text == "Developer VPN requires AXe Mirror 1.3 or later. iPhone runs an older version.")
+        #expect(phone.fix == "Update AXe Mirror on that device.")
+        // One that says what it runs is named by it.
         let old = MirrorHello(product: .axe, version: "2.3.1-beta.2", features: [])
-        #expect(MirrorGap.find(.developerVPN, in: old, of: "Studio", expected: .axe)?.text == "Studio runs AXe 2.3.1-beta.2, which has no Developer VPN.")
+        #expect(MirrorGap.find(.developerVPN, in: old, of: "Studio", expected: .axe)?.text == "Developer VPN requires AXe 2.4 or later. Studio runs AXe 2.3.1-beta.2.")
     }
 
-    @Test("No sentence about a missing feature names a version that would have it", arguments: MirrorFeature.allCases)
-    func noNeededVersion(feature: MirrorFeature) {
+    @Test("Every too-old side is told the same way: what the feature requires, what it runs, what to do", arguments: MirrorFeature.allCases)
+    func oneWording(feature: MirrorFeature) {
         let said: [MirrorHello?] = [nil, MirrorHello(product: .axe, version: "2.0.0", features: []), MirrorHello(product: .mirror, version: "1.0", features: [])]
         for hello in said {
             for expected in [MirrorProduct.axe, .mirror] {
-                let text = MirrorGap.find(feature, in: hello, of: "Studio", expected: expected)?.text ?? ""
-                #expect(!text.contains("or later") && !text.contains("needs"), "\(text)")
+                let product = hello.flatMap { MirrorProduct(rawValue: $0.product) } ?? expected
+                guard let since = feature.since(product), let gap = MirrorGap.find(feature, in: hello, of: "Studio", expected: expected) else { continue }
+                #expect(gap.text.hasPrefix("\(feature.title) requires \(product.title) \(since) or later. Studio runs "), "\(gap.text)")
+                #expect(gap.short == "Requires \(product.title) \(since) or later")
+                #expect(gap.needsUpdate && gap.fix?.hasPrefix("Update \(product.title) on that ") == true)
             }
         }
     }
@@ -234,7 +240,7 @@ struct MirrorHelloTests {
 
     // MARK: The bridge's check-list
 
-    @Test("The bridge says which AXe Mirror an iPhone runs, and to update it, with no version it needs")
+    @Test("The bridge says which AXe Mirror an iPhone runs, and to update it")
     func bridgeNamesVersions() {
         let silent = RemoteBridge.Phone(id: "aa11", name: "iPhone", bridgeID: nil)
         #expect(RemoteBridge.noDeveloperVPN(silent)

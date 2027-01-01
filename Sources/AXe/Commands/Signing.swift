@@ -96,6 +96,7 @@ struct SigningCommand: ParsableCommand {
             let started = Date()
             var written = Date.distantPast
             var shown: [String] = []
+            var unasked: [SigningRequests.Unasked] = []
             var saidWaiting = false
             while Date().timeIntervalSince(started) < TimeInterval(wait) {
                 if Date().timeIntervalSince(written) >= SigningRequests.beat {
@@ -110,7 +111,10 @@ struct SigningCommand: ParsableCommand {
                         shown = progress.shown
                         if let device = progress.declinedBy { return .declined(by: device, shown: shown) }
                         say("Asked on \(SigningRequestResult.listed(shown)). Waiting for the owner to allow it there.")
-                    } else if shown.isEmpty, !saidWaiting {
+                    } else if shown.isEmpty, let older = progress.unasked, !older.isEmpty, older != unasked {
+                        unasked = older
+                        say("\(SigningRequestResult.why(older)) The owner is asked as soon as an up-to-date app connects to this Mac.")
+                    } else if shown.isEmpty, unasked.isEmpty, !saidWaiting {
                         say("No paired device is connected to this Mac yet. The owner is asked as soon as one connects: tell them to open AXe Mirror, or AXe for Mac, and choose this Mac.")
                     }
                     saidWaiting = true
@@ -120,7 +124,7 @@ struct SigningCommand: ParsableCommand {
                 }
                 Thread.sleep(forTimeInterval: 0.25)
             }
-            return .timedOut(shown: shown, after: wait)
+            return .timedOut(shown: shown, unasked: shown.isEmpty ? unasked : [], after: wait)
         }
     }
 

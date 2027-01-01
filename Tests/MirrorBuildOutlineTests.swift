@@ -56,14 +56,14 @@ struct MirrorBuildOutlineTests {
         let new = MirrorHello(product: .mirror, version: "1.3", features: [.buildOffers])
         let old = MirrorHello(product: .mirror, version: "1.3", features: [])
         #expect(MirrorOfferAnswer.of(new, name: "Duo") == .told("Duo"))
-        #expect(MirrorOfferAnswer.of(nil, name: "iPad") == .cannot("iPad runs an older AXe Mirror that has no Send to iPhone."))
+        #expect(MirrorOfferAnswer.of(nil, name: "iPad") == .cannot("Send to iPhone requires AXe Mirror 1.3 or later. iPad runs an older version."))
         #expect(MirrorOfferAnswer.of(old, name: "iPad") == .cannot("iPad runs AXe Mirror 1.3. That copy does not include Send to iPhone."))
 
         // Only an older app is connected: that is the reason, and not that nothing is there.
         let onlyOld = MirrorBuildOfferResult(id: "a", answers: [.of(nil, name: "iPad")])
         #expect(onlyOld.devices.isEmpty)
         #expect(onlyOld.summary(build: "Example", mac: "Studio")
-                == "iPad runs an older AXe Mirror that has no Send to iPhone. Update the app there and send again.")
+                == "Send to iPhone requires AXe Mirror 1.3 or later. iPad runs an older version. Update the app there and send again.")
         // One that can be told was: it is named, and the older one is no problem.
         let both = MirrorBuildOfferResult(id: "a", answers: [.of(nil, name: "iPad"), .of(new, name: "Duo")])
         #expect(both.summary(build: "Example", mac: "Studio") == "Example is offered on Duo.")

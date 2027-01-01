@@ -121,6 +121,9 @@ final class MirrorSession: NSObject, @unchecked Sendable {
     var viewerName: String?
     /// This session's viewer was shown the request of this ID (true), or its owner said no to it (false).
     var onSigningAnswer: ((_ id: String, _ shown: Bool) -> Void)?
+    /// A request for a signing key stands and the viewer connected now cannot be shown it: its
+    /// app is from before it could be asked.
+    var onSigningUnasked: ((_ id: String, _ why: String) -> Void)?
     private var signingRequest: MirrorSigningRequest?   // what someone on this Mac is waiting for
     private var installsBuilds = false          // the viewer has asked for the certificate it installs builds with
     private var viewerHello: MirrorHello?       // what the viewer connected now said of itself; nil from an app before 1.3
@@ -1014,9 +1017,18 @@ final class MirrorSession: NSObject, @unchecked Sendable {
         queue.async {
             guard request != self.signingRequest else { return }
             self.signingRequest = request
-            guard !self.settings.demo, self.link.hasViewer, self.viewerHello?.has(.signing) == true else { return }
+            guard !self.settings.demo, self.link.hasViewer else { return }
+            guard self.viewerHello?.has(.signing) == true else { return self.saySigningUnasked() }
             self.sendSigningState()
         }
+    }
+
+    /// On `queue`. An app from before it could be asked for a key never asks what this Mac has,
+    /// so whoever is waiting here would otherwise be told that no device is connected.
+    private func saySigningUnasked() {
+        guard settings.signing != nil, !settings.demo, let request = signingRequest,
+              let gap = MirrorGap.find(.signing, in: viewerHello, of: viewerName ?? "A paired device", expected: .mirror) else { return }
+        onSigningUnasked?(request.id, gap.text)
     }
 
     /// The viewer cannot install a build itself, as a Mac cannot, and asks that the host's other
@@ -1239,6 +1251,7 @@ final class MirrorSession: NSObject, @unchecked Sendable {
             hello = try? JSONDecoder().decode(MirrorHello.self, from: data)
         }
         viewerHello = hello
+        saySigningUnasked()
         guard hello != nil || vpnDeviceID != nil, let viewers = settings.viewers else { return }
         DispatchQueue.global(qos: .utility).async { viewers.heard(hello, vpnDeviceID: vpnDeviceID, from: viewer) }
     }

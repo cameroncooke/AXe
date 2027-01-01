@@ -20,6 +20,12 @@ import UniformTypeIdentifiers
 /// Signing as a Mac's screen shows it, beside Simulators and Apps (`HubDoor`).
 @MainActor
 public enum SigningDoor {
+    /// The Signing section of a Mac's screen, or nothing for a Mac whose AXe has no Signing
+    /// (`MirrorModel.offersSigning`).
+    public static func doors(model: MirrorModel, hostID: String) -> [HubDoor] {
+        model.offersSigning(for: hostID) ? [make(model: model, hostID: hostID)] : []
+    }
+
     public static func make(model: MirrorModel, hostID: String) -> HubDoor {
         HubDoor(title: "Signing", icon: SigningSymbol.name, tint: .indigo) {
             AnyView(SigningStatus(standing: model.signingStanding(for: hostID)))
@@ -123,9 +129,9 @@ private struct MacSigning: View {
     private func content(_ host: PairedHost) -> some View {
         let standing = model.signingStanding(for: hostID)
         switch standing {
-        case .unavailable(let why, let needsUpdate):
+        case .unavailable(let gap):
             SigningPage { _ in
-                SigningHero(scene: .trouble, title: "\(host.name) cannot sign yet", text: needsUpdate ? "\(why) Update AXe there." : why)
+                SigningHero(scene: .trouble, title: "\(host.name) cannot sign yet", text: gap.textAndFix)
             }
             .accessibilityIdentifier("signing.unavailable")
         case .noKey, .macHasOwn:
@@ -335,8 +341,13 @@ public struct SigningSettings: View {
                     if !model.hosts.isEmpty {
                         Section {
                             ForEach(model.hosts) { host in
-                                if model.signingStanding(for: host.id).isUnavailable {
-                                    LabeledContent(host.name, value: "Older AXe")
+                                if case .unavailable(let gap) = model.signingStanding(for: host.id) {
+                                    // Under the name, where a long Mac name leaves it room.
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(host.name)
+                                        Text(gap.short).font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                    .accessibilityElement(children: .combine)
                                 } else {
                                     Toggle(host.name, isOn: Binding(get: { model.signs(host) }, set: { model.setSigns($0, for: host.id) }))
                                 }

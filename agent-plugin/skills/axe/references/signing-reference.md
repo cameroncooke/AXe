@@ -27,7 +27,7 @@ xcrun devicectl device install app --device <device id> build/Build/Products/Deb
   | --- | --- | --- |
   | `ready` | This Mac has a key. | Build with `$(axe signing xcodebuild-flags)`. |
   | `declined` | The user tapped Not Now. | Stop. Tell them the build needs it, and do not ask again unless they tell you to. |
-  | `timedOut` | Nobody answered. `shown` empty: no paired device was connected. | Tell the user to open AXe Mirror, or AXe for Mac, and choose this Mac, then run it again. |
+  | `timedOut` | Nobody answered. `shown` empty: no paired device was connected. `tooOld` lists devices that are connected with an app too old to be asked. | Tell the user to open AXe Mirror, or AXe for Mac, and choose this Mac, then run it again. With `tooOld`: tell them to update the app on that device first. |
   | `noHost` | `axe remote` is not running here, so nobody could be asked. | `axe remote service start server`, pair the user's device ([mirror-reference.md](mirror-reference.md)), run it again. |
 
 - A user with no key yet is told so in the app and asked again once they have one: in AXe Mirror, Signing, Sign In to Apple; in AXe for Mac, Settings › Signing. You never sign in for the user or ask for their Apple password or code.

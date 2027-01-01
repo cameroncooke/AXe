@@ -383,6 +383,27 @@ struct SigningTests {
         }
     }
 
+    @Test("A connected device whose app is too old to be asked is named, and the user is told to update it")
+    func requestMeetsOlderApp() throws {
+        try withFolder { folder in
+            let store = SigningImport(folder: folder.appending(path: "signing"))
+            let requests = SigningRequests(folder: folder.appending(path: "signing-request"))
+            // As the host says it of an App Store copy from before Signing.
+            let older = MirrorHello(product: .mirror, version: "1.3", features: [.buildOffers, .developerVPN])
+            let gap = try #require(MirrorGap.find(.signing, in: older, of: "Sam's iPhone", expected: .mirror))
+            _ = host(requests) { request in
+                requests.report(.init(id: request.id, unasked: [.init(name: "Sam's iPhone", why: gap.text)]))
+            }
+            let result = SigningCommand.Request.ask(note: nil, wait: 5, keys: store, requests: requests)
+            #expect(result.outcome == .timedOut)
+            #expect(result.shown == [])
+            #expect(result.tooOld == ["Sam's iPhone"])
+            #expect(result.message == "Signing requires AXe Mirror 1.3.1 or later. Sam's iPhone runs AXe Mirror 1.3. Tell the user to update the app there, then run axe signing request again.")
+            // A device that was asked is what matters: the older one beside it is not the reason.
+            #expect(SigningRequestResult.timedOut(shown: ["Sam's iPad"], unasked: [.init(name: "Sam's iPhone", why: gap.text)], after: 60).message.hasPrefix("Sam's iPad was asked"))
+        }
+    }
+
     @Test("Not now ends the command, with word not to ask again")
     func requestDeclined() throws {
         try withFolder { folder in

@@ -67,7 +67,7 @@ public enum MirrorFeature: String, CaseIterable, Codable, Sendable {
         case (.developerVPN, .axe), (.pairingRelay, .axe), (.deviceDiscovery, .axe), (.buildOffers, .axe): "2.4"
         case (.developerVPN, .mirror), (.pairingRelay, .mirror), (.deviceDiscovery, .mirror), (.buildOffers, .mirror): "1.3"
         case (.signing, .axe): "2.5"
-        case (.signing, .mirror): "1.4"
+        case (.signing, .mirror): "1.3.1"
         case (.signing, .mac): "1.1"
         // A Mac cannot install an iOS build, and Xcode reaches a Mac without a tunnel.
         case (.developerVPN, .mac), (.pairingRelay, .mac), (.deviceDiscovery, .mac), (.buildOffers, .mac): nil
@@ -182,32 +182,60 @@ public struct MirrorHello: Codable, Equatable, Sendable {
     }
 }
 
-/// Why the other side cannot do something, said so that a person knows what to change.
+/// Why the other side cannot do something, said so that a person knows what to change. Every
+/// place that tells someone the other side is too old says it with these words and no others:
+/// what the feature requires, then what the other side runs, then what to do.
 public struct MirrorGap: Equatable, Sendable {
-    /// What the other side runs and that it lacks the feature, with no version it would need.
+    /// What the feature requires and what the other side runs, as whole sentences:
+    /// "Signing requires AXe 2.5 or later. Studio runs AXe 2.4.1."
     public var text: String
+    /// The same in a few words, for a row: "Requires AXe 2.5 or later".
+    public var short: String
     /// True when a newer version would have it. False when the version is new enough and this
     /// copy was made without it, so that updating is not the answer.
     public var needsUpdate: Bool
+    /// What to do about it when updating is the answer: "Update AXe on that Mac."
+    public var fix: String?
+
+    /// `text` with what to do about it.
+    public var textAndFix: String { fix.map { "\(text) \($0)" } ?? text }
+
+    private static func update(_ product: MirrorProduct) -> String {
+        switch product {
+        case .axe: "Update AXe on that Mac."
+        case .mirror: "Update AXe Mirror on that device."
+        case .mac: "Update AXe for Mac on that Mac."
+        }
+    }
 
     /// Nil when `hello` has the feature. `name` is the Mac's or the device's own name, and
     /// `expected` is what it is taken to run when it has not said.
     public static func find(_ feature: MirrorFeature, in hello: MirrorHello?, of name: String, expected: MirrorProduct) -> MirrorGap? {
         guard let hello else {
-            let text = feature.since(expected) == nil
-                ? "\(name) runs an older \(expected.title). \(expected.title) does not have \(feature.title)."
-                : "\(name) runs an older \(expected.title) that has no \(feature.title)."
-            return MirrorGap(text: text, needsUpdate: true)
+            // It said nothing of itself, so it is from before any version that has this.
+            guard let since = feature.since(expected) else {
+                return MirrorGap(text: "\(name) runs \(expected.title), which does not have \(feature.title).", short: "Not available", needsUpdate: false)
+            }
+            let requires = "equires \(expected.title) \(since) or later"
+            return MirrorGap(text: "\(feature.title) r\(requires). \(name) runs an older version.", short: "R\(requires)",
+                             needsUpdate: true, fix: update(expected))
         }
         if hello.has(feature) { return nil }
-        let product = MirrorProduct(rawValue: hello.product) ?? expected
+        let known = MirrorProduct(rawValue: hello.product)
+        let product = known ?? expected
         if let since = feature.since(product), !hello.isDevelopmentBuild, !MirrorHello.version(hello.version, isAtLeast: since) {
-            return MirrorGap(text: "\(name) runs \(hello.title), which has no \(feature.title).", needsUpdate: true)
+            // A product this version has not heard of: its numbers are its own, so none is named.
+            guard known != nil else {
+                return MirrorGap(text: "\(name) runs \(hello.title), which has no \(feature.title).", short: "Not available", needsUpdate: true)
+            }
+            let requires = "equires \(product.title) \(since) or later"
+            return MirrorGap(text: "\(feature.title) r\(requires). \(name) runs \(hello.title).", short: "R\(requires)",
+                             needsUpdate: true, fix: update(product))
         }
         // New enough, and without it all the same.
         let why = feature == .developerVPN && product == .axe
             ? "That copy was built without the Wireless Bridge."
             : "That copy does not include \(feature.title)."
-        return MirrorGap(text: "\(name) runs \(hello.title). \(why)", needsUpdate: false)
+        return MirrorGap(text: "\(name) runs \(hello.title). \(why)", short: "Not available", needsUpdate: false)
     }
 }

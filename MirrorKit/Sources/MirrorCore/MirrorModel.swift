@@ -391,7 +391,7 @@ public final class MirrorModel {
         // Only a Mac that has been asked what it runs can be called older (`PairedHost.asked`).
         if host.hello != nil || host.asked == true,
            let gap = MirrorGap.find(.signing, in: host.hello, of: host.name, expected: .axe) {
-            return .unavailable(gap.text, needsUpdate: gap.needsUpdate)
+            return .unavailable(gap)
         }
         let mac = signing[hostID]
         guard let kept = signingKey?.keyID else {
@@ -401,6 +401,14 @@ public final class MirrorModel {
         if mac?.keyID == kept { return .ready }
         if let problem = mac?.problem { return .failed(problem) }
         return .settingUp
+    }
+
+    /// Whether a Mac's screen has a Signing section. Not for a Mac whose AXe has no Signing: a
+    /// section that could only say so would be in the way of what that Mac does offer. The
+    /// screen about every Mac still lists it, as one that cannot sign.
+    public func offersSigning(for hostID: String) -> Bool {
+        if case .unavailable = signingStanding(for: hostID) { return false }
+        return true
     }
 
     /// The Mac was connected to, and has said all it will about itself.

@@ -35,6 +35,15 @@ struct SigningRequests: Sendable {
         var shown: [String] = []
         /// The device whose owner said not now, by name.
         var declinedBy: String?
+        /// The paired devices that are connected and whose app is from before it could be asked
+        /// for a key. None from a host that does not say.
+        var unasked: [Unasked]?
+    }
+
+    /// A connected device that could not be shown the request, and why (`MirrorGap.text`).
+    struct Unasked: Codable, Equatable, Sendable {
+        var name: String
+        var why: String
     }
 
     private var requestFile: URL { SigningRequestFile.file(in: folder) }
@@ -112,6 +121,9 @@ struct SigningRequestResult: Codable, Equatable {
     var already: Bool?
     /// The devices that were shown the request.
     var shown: [String]?
+    /// The devices that are connected and could not be shown it: their app is from before it
+    /// could be asked for a key.
+    var tooOld: [String]?
     /// What to do next, in words for whoever asked.
     var message: String
 
@@ -125,12 +137,22 @@ struct SigningRequestResult: Codable, Equatable {
                              message: "The owner said not now\(device.map { " on \($0)" } ?? ""). Do not ask again unless they tell you to.")
     }
 
-    static func timedOut(shown: [String], after seconds: Int) -> SigningRequestResult {
+    static func timedOut(shown: [String], unasked: [SigningRequests.Unasked] = [], after seconds: Int) -> SigningRequestResult {
         let waited = seconds >= 120 ? "\(seconds / 60) minutes" : "\(seconds) seconds"
-        let message = shown.isEmpty
-            ? "No paired device was connected to this Mac in \(waited), so nobody was asked. Tell the user to open AXe Mirror, or AXe for Mac, and choose this Mac, then run axe signing request again."
-            : "\(Self.listed(shown)) \(shown.count == 1 ? "was asked and has" : "were asked and have") not answered in \(waited). Tell the user a question is waiting in the app, then run axe signing request again."
-        return SigningRequestResult(outcome: .timedOut, shown: shown, message: message)
+        let message: String
+        if !shown.isEmpty {
+            message = "\(Self.listed(shown)) \(shown.count == 1 ? "was asked and has" : "were asked and have") not answered in \(waited). Tell the user a question is waiting in the app, then run axe signing request again."
+        } else if !unasked.isEmpty {
+            message = "\(Self.why(unasked)) Tell the user to update the app there, then run axe signing request again."
+        } else {
+            message = "No paired device was connected to this Mac in \(waited), so nobody was asked. Tell the user to open AXe Mirror, or AXe for Mac, and choose this Mac, then run axe signing request again."
+        }
+        return SigningRequestResult(outcome: .timedOut, shown: shown, tooOld: unasked.isEmpty ? nil : unasked.map(\.name), message: message)
+    }
+
+    /// Why the connected devices could not be asked, each in the words every such gap is said in.
+    static func why(_ unasked: [SigningRequests.Unasked]) -> String {
+        unasked.map(\.why).joined(separator: " ")
     }
 
     static let noHost = SigningRequestResult(

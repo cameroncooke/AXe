@@ -37,7 +37,7 @@ struct HelloTests {
         var again = host
         again.asked = true
         #expect(again.developerVPNNotSetUp
-            == "Studio runs an older AXe that has no Developer VPN. Update AXe on that Mac, or install AXe for Mac. Mirror works as it is.")
+            == "Developer VPN requires AXe 2.4 or later. Studio runs an older version. Update AXe on that Mac, or install AXe for Mac. Mirror works as it is.")
     }
 
     @Test("A Mac paired before this app had the Developer VPN gives its VPN identity on connecting, with no pairing again")
@@ -72,7 +72,7 @@ struct HelloTests {
         // No released AXe says this of itself today; a later feature will meet it.
         let old = MirrorHello(product: .axe, version: "2.3.0", features: [])
         #expect(host(old).developerVPNNotSetUp
-            == "Studio runs AXe 2.3.0, which has no Developer VPN. Update AXe on that Mac, or install AXe for Mac. Mirror works as it is.")
+            == "Developer VPN requires AXe 2.4 or later. Studio runs AXe 2.3.0. Update AXe on that Mac, or install AXe for Mac. Mirror works as it is.")
         // New enough, built without the bridge: updating would change nothing.
         let alone = MirrorHello(product: .axe, version: "2.4.0", features: [.buildOffers])
         #expect(host(alone).developerVPNNotSetUp

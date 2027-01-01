@@ -105,7 +105,7 @@ public enum SigningSend: Equatable, Sendable {
 /// How signing stands with one Mac, for its row and its screen.
 public enum SigningStanding: Equatable, Sendable {
     /// The Mac's AXe has no Signing, and why (`MirrorGap`).
-    case unavailable(String, needsUpdate: Bool)
+    case unavailable(MirrorGap)
     /// This device keeps no key, and the Mac has none either.
     case noKey
     /// This device keeps no key; the Mac was given one another way.
@@ -124,7 +124,7 @@ public enum SigningStanding: Equatable, Sendable {
     /// A few words for a row.
     public var words: String {
         switch self {
-        case .unavailable(_, let needsUpdate): needsUpdate ? "Older AXe. Update it there." : "Not available"
+        case .unavailable(let gap): gap.short
         case .noKey, .off: "Off"
         case .asking: "Asking…"
         case .macHasOwn: "Has its own key"

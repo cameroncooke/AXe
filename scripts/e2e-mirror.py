@@ -31,7 +31,7 @@ Usage: scripts/e2e-mirror.py            (not part of `make e2e`; run it by hand)
 Environment (all optional):
   AXE_BIN_PATH                     the axe to test (default: the SwiftPM debug build, built first)
   AXE_MIRROR_E2E_OLD_HOST          1 when that axe is a release from before AXe 2.4, which does not
-                                   say what it is: the app must then say "an older AXe"
+                                   say what it is: the app must then say "runs an older version"
   AXE_MIRROR_E2E_HOST_UDID         host simulator (default: "AXe E2E Mirror Host", created if missing)
   AXE_MIRROR_E2E_VIEWER_UDID       viewer simulator (default: "AXe E2E Mirror Viewer", created if missing);
                                    an iPad here shows the setup video in Picture in Picture, which an
@@ -672,7 +672,7 @@ def main():
         said = wait_for("the Developer VPN screen", lambda: viewer.find(identifier="vpn.notSetUp"), 15)
         told = said.get("AXLabel") or ""
         # This host has a key file of its own, so it has no bridge whatever its version.
-        expected = f"{MAC_NAME} runs an older AXe. Developer VPN needs AXe 2.4 or later." if old_host else f"{MAC_NAME} runs AXe "
+        expected = f"Developer VPN requires AXe 2.4 or later. {MAC_NAME} runs an older version." if old_host else f"{MAC_NAME} runs AXe "
         check("the Mac's screen has the Developer VPN, which says which AXe the Mac runs and what the VPN needs",
               told.startswith(expected) and "air again" not in told and viewer.find(identifier="vpn.pairAgain") is None, told)
         run(["xcrun", "simctl", "io", viewer_udid, "screenshot", os.path.join(work, "viewer-vpn-older.png" if old_host else "viewer-vpn.png")], check=False)

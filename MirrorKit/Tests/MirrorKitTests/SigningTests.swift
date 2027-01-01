@@ -364,14 +364,19 @@ struct SigningTests {
         }
     }
 
-    @Test("A Mac whose AXe has no Signing is said to be older, in words with no version it would need")
+    @Test("A Mac whose AXe has no Signing is told what Signing requires and what it runs")
     func olderMac() throws {
         try withModel { model in
             try model.addSigningKey(try key())
             model.heard(MirrorHello(product: .axe, version: "2.4.0", features: [.buildOffers]), from: "aa11")
             let standing = model.signingStanding(for: "aa11")
-            #expect(standing == .unavailable("Grok agent runs AXe 2.4.0, which has no Signing.", needsUpdate: true))
-            #expect(standing.words == "Older AXe. Update it there.")
+            guard case .unavailable(let gap) = standing else { Issue.record("\(standing)"); return }
+            #expect(gap.textAndFix == "Signing requires AXe 2.5 or later. Grok agent runs AXe 2.4.0. Update AXe on that Mac.")
+            #expect(standing.words == "Requires AXe 2.5 or later")
+            // Its own screen has no Signing section; once its AXe has Signing, it does.
+            #expect(!model.offersSigning(for: "aa11"))
+            model.heard(Self.signs, from: "aa11")
+            #expect(model.offersSigning(for: "aa11"))
         }
     }
 

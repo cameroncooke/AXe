@@ -19,6 +19,7 @@ A coding agent on a cloud Mac can now build your app for the phone in your hand,
 - **No team ID to look up.** AXe reads your team from Apple with the key and adds it to the build, so an agent never has to ask you for it.
 - **Nothing is handed over unasked.** A Mac you trust can be set to Allow Without Asking; every other Mac asks each time it needs the key, and you can take the key back from any of them.
 - **From your phone, with no Mac of your own.** AXe Mirror keeps the key, so a cloud Mac can sign builds for the iPhone in your hand. With the Developer VPN on, your phone tells you a question is waiting even while the app is closed.
+- **Clear when something is too old.** A Mac whose AXe cannot sign yet, or an app that cannot be asked for the key, is named with what Signing requires and what to update, to you in the app and to your agent on the Mac.
 - **Works on a Mac without AXe too.** Hand your agent a payload instead: it carries its own instructions.
 - **Or once for every agent.** Where your agent product saves a machine's set-up, store the payload there as a secret and each new agent can sign from its first minute.
 

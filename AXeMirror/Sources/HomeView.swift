@@ -62,7 +62,7 @@ struct HomeView: View {
         .fullScreenCover(item: $stream) { destination in
             // Named, not trailing: a trailing closure is taken as the screen's last one, `onClose`.
             StreamScreen(destination: destination, model: model, extra: door(for: destination),
-                         more: destination.isDemo ? [] : [SigningDoor.make(model: model, hostID: destination.target.hostID)],
+                         more: destination.isDemo ? [] : SigningDoor.doors(model: model, hostID: destination.target.hostID),
                          onPairAgain: { pairing = true })
                 .asksToSign(model: model, hostID: destination.target.hostID)
         }

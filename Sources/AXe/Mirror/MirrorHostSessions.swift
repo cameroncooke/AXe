@@ -168,6 +168,9 @@ final class MirrorHostSessions: @unchecked Sendable {
         session.onSigningAnswer = { [weak self] id, shown in
             self?.queue.async { self?.heardSigningAnswer(id, shown: shown, from: name ?? "a paired device") }
         }
+        session.onSigningUnasked = { [weak self] id, why in
+            self?.queue.async { self?.heardSigningUnasked(id, from: name ?? "A paired device", why: why) }
+        }
         // A viewer that cannot install a build passes it on: the others that can are offered it.
         session.onOffer = { [weak self, weak session] build, told in
             let others = (self?.all() ?? []).filter { $0 !== session }
@@ -219,9 +222,20 @@ final class MirrorHostSessions: @unchecked Sendable {
         if shown {
             guard !progress.shown.contains(name) else { return }
             progress.shown.append(name)
+            // Asked after all: what it first said of itself was only late.
+            progress.unasked?.removeAll { $0.name == name }
         } else {
             progress.declinedBy = name
         }
+        signingProgress = progress
+        SigningRequests.standard.report(progress)
+    }
+
+    /// On `queue`: a connected viewer's app is from before it could be asked for a key.
+    private func heardSigningUnasked(_ id: String, from name: String, why: String) {
+        guard var progress = signingProgress, progress.id == id, !progress.shown.contains(name),
+              progress.unasked?.contains(where: { $0.name == name }) != true else { return }
+        progress.unasked = (progress.unasked ?? []) + [.init(name: name, why: why)]
         signingProgress = progress
         SigningRequests.standard.report(progress)
     }
