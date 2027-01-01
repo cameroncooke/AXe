@@ -31,6 +31,7 @@ See [Signing on a Mac with none of your certificates](README.md#signing-on-a-mac
 - Keys now work with Full Keyboard Access on Xcode 27 simulators: Tab, the arrows, Space and chords such as Shift+Tab move the focus ring and activate controls again. After you turn the setting on, allow about 15 seconds before the first key, because the simulator saves the setting late ([#121](https://github.com/cameroncooke/AXe/issues/121)).
 - Keys and remote buttons reach Apple TV simulators again. `axe key` and `axe button` had stopped working there in v2.3.0 ([#120](https://github.com/cameroncooke/AXe/pull/120) by [@NachoSoto](https://github.com/NachoSoto)).
 - **Developer VPN: a device whose pairing with Xcode was lost is offered pairing again.** Deleting AXe Mirror and installing it again could leave the device and the Mac unpaired while the Mac went on waiting for Xcode to connect. The Mac now notices and lists itself in the device's Settings to pair with.
+- **Developer VPN: one tap moves it to another Mac.** With the VPN on for one Mac, another Mac's screen said Off and made you disconnect from the first by hand before connecting. It now says which Mac the VPN is on for and offers Switch VPN.
 - **Developer VPN: Xcode connects again after AXe Mirror updates itself from Builds.** The VPN came back on after the update but Xcode never connected until the VPN was turned off and on by hand.
 
 ## [v2.4.0] - 2026-12-27

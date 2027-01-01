@@ -169,6 +169,30 @@ final class VPNManager {
         }
     }
 
+    /// Moves the VPN from the Mac it is on to another. There is one VPN, for one Mac at a time,
+    /// so the tunnel to the first Mac is stopped, and started for this one once it has.
+    func switchTo(_ id: String, pairingRelay: Bool, deviceDiscovery: Bool) async {
+        guard preferencesLoaded, !busy else { return }
+        if !canEdit {
+            busy = true
+            disconnect()
+            // From here the VPN is this Mac's: the other Mac's screens say it is off there.
+            hostID = id
+            let deadline = Date().addingTimeInterval(10)
+            while status != .disconnected, status != .invalid, Date() < deadline {
+                try? await Task.sleep(for: .seconds(0.2))
+                refreshStatus()
+            }
+            busy = false
+        }
+        guard canEdit else {
+            problem = String(localized: "The VPN did not disconnect. Turn it off in Settings, then connect again.")
+            return
+        }
+        hostID = id
+        await connect(pairingRelay: pairingRelay, deviceDiscovery: deviceDiscovery)
+    }
+
     func disconnect() {
         stoppedHere = true
         asked = false

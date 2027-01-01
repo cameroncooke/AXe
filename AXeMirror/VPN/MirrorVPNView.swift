@@ -106,6 +106,8 @@ struct MacSubtitle: View {
 private struct HostVPNStatus: View {
     let host: PairedHost
     let vpn: VPNManager
+    /// The Mac the VPN is on for, when that is not this one and there is room to say so.
+    var elsewhere: String?
 
     var body: some View {
         Group {
@@ -114,7 +116,7 @@ private struct HostVPNStatus: View {
             } else if !vpn.preferencesLoaded {
                 if vpn.problem != nil { Text("Unavailable") } else { Text("Checking") }
             } else if host.vpnHostID != vpn.hostID {
-                Text("Off")
+                if let elsewhere { Text("On for \(elsewhere)") } else { Text("Off") }
             } else if vpn.busy {
                 Text("Preparing")
             } else {
@@ -453,10 +455,7 @@ struct DeveloperVPNPanel: View {
             Section {
                 // Always there, so nothing arrives late and moves what is under it.
                 LabeledContent("VPN status") {
-                    HostVPNStatus(host: host, vpn: vpn)
-                }
-                if vpn.preferencesLoaded, active, vpn.hostID != host.vpnHostID {
-                    LabeledContent("Active VPN", value: connectedMac)
+                    HostVPNStatus(host: host, vpn: vpn, elsewhere: active && !vpn.busy ? connectedMac : nil)
                 }
                 // A Mac without the VPN has nothing that can go wrong with it here: the section
                 // below says what to do, and a fault of the VPN itself is not its news.
@@ -511,17 +510,15 @@ struct DeveloperVPNPanel: View {
 
             if vpn.busy {
                 // Said above: as the list's first step, or as a row of its own.
-            } else if active {
+            } else if active, vpn.hostID == host.vpnHostID {
                 Section {
-                    Button("Disconnect VPN from \(connectedMac)", role: .destructive) {
+                    Button("Disconnect VPN from \(host.name)", role: .destructive) {
                         vpn.disconnect()
                     }
                     .accessibilityIdentifier("vpn.disconnect")
                     .disabled(vpn.status == .disconnecting)
                 } footer: {
-                    if vpn.hostID != host.vpnHostID {
-                        Text("Disconnect the current VPN before you connect to another Mac.")
-                    } else if vpn.status == .connected, model.bridge[host.id] == nil {
+                    if vpn.status == .connected, model.bridge[host.id] == nil {
                         // The Mac has not said how far it has got: it is not connected, or is older.
                         Text("You can leave this app. Check Xcode on your Mac to confirm the device is available.")
                     }
@@ -561,28 +558,40 @@ struct DeveloperVPNPanel: View {
             } else if vpn.preferencesLoaded, let id = host.vpnHostID {
                 Section {
                     Text("Allow \(host.name) to reach this device for development. A Mac trusted by Xcode can install apps, read device information and debug your builds.")
-                    Label("Connecting can disconnect another VPN and use mobile data.", systemImage: "info.circle")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    if active {
+                        Label("The VPN reaches one Mac at a time. Switching turns it off for \(connectedMac).",
+                              systemImage: "info.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Label("Connecting can disconnect another VPN and use mobile data.", systemImage: "info.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                     Button {
                         Task {
-                            guard vpn.canEdit else { return }
-                            vpn.hostID = id
+                            // The VPN reaches one Mac at a time: on for another Mac, it is moved.
                             let peer = model.hosts.first { $0.id == hostID && $0.vpnHostID == id }
-                            await vpn.connect(pairingRelay: peer?.hello?.has(.pairingRelay) == true,
-                                              deviceDiscovery: peer?.hello?.has(.deviceDiscovery) == true)
+                            await vpn.switchTo(id, pairingRelay: peer?.hello?.has(.pairingRelay) == true,
+                                               deviceDiscovery: peer?.hello?.has(.deviceDiscovery) == true)
                         }
                     } label: {
                         // Words alone. In a form a Label keeps a column for its icon and tints it
                         // with the accent colour: on this button that is blue on blue, an icon
                         // nobody sees with the words pushed off centre beside it.
-                        Text("Connect VPN to \(host.name)")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity)
+                        Group {
+                            if active {
+                                Text("Switch VPN to \(host.name)")
+                            } else {
+                                Text("Connect VPN to \(host.name)")
+                            }
+                        }
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .accessibilityIdentifier("vpn.connect")
+                    .accessibilityIdentifier(active ? "vpn.switch" : "vpn.connect")
                 } footer: {
                     Text("iOS asks for permission the first time. The VPN stays on when you close this screen. It carries traffic between this device and \(host.name) only, and AXe collects none of it.")
                 }
